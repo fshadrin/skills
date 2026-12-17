@@ -8,7 +8,8 @@
 set -u
 die() { echo "cx: $*" >&2; exit 2; }
 if (pwd -W) >/dev/null 2>&1; then  # Git Bash on Windows: C:/... paths, where upper and lower case are the same
-  here() { pwd -W; }; norm() { tr 'A-Z' 'a-z'; }
+  # pwd -P follows links and junctions, even to another drive; cygpath -m gives the C:/... form.
+  here() { cygpath -m "$(pwd -P)"; }; norm() { tr 'A-Z' 'a-z'; }
 else here() { pwd -P; }; norm() { cat; }; fi
 # Apps started from the desktop often miss these folders, where the Codex installers put it.
 PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/AppData/Local/Programs/OpenAI/Codex/bin:$HOME/AppData/Roaming/npm"
@@ -84,7 +85,8 @@ if [ "$mode" != read ]; then
   case "$(norm <<< "$work")" in "$(norm <<< "$wthome")"/*) ;; *) die "not under $wthome: refusing to write in $work" ;; esac
   case "$(git branch --show-current)" in cx/*) ;; *) die "not on a cx/ branch: refusing to write in $work" ;; esac
   [ "$(basename "$work")" = "$(basename "$run")" ] || die "run folder and worktree are for different tasks: $run, $work"
-  [ "$(git rev-parse --show-toplevel | norm)" = "$(norm <<< "$work")" ] || die "not a worktree root: $work"
+  top=$(cd "$(git rev-parse --show-toplevel)" && here) || die "cannot identify worktree root"
+  [ "$(norm <<< "$top")" = "$(norm <<< "$work")" ] || die "not a worktree root: $work"
 fi
 case "$mode" in
   build) limit=5400 effort=${CX_EFFORT:-high} ;;

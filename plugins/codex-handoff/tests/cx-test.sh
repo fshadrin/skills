@@ -70,11 +70,21 @@ CODEX_HANDOFF_HOME="$AH" CODEX_HANDOFF_WORKTREES="$T/x" t no "build in the defau
 case "$(uname)" in MINGW*|MSYS*)  # a Windows path, as setx would store it
   CODEX_HANDOFF_HOME="$(cygpath -w "$AH")" CODEX_HANDOFF_WORKTREES="$(cygpath -w "$T/x")" t ok "Windows-style paths" bash "$CX" read "$AH/runs/self" l "$T/x/self"
   # A home folder that is a junction to another drive or folder, as some users set up
-  JT="$T/junction-target"; J="$T/junction"; mkdir -p "$JT/runs/jself" "$JT/worktrees"; echo brief > "$JT/runs/jself/m-brief.md"
+  JT="$T/junction-target"; J="$T/junction"; mkdir -p "$JT/runs/jself" "$JT/worktrees"; echo brief > "$JT/runs/jself/m-brief.md"; echo brief > "$JT/runs/jself/m2-brief.md"
   cmd //c mklink //J "$(cygpath -w "$J")" "$(cygpath -w "$JT")" >/dev/null
   git -C "$T/main" worktree add -q "$J/worktrees/jself" -b cx/jself
   CODEX_HANDOFF_HOME="$J" t ok "build through a junctioned home" bash "$CX" build "$J/runs/jself" m "$J/worktrees/jself"
-  git -C "$T/main" worktree remove --force "$J/worktrees/jself"; cmd //c rmdir "$(cygpath -w "$J")" ;; esac
+  CODEX_HANDOFF_HOME="$J" t ok "read through a junctioned home" bash "$CX" read "$J/runs/jself" m2 "$J/worktrees/jself"
+  git -C "$T/main" worktree remove --force "$J/worktrees/jself"; cmd //c rmdir "$(cygpath -w "$J")"
+  # The same with the junction pointing to another drive (on GitHub's runners, temp is on C: and RUNNER_TEMP on D:)
+  if [ -n "${RUNNER_TEMP:-}" ] && [ "$(cygpath -m "$RUNNER_TEMP" | cut -c1)" != "$(cygpath -m "$T" | cut -c1)" ]; then
+    JT="$(cygpath -u "$RUNNER_TEMP")/cx-junction-target"; rm -rf "$JT"; mkdir -p "$JT/runs/xself" "$JT/worktrees"; echo brief > "$JT/runs/xself/n-brief.md"; echo brief > "$JT/runs/xself/o-brief.md"
+    cmd //c mklink //J "$(cygpath -w "$J")" "$(cygpath -w "$JT")" >/dev/null
+    git -C "$T/main" worktree add -q "$J/worktrees/xself" -b cx/xself
+    CODEX_HANDOFF_HOME="$J" t ok "build through a junction to another drive" bash "$CX" build "$J/runs/xself" n "$J/worktrees/xself"
+    CODEX_HANDOFF_HOME="$J" t ok "read through a junction to another drive" bash "$CX" read "$J/runs/xself" o "$J/worktrees/xself"
+    git -C "$T/main" worktree remove --force "$J/worktrees/xself"; cmd //c rmdir "$(cygpath -w "$J")"; rm -rf "$JT"
+  else echo "note: no second drive, skipped the junction-to-another-drive test"; fi ;; esac
 CODEX_HANDOFF_HOME="$AH" t no "run folder in the default home once moved" "must be under" bash "$CX" read "$R" j "$R"
 if [ "$2" = unix ]; then sed 's/limit=1800/limit=2/' "$CX" > "$T/short.sh"; export SID=hang; s=$(date +%s); bash "$T/short.sh" read "$R" i "$R" >/dev/null; s=$(( $(date +%s)-s )); x=$(cat "$R/i-exit.txt"); n=$((n+1))
   { [ "$x" = 124 ] || [ "$x" = 137 ]; } && [ $s -lt 15 ] || { echo "FAIL: time limit: exit $x after ${s}s"; fail=1; }; fi
