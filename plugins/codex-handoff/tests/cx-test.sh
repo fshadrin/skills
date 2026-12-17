@@ -60,6 +60,16 @@ case "$(uname)" in MINGW*|MSYS*) ;; *)  # names Windows can't have
   mkdir "$T/main/a"$'\t'"b"; touch "$T/main/a"$'\t'"b/.env"; t no "env file in an oddly named folder" "env files" bash "$CX" read "$R" g "$T/main"; rm -r "$T/main/a"$'\t'"b" ;; esac
 if [ "$(uname)" = Linux ]; then mkdir -p "$HOME/CODEX-HANDOFF/runs/self"; echo brief > "$HOME/CODEX-HANDOFF/runs/self/g-brief.md"
   t no "folder that differs only in upper case" "must be under" bash "$CX" read "$HOME/CODEX-HANDOFF/runs/self" g "$R"; fi
+# CODEX_HANDOFF_HOME and CODEX_HANDOFF_WORKTREES move the folders
+AH="$T/alt home"; mkdir -p "$AH/runs/self"; echo brief > "$AH/runs/self/k-brief.md"; echo brief > "$AH/runs/self/l-brief.md"
+CODEX_HANDOFF_HOME=relative t no "relative CODEX_HANDOFF_HOME" "full paths" bash "$CX" check
+CODEX_HANDOFF_HOME="$AH" CODEX_HANDOFF_WORKTREES="$T/x" t ok "check with moved folders" bash "$CX" check
+out=$(CODEX_HANDOFF_HOME="$AH" CODEX_HANDOFF_WORKTREES="$T/x" bash "$CX" check 2>&1); n=$((n+1)); grep -qF "alt home" <<< "$out" || { echo "FAIL: check names the moved folder -> $out"; fail=1; }
+CODEX_HANDOFF_HOME="$AH" CODEX_HANDOFF_WORKTREES="$T/x" t ok "build in a moved worktrees folder" bash "$CX" build "$AH/runs/self" k "$T/x/self"
+CODEX_HANDOFF_HOME="$AH" CODEX_HANDOFF_WORKTREES="$T/x" t no "build in the default worktrees folder once moved" "not under" bash "$CX" build "$AH/runs/self" l "$W"
+case "$(uname)" in MINGW*|MSYS*)  # a Windows path, as setx would store it
+  CODEX_HANDOFF_HOME="$(cygpath -w "$AH")" CODEX_HANDOFF_WORKTREES="$(cygpath -w "$T/x")" t ok "Windows-style paths" bash "$CX" read "$AH/runs/self" l "$T/x/self" ;; esac
+CODEX_HANDOFF_HOME="$AH" t no "run folder in the default home once moved" "must be under" bash "$CX" read "$R" j "$R"
 if [ "$2" = unix ]; then sed 's/limit=1800/limit=2/' "$CX" > "$T/short.sh"; export SID=hang; s=$(date +%s); bash "$T/short.sh" read "$R" i "$R" >/dev/null; s=$(( $(date +%s)-s )); x=$(cat "$R/i-exit.txt"); n=$((n+1))
   { [ "$x" = 124 ] || [ "$x" = 137 ]; } && [ $s -lt 15 ] || { echo "FAIL: time limit: exit $x after ${s}s"; fail=1; }; fi
 git worktree remove --force "$W"; git worktree remove --force "$W2"; cd /; rm -rf "$T"; echo "$2 ${3:-timeout}: $n checks, fail=$fail"; exit $fail

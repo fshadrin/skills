@@ -3,6 +3,7 @@
 # Usage: cx.sh check
 #        [CX_EFFORT=medium|high|xhigh|max] [CX_MODEL=name] cx.sh build|read|fix <run-folder> <name> <work-folder> [session-id, for fix]
 # Run folders live in ~/codex-handoff/runs and worktrees in ~/codex-handoff/worktrees.
+# CODEX_HANDOFF_HOME moves the whole folder; CODEX_HANDOFF_WORKTREES moves only the worktrees. Both must be full paths.
 # Reads <run-folder>/<name>-brief.md. Writes <name>-run.txt (mode and work folder), <name>.md (the answer), <name>.jsonl, <name>-stderr.txt, <name>-exit.txt.
 set -u
 die() { echo "cx: $*" >&2; exit 2; }
@@ -14,8 +15,11 @@ PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/AppData/Loca
 # A new Mac has a git command that only offers to install the real one, so run it.
 git --version >/dev/null 2>&1 || die "Git is not installed, or its installation is not finished"
 codex=$(command -v codex.exe || command -v codex.cmd || command -v codex) || die "Codex is not installed"
-mkdir -p "$HOME/codex-handoff/runs" "$HOME/codex-handoff/worktrees" || die "cannot create $HOME/codex-handoff"
-home=$(cd "$HOME/codex-handoff" && here) || die "cannot open $HOME/codex-handoff"
+H=${CODEX_HANDOFF_HOME:-$HOME/codex-handoff}; WT=${CODEX_HANDOFF_WORKTREES:-$H/worktrees}
+for d in "$H" "$WT"; do case "$d" in /*|[A-Za-z]:[/\\]*) ;; *) die "CODEX_HANDOFF_HOME and CODEX_HANDOFF_WORKTREES must be full paths: $d" ;; esac; done
+mkdir -p "$H/runs" "$WT" || die "cannot create $H/runs or $WT"
+home=$(cd "$H" && here) || die "cannot open $H"
+wthome=$(cd "$WT" && here) || die "cannot open $WT"
 if timeout --version 2>/dev/null | grep -q GNU; then limited() { timeout --kill-after=5 "$@"; }
 elif command -v perl >/dev/null; then  # macOS has no timeout command
   limited() { perl -e 'my $t = shift; my $p = fork; if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 }
@@ -43,7 +47,7 @@ env_files() { grep -iE '(^|/)(\.env|\.dev\.vars)(\.[^/]*)?$' | grep -qivE '\.(ex
 if [ "${1:-}" = check ]; then
   limited 60 "$codex" --version || die "Codex is installed but does not start"
   signed_in
-  echo "cx: ready. Codex is $codex, signed in with ChatGPT. Files go in $home"; exit 0
+  echo "cx: ready. Codex is $codex, signed in with ChatGPT. Files go in $home, worktrees in $wthome"; exit 0
 fi
 [ $# -ge 4 ] || die "usage: cx.sh check, or cx.sh build|read|fix <run-folder> <name> <work-folder> [session-id]"
 mode=$1 run=$2 name=$3 work=$4 session=${5:-}
@@ -75,7 +79,7 @@ else
 fi
 if [ "$mode" != read ]; then
   [ "$linked" = yes ] || die "not a linked worktree: refusing to write in $work"
-  case "$(norm <<< "$work")" in "$(norm <<< "$home")"/worktrees/*) ;; *) die "not under $home/worktrees: refusing to write in $work" ;; esac
+  case "$(norm <<< "$work")" in "$(norm <<< "$wthome")"/*) ;; *) die "not under $wthome: refusing to write in $work" ;; esac
   case "$(git branch --show-current)" in cx/*) ;; *) die "not on a cx/ branch: refusing to write in $work" ;; esac
   [ "$(basename "$work")" = "$(basename "$run")" ] || die "run folder and worktree are for different tasks: $run, $work"
   [ "$(git rev-parse --show-toplevel | norm)" = "$(norm <<< "$work")" ] || die "not a worktree root: $work"

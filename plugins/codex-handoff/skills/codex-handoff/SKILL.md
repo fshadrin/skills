@@ -166,10 +166,10 @@ Both the Claude plan and the ChatGPT plan have usage limits, and either can run 
 1. **Batch.** One task is one Codex job holding every related requirement. Never one small step per run. Make the worktree before the first run and point read-only runs at it too. The exception is a project without a Git commit yet (step 4). A `read` run may use the same project's main checkout when the project's rules need that (a judge, for example); the script refuses if it holds env files.
 2. **Uncommitted work.** First run `git -C "$P" rev-parse --show-prefix`. If it prints anything, the folder sits inside a bigger repo: stop and ask the user which one is the project, because Codex would get all of it. If the project has no Git commit yet, go to step 4. Otherwise run `git status --short` in it. The worktree starts from the last commit, so if the task depends on uncommitted changes, stop and ask the user to commit them first, or to let Claude do it.
 3. **Secrets, before anything is created or run.** Never copy a real `.env` or live keys into a worktree or a run folder: Codex, install scripts and logs could read them. The worktree would also include any that are committed, so the script in the next step checks the exact commit first and stops if it finds one. Then tell the user. Use the example file or made-up test values. If the task can't be tested without a real key, ask the user.
-4. **Worktree and run folder.** They live in `codex-handoff` in the user's home folder, never inside OneDrive, iCloud or Dropbox. Keep Codex's output out of the repo. If there is no project repo yet (a logo, a one-off design), ask the user where it should live before any `build` run.
+4. **Worktree and run folder.** They live in `codex-handoff` in the user's home folder, never inside OneDrive, iCloud or Dropbox. A user can move them with two optional settings (environment variables, full paths): `CODEX_HANDOFF_HOME` moves the whole folder (runs and log), `CODEX_HANDOFF_WORKTREES` moves only the worktrees. The commands below and the script follow them; never hard-code `~/codex-handoff`. Keep Codex's output out of the repo. If there is no project repo yet (a logo, a one-off design), ask the user where it should live before any `build` run.
 
    **A folder with no Git commit yet** (check with `git -C "$P" rev-parse --verify HEAD`):
-   - **For a `read` run** (a second opinion, a plan, a document to review), the project doesn't need a repo. Make only a new run folder, `~/codex-handoff/runs/<project>-<task>` (pick another task name if it exists, since it may hold another project's files), put the brief and copies of the files it needs in it, and pass the run folder as the work folder too. If that is the whole task, skip the worktree.
+   - **For a `read` run** (a second opinion, a plan, a document to review), the project doesn't need a repo. Make only a new run folder, `$H/runs/<project>-<task>` (with `H` set as in the block below) (pick another task name if it exists, since it may hold another project's files), put the brief and copies of the files it needs in it, and pass the run folder as the work folder too. If that is the whole task, skip the worktree.
    - **Before the first `build`,** tell the user in plain words that Git keeps a history so changes can be undone, and ask for their OK to set it up. Run `git init` if the folder isn't a repo. If `git config user.name` or `user.email` is empty, ask what name and email to record, mention that they become visible if the project is ever published, and set them for this project only. Look for secrets before adding files. Then commit the existing files, or use `git commit --allow-empty -m "Start"` in an empty folder. Then go on to the worktree below, like any other project.
 
    **Make the worktree.** Run this in Bash (Git Bash on Windows); if any line fails, stop and fix the cause, because later commands would otherwise hit the main checkout:
@@ -177,8 +177,8 @@ Both the Claude plan and the ChatGPT plan have usage limits, and either can run 
    ```bash
    set -e
    P="/full/path/to/the/project"; SLUG="short-task-name"
-   NAME="$(basename "$P" | tr ' ' '-')-$SLUG"; H="$HOME/codex-handoff"; W="$H/worktrees/$NAME"; R="$H/runs/$NAME"
-   mkdir -p "$H/runs" "$H/worktrees"
+   NAME="$(basename "$P" | tr ' ' '-')-$SLUG"; H="${CODEX_HANDOFF_HOME:-$HOME/codex-handoff}"; WT="${CODEX_HANDOFF_WORKTREES:-$H/worktrees}"; W="$WT/$NAME"; R="$H/runs/$NAME"
+   mkdir -p "$H/runs" "$WT"
    [ -z "$(git -C "$P" rev-parse --show-prefix)" ]   # fails if P is only a folder inside a bigger repo
    mkdir "$R"   # fails if this name was used before: pick a new SLUG. Leave this line out only if this same task's planning run made the folder
    BASE=$(git -C "$P" rev-parse HEAD); echo "$BASE" > "$R/base.txt"
@@ -207,10 +207,10 @@ Short and complete. Point to files; don't paste them. Never put secrets in it.
 
 ## 4. Run
 
-Always use the script next to this file, in Bash (Git Bash on Windows). It picks the model (`gpt-6.3-astra`; `CX_MODEL=<name>` changes it), reasoning effort (`xhigh` for `read`, `high` for `build` and `fix`; put `CX_EFFORT=medium`, `high`, `xhigh` or `max` in front of `bash` to match the budget mode or the difficulty; Max quality needs `CX_EFFORT=xhigh` on `build` and `fix`), sandbox and time limit (30, 90 and 60 minutes), writes only in a linked `cx/` worktree in `~/codex-handoff/worktrees` that has the same name as the run folder, refuses to read a main checkout that holds env files, resumes only a session that built in this worktree, and keeps each run's files apart.
+Always use the script next to this file, in Bash (Git Bash on Windows). It picks the model (`gpt-6.3-astra`; `CX_MODEL=<name>` changes it), reasoning effort (`xhigh` for `read`, `high` for `build` and `fix`; put `CX_EFFORT=medium`, `high`, `xhigh` or `max` in front of `bash` to match the budget mode or the difficulty; Max quality needs `CX_EFFORT=xhigh` on `build` and `fix`), sandbox and time limit (30, 90 and 60 minutes), writes only in a linked `cx/` worktree in the worktrees folder that has the same name as the run folder, refuses to read a main checkout that holds env files, resumes only a session that built in this worktree, and keeps each run's files apart.
 
 ```bash
-CX="${CLAUDE_SKILL_DIR}/cx.sh"; NAME="project-short-task-name"; R="$HOME/codex-handoff/runs/$NAME"; W="$HOME/codex-handoff/worktrees/$NAME"
+CX="${CLAUDE_SKILL_DIR}/cx.sh"; NAME="project-short-task-name"; H="${CODEX_HANDOFF_HOME:-$HOME/codex-handoff}"; R="$H/runs/$NAME"; W="${CODEX_HANDOFF_WORKTREES:-$H/worktrees}/$NAME"
 CX_EFFORT=xhigh bash "$CX" build "$R" build "$W"   # Max quality; leave CX_EFFORT out for ordinary work; reads build-brief.md, answer in build.md
 bash "$CX" read  "$R" plan-check "$W"     # reads plan-check-brief.md, answer in plan-check.md
 CX_EFFORT=xhigh bash "$CX" fix "$R" fix "$W" "$SESSION"  # SESSION is the ID the build printed; reads fix-brief.md, answer in fix.md
@@ -277,7 +277,7 @@ Whoever makes the last edit, rerun the full check on the exact version being com
 Small work skips this section: commit it only as the project allows.
 
 1. **Commit.** Claude commits on `cx/<slug>`, because the Codex sandbox can't. Then merge or open a PR only as the project's rules and the user allow. First check whether a push, pull request or merge triggers a deploy: if it does, it counts as one. Never deploy without the user's OK.
-2. **Log.** Add one row to `~/codex-handoff/handoff-log.csv`. Create the file with this header if it's missing:
+2. **Log.** Add one row to `$H/handoff-log.csv` (`~/codex-handoff/handoff-log.csv` unless `CODEX_HANDOFF_HOME` is set). Create the file with this header if it's missing:
    `date,project,task,codex_session,claude_before,claude_after,codex_5h_before,codex_5h_after,codex_week_before,codex_week_after,minutes,fix_rounds,result`
    Use `n/a` for a window the plan doesn't report. In `result`, name the budget mode the work actually ran in and note what the second opinion, the options or the review changed, so steps that never help can be dropped.
 3. **Clean up**, from the main checkout, only after the work is merged and `git -C "$W" status --short` is empty. Save any evidence the project requires first.
