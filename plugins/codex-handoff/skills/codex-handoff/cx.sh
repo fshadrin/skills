@@ -15,10 +15,12 @@ PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/AppData/Loca
 # A new Mac has a git command that only offers to install the real one, so run it.
 git --version >/dev/null 2>&1 || die "Git is not installed, or its installation is not finished"
 codex=$(command -v codex.exe || command -v codex.cmd || command -v codex) || die "Codex is not installed"
-H=${CODEX_HANDOFF_HOME:-$HOME/codex-handoff}; WT=${CODEX_HANDOFF_WORKTREES:-$H/worktrees}
-for d in "$H" "$WT"; do case "$d" in /*|[A-Za-z]:[/\\]*) ;; *) die "CODEX_HANDOFF_HOME and CODEX_HANDOFF_WORKTREES must be full paths: $d" ;; esac; done
-mkdir -p "$H/runs" "$WT" || die "cannot create $H/runs or $WT"
+H=${CODEX_HANDOFF_HOME:-$HOME/codex-handoff}; WT=${CODEX_HANDOFF_WORKTREES:-}
+for d in "$H" ${WT:+"$WT"}; do case "$d" in /*|[A-Za-z]:[/\\]*) ;; *) die "CODEX_HANDOFF_HOME and CODEX_HANDOFF_WORKTREES must be full paths: $d" ;; esac; done
+mkdir -p "$H/runs" || die "cannot create $H/runs"
 home=$(cd "$H" && here) || die "cannot open $H"
+# Resolve the worktrees folder from the resolved home, so a link to the home folder (a Windows junction) works as in 1.2.0.
+WT=${WT:-$home/worktrees}; mkdir -p "$WT" || die "cannot create $WT"
 wthome=$(cd "$WT" && here) || die "cannot open $WT"
 if timeout --version 2>/dev/null | grep -q GNU; then limited() { timeout --kill-after=5 "$@"; }
 elif command -v perl >/dev/null; then  # macOS has no timeout command
