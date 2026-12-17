@@ -8,9 +8,11 @@
 set -u
 die() { echo "cx: $*" >&2; exit 2; }
 if (pwd -W) >/dev/null 2>&1; then  # Git Bash on Windows: C:/... paths, where upper and lower case are the same
-  # pwd -P follows links and junctions, even to another drive; cygpath -m gives the C:/... form.
-  here() { cygpath -m "$(pwd -P)"; }; norm() { tr 'A-Z' 'a-z'; }
-else here() { pwd -P; }; norm() { cat; }; fi
+  here() { pwd -W; }; norm() { tr 'A-Z' 'a-z'; }; spelled() { cygpath -m "$1"; }
+else here() { pwd -P; }; norm() { cat; }; spelled() { echo "$1"; }; fi
+# True if $1 is inside $2. A folder reached through a link (a Windows junction, even to another drive) can be
+# reported by its own path or by the link's, so callers check both.
+under() { case "$(norm <<< "$1")" in "$(norm <<< "$2")"/*) return 0 ;; esac; return 1; }
 # Apps started from the desktop often miss these folders, where the Codex installers put it.
 PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/AppData/Local/Programs/OpenAI/Codex/bin:$HOME/AppData/Roaming/npm"
 # A new Mac has a git command that only offers to install the real one, so run it.
@@ -23,6 +25,7 @@ home=$(cd "$H" && here) || die "cannot open $H"
 # Resolve the worktrees folder from the resolved home, so a link to the home folder (a Windows junction) works as in 1.2.0.
 WT=${WT:-$home/worktrees}; mkdir -p "$WT" || die "cannot create $WT"
 wthome=$(cd "$WT" && here) || die "cannot open $WT"
+homel=$(spelled "$H"); wtl=$(spelled "${CODEX_HANDOFF_WORKTREES:-$H/worktrees}")  # the same folders as spelled, links not followed
 if timeout --version 2>/dev/null | grep -q GNU; then limited() { timeout --kill-after=5 "$@"; }
 elif command -v perl >/dev/null; then  # macOS has no timeout command
   limited() { perl -e 'my $t = shift; my $p = fork; if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 }
@@ -58,7 +61,7 @@ case "$name" in ''|[.-]*|*[!A-Za-z0-9._-]*) die "run name may only use letters, 
 run=$(cd "$run" 2>/dev/null && here) || die "no such run folder: $2"
 brief="$run/$name-brief.md"
 [ -s "$brief" ] || die "missing or empty brief: $brief"
-case "$(norm <<< "$run")" in "$(norm <<< "$home")"/runs/*) ;; *) die "run folder must be under $home/runs: $run" ;; esac
+under "$run" "$home/runs" || under "$run" "$homel/runs" || die "run folder must be under $home/runs: $run"
 for f in .jsonl .md -stderr.txt -exit.txt -run.txt; do [ ! -e "$run/$name$f" ] || die "'$name' was already used in this run folder: pick a new name"; done
 cd "$work" || die "no such folder: $work"
 work=$(here)
@@ -82,11 +85,10 @@ else
 fi
 if [ "$mode" != read ]; then
   [ "$linked" = yes ] || die "not a linked worktree: refusing to write in $work"
-  case "$(norm <<< "$work")" in "$(norm <<< "$wthome")"/*) ;; *) die "not under $wthome: refusing to write in $work" ;; esac
+  under "$work" "$wthome" || under "$work" "$wtl" || die "not under $wthome: refusing to write in $work"
   case "$(git branch --show-current)" in cx/*) ;; *) die "not on a cx/ branch: refusing to write in $work" ;; esac
   [ "$(basename "$work")" = "$(basename "$run")" ] || die "run folder and worktree are for different tasks: $run, $work"
-  top=$(cd "$(git rev-parse --show-toplevel)" && here) || die "cannot identify worktree root"
-  [ "$(norm <<< "$top")" = "$(norm <<< "$work")" ] || die "not a worktree root: $work"
+  [ -z "$(git rev-parse --show-prefix)" ] || die "not a worktree root: $work"
 fi
 case "$mode" in
   build) limit=5400 effort=${CX_EFFORT:-high} ;;

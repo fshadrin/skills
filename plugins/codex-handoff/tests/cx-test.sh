@@ -60,6 +60,7 @@ case "$(uname)" in MINGW*|MSYS*) ;; *)  # names Windows can't have
   mkdir "$T/main/a"$'\t'"b"; touch "$T/main/a"$'\t'"b/.env"; t no "env file in an oddly named folder" "env files" bash "$CX" read "$R" g "$T/main"; rm -r "$T/main/a"$'\t'"b" ;; esac
 if [ "$(uname)" = Linux ]; then mkdir -p "$HOME/CODEX-HANDOFF/runs/self"; echo brief > "$HOME/CODEX-HANDOFF/runs/self/g-brief.md"
   t no "folder that differs only in upper case" "must be under" bash "$CX" read "$HOME/CODEX-HANDOFF/runs/self" g "$R"; fi
+mkdir -p "$W/self"; echo brief > "$R/p-brief.md"; t no "folder inside a worktree, not its root" "not a worktree root" bash "$CX" build "$R" p "$W/self"; rmdir "$W/self"
 # CODEX_HANDOFF_HOME and CODEX_HANDOFF_WORKTREES move the folders
 AH="$T/alt home"; mkdir -p "$AH/runs/self"; echo brief > "$AH/runs/self/k-brief.md"; echo brief > "$AH/runs/self/l-brief.md"
 CODEX_HANDOFF_HOME=relative t no "relative CODEX_HANDOFF_HOME" "full paths" bash "$CX" check
