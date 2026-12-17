@@ -1,8 +1,8 @@
 {
-  "name": "codex-handoff",
-  "description": "Claude and Codex as one team",
-  "owner": { "name": "fshadrin" },
+  "name": "fshadrin-skills",
+  "description": "Fedor's reusable skills for Claude Code and Codex",
+  "owner": { "name": "fshadrin", "url": "https://github.com/fshadrin" },
   "plugins": [
-    { "name": "codex-handoff", "source": "./", "description": "Claude and OpenAI's Codex work as a team on your computer." }
+    { "name": "codex-handoff", "source": "./plugins/codex-handoff", "description": "Claude and OpenAI's Codex work as a team on your computer." }
   ]
 }

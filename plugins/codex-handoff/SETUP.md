@@ -19,8 +19,8 @@ You are Claude, and a user has asked you to set up codex-handoff on their comput
    - Runs use their ChatGPT plan, which has to be Plus or higher for the model this skill uses (GPT-6.3). If they have bought extra credits, Codex can spend those once the allowance runs out, and with automatic top-up on, ChatGPT can buy more.
 
    Then install it, or update it if it is already there (ask before replacing a copied folder):
-   - If the `claude` command works: `claude plugin marketplace add fshadrin/codex-handoff`, then `claude plugin install codex-handoff@codex-handoff`. To update: `claude plugin marketplace update codex-handoff`, then `claude plugin update codex-handoff@codex-handoff`.
-   - Otherwise: `git clone -c core.autocrlf=false https://github.com/fshadrin/codex-handoff` into a temporary folder, and copy its `skills/codex-handoff` folder to `~/.claude/skills/codex-handoff`.
+   - If the `claude` command works: `claude plugin marketplace add fshadrin/skills`, then `claude plugin install codex-handoff@fshadrin-skills`. To update: `claude plugin marketplace update fshadrin-skills`, then `claude plugin update codex-handoff@fshadrin-skills`.
+   - Otherwise: `git clone -c core.autocrlf=false https://github.com/fshadrin/skills` into a temporary folder, and copy its `plugins/codex-handoff/skills/codex-handoff` folder to `~/.claude/skills/codex-handoff`.
 
 4. **Check.** Run `bash <skill folder>/cx.sh check`, on Windows with the Git Bash from step 1. Use this instead of `codex login status`, which can print part of an API key. It ends with `ready` when Git, Codex and the sign-in work, or says what is wrong. Fix that with the user and run it again. The first real run shows whether their plan includes the model.
 

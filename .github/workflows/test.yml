@@ -15,6 +15,7 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: plugins/codex-handoff
     steps:
       - uses: actions/checkout@v7
       - name: Versions
@@ -39,9 +40,10 @@ jobs:
       - name: Install the plugin
         run: |
           npm install -g @anthropic-ai/claude-code
+          claude plugin validate ../..
           claude plugin validate .
-          claude plugin marketplace add ./
-          claude plugin install codex-handoff@codex-handoff
+          claude plugin marketplace add ../..
+          claude plugin install codex-handoff@fshadrin-skills
       - name: The installed check finds Codex and asks for the sign-in
         run: |
           cx=$(find ~/.claude/plugins/cache -name cx.sh | head -1)

@@ -11,10 +11,10 @@ codex-handoff는 Claude와 OpenAI의 코딩 AI인 Codex가 한 팀으로 일하�
 컴퓨터용 Claude 앱에서 **Code** 탭을 열고 **Local**을 선택한 다음, 아래 문장을 그대로 붙여 넣으세요. 일반 채팅이나 휴대폰 앱에서는 설치되지 않습니다. 필요한 것을 Claude가 모두 준비해 주고, 무언가를 설치하기 전에는 먼저 물어봅니다.
 
 ```
-https://raw.githubusercontent.com/fshadrin/codex-handoff/main/SETUP.md 를 읽고 codex-handoff를 설치해 줘. 설명은 한국어로 쉽게 해 줘.
+https://raw.githubusercontent.com/fshadrin/skills/main/plugins/codex-handoff/SETUP.md 를 읽고 codex-handoff를 설치해 줘. 설명은 한국어로 쉽게 해 줘.
 ```
 
-유료 Claude 요금제와 ChatGPT Plus 이상의 요금제가 필요합니다. 변경할 때마다 Windows, Mac, Linux에서 설치 과정과 스크립트를 [자동으로 테스트합니다](https://github.com/fshadrin/codex-handoff/actions/workflows/test.yml).
+유료 Claude 요금제와 ChatGPT Plus 이상의 요금제가 필요합니다. 변경할 때마다 Windows, Mac, Linux에서 설치 과정과 스크립트를 [자동으로 테스트합니다](https://github.com/fshadrin/skills/actions/workflows/test.yml).
 
 <details>
 <summary><b>터미널을 사용하시나요?</b></summary>
@@ -22,8 +22,8 @@ https://raw.githubusercontent.com/fshadrin/codex-handoff/main/SETUP.md 를 읽�
 Git과 [Codex CLI](https://learn.chatgpt.com/docs/codex/cli)가 이미 설치되어 있고 Codex에 ChatGPT 계정으로 로그인했다면, 터미널에서 실행한 Claude Code에 아래 명령어를 한 줄씩 입력하세요. Claude 플러그인 스토어가 아니라 이 GitHub 저장소에서 바로 설치됩니다.
 
 ```
-/plugin marketplace add fshadrin/codex-handoff
-/plugin install codex-handoff@codex-handoff
+/plugin marketplace add fshadrin/skills
+/plugin install codex-handoff@fshadrin-skills
 ```
 
 </details>
@@ -100,7 +100,7 @@ Codex에게 이 계획을 반박해 보라고 해 줘. 가장 먼저 문제가 �
 데스크톱 앱에서 설치했다면 설치할 때 쓴 문장을 다시 붙여 넣으세요. 터미널에서 설치했다면 Claude Code에 아래 명령어를 입력하세요.
 
 ```
-/plugin marketplace update codex-handoff
+/plugin marketplace update fshadrin-skills
 ```
 
 <sub>[MIT](../LICENSE) 라이선스. 개인 프로젝트이며 Anthropic이나 OpenAI가 만들거나 보증하지 않습니다.</sub>

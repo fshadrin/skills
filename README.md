@@ -1,106 +1,22 @@
-<p align="center"><img src="assets/hero.jpg" alt="codex-handoff" width="100%"></p>
+# Skills
 
-<h3 align="center">Claude briefs. Codex builds. Claude checks the work.</h3>
+Reusable skills for Claude Code and Codex, by [fshadrin](https://github.com/fshadrin). Each one lives in `plugins/<name>/` with its own README.
 
-<p align="center">English · <a href="i18n/README.ko.md">한국어</a> · <a href="i18n/README.ru.md">Русский</a></p>
-
-codex-handoff is a Claude Code skill that puts Claude and OpenAI's Codex on the same job. You talk to Claude. It hands the big work to Codex, tests what comes back, and asks for a second opinion before you commit to something you can't easily undo.
+| Skill | What it does |
+| --- | --- |
+| [codex-handoff](plugins/codex-handoff/README.md) | Claude briefs. Codex builds. Claude checks the work. |
 
 ## Install
 
-In the Claude app on your computer, open the **Code** tab, choose **Local**, and paste this:
+In Claude Code:
 
 ```
-Read https://raw.githubusercontent.com/fshadrin/codex-handoff/main/SETUP.md and set up codex-handoff for me.
+/plugin marketplace add fshadrin/skills
+/plugin install codex-handoff@fshadrin-skills
 ```
 
-Claude sets everything up and asks before it installs anything. You need a paid Claude plan and ChatGPT Plus or higher. The install and the script are [tested](https://github.com/fshadrin/codex-handoff/actions/workflows/test.yml) on Windows, Mac and Linux after every change.
+Or ask your AI: "Read the README of the skill at https://github.com/fshadrin/skills/tree/main/plugins/<name> and set it up for me."
 
-<details>
-<summary><b>Prefer the terminal?</b></summary>
+Already installed codex-handoff from `fshadrin/codex-handoff`? It keeps working and updating. To switch to this catalog, see [plugins/codex-handoff/MOVED.md](plugins/codex-handoff/MOVED.md).
 
-With Git and the [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) installed and signed in with ChatGPT, run these in Claude Code. They install straight from this repo, not from the Claude plugin store.
-
-```
-/plugin marketplace add fshadrin/codex-handoff
-/plugin install codex-handoff@codex-handoff
-```
-
-</details>
-
-## Why two models
-
-A model that checks its own work tends to miss its own mistakes. This repo is an example. Claude prepared it for release and its 22 tests all passed. Then Codex read it and said **STOP**, with six blocking problems. Three of them:
-
-| Claude's version | What Codex found |
-|---|---|
-| Said "ready" when Git was present | On a new Mac, Git can be present and still not work |
-| Said "ready" when Codex was signed in | A sign-in with an API key is billed per use |
-| Ignored upper and lower case in folder names | On some systems those are two different folders |
-
-## How it works
-
-<p align="center"><img src="assets/relay-en.jpg" alt="Claude writes the brief, Codex builds, Claude checks, a fresh Codex reviews, and Claude hands you the result" width="100%"></p>
-
-1. **Brief.** Claude writes down the goal, the limits and the checks that prove it's done.
-2. **Build.** Codex works in its own Git worktree, so your files stay as they are.
-3. **Check.** Claude reads the changes, runs the tests and tries the result.
-4. **Review.** In most modes, a fresh session that didn't build it reviews it too.
-5. **Fix.** Problems go back to the builder, and the fix gets checked again.
-
-You see the result and Codex's full answer. Small, safe edits skip all this: Claude just makes them.
-
-For a big decision, each model writes its own proposal before it sees the other's, and nothing gets built until both agree or you decide. When creative work needs a direction, both make options and judge them without knowing who made which.
-
-## Use it
-
-Claude picks the skill up by itself when a job is big enough, in any project. Codex then reads that project's files, which go to OpenAI. To be sure it's used, name it:
-
-```
-Use codex-handoff to add CSV export to the reports page.
-```
-```
-Use codex-handoff to decide with Codex how we should store user data.
-```
-```
-Use codex-handoff to make three directions for the home page.
-```
-```
-Have Codex argue against this plan. What breaks first?
-```
-
-### Choose what to spend
-
-| Say | What changes |
-|---|---|
-| `use Codex-first` | Codex plans and builds. The default, and the easiest on your Claude plan |
-| `use Claude-first` | Claude plans and builds, which spares your ChatGPT plan |
-| `use best value` | Less effort, one round of fixes, no extra reviewer on ordinary work |
-| `use max quality` | The most thinking, and reviews from both models |
-
-Big, risky and creative work always gets max quality, unless you turn it off for that task.
-
-### Choose who leads
-
-| Say | What changes |
-|---|---|
-| `use supervisor mode` | Claude plans and builds. Codex reviews and can veto |
-| `use lead mode` | Codex plans a longer project and builds it in batches. Claude checks each one |
-
-## What stays with you
-
-- Deploying, deleting, buying anything for your project and changing the goal always need your OK.
-- Codex doesn't get your uncommitted `.env` files. The work also stops if it finds some common key file names among your committed files. It doesn't look inside files.
-- Codex runs only through your ChatGPT sign-in. The script refuses API keys, which are billed per use. If you bought extra credits or turned on automatic top-up in ChatGPT, those can be spent without asking once your plan's allowance runs out.
-
-Runs count toward both plans' limits. Briefs, answers and worktrees are kept in `codex-handoff` in your home folder.
-
-## Update
-
-```
-/plugin marketplace update codex-handoff
-```
-
-In the desktop app, paste the setup line again.
-
-<sub>[MIT](LICENSE). A personal project, not made or endorsed by Anthropic or OpenAI.</sub>
+MIT licensed.

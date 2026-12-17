@@ -1,0 +1,18 @@
+{
+  "name": "codex-handoff",
+  "version": "1.2.0",
+  "description": "Claude and OpenAI's Codex work as a team on your computer: Claude briefs and checks, Codex builds, and both weigh in on big decisions.",
+  "author": {
+    "name": "fshadrin",
+    "url": "https://github.com/fshadrin"
+  },
+  "homepage": "https://github.com/fshadrin/skills/tree/main/plugins/codex-handoff",
+  "repository": "https://github.com/fshadrin/skills",
+  "license": "MIT",
+  "keywords": [
+    "codex",
+    "second-opinion",
+    "code-review",
+    "delegation"
+  ]
+}

@@ -11,10 +11,10 @@ codex-handoff — это скилл для Claude Code, с которым Claude
 В приложении Claude на компьютере откройте вкладку **Code**, выберите **Local** и вставьте вот это:
 
 ```
-Прочитай https://raw.githubusercontent.com/fshadrin/codex-handoff/main/SETUP.md и настрой мне codex-handoff.
+Прочитай https://raw.githubusercontent.com/fshadrin/skills/main/plugins/codex-handoff/SETUP.md и настрой мне codex-handoff.
 ```
 
-Claude всё настроит и спросит, прежде чем что-то устанавливать. Нужны платный тариф Claude и ChatGPT Plus или выше. Установка и скрипт [проверяются](https://github.com/fshadrin/codex-handoff/actions/workflows/test.yml) на Windows, Mac и Linux после каждого изменения.
+Claude всё настроит и спросит, прежде чем что-то устанавливать. Нужны платный тариф Claude и ChatGPT Plus или выше. Установка и скрипт [проверяются](https://github.com/fshadrin/skills/actions/workflows/test.yml) на Windows, Mac и Linux после каждого изменения.
 
 <details>
 <summary><b>Удобнее в терминале?</b></summary>
@@ -22,8 +22,8 @@ Claude всё настроит и спросит, прежде чем что-т�
 Если Git и [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) уже установлены и в Codex выполнен вход через ChatGPT, введите эти команды в Claude Code. Они ставят скилл прямо из этого репозитория, а не из магазина плагинов Claude.
 
 ```
-/plugin marketplace add fshadrin/codex-handoff
-/plugin install codex-handoff@codex-handoff
+/plugin marketplace add fshadrin/skills
+/plugin install codex-handoff@fshadrin-skills
 ```
 
 </details>
@@ -98,7 +98,7 @@ Claude всё настроит и спросит, прежде чем что-т�
 ## Обновление
 
 ```
-/plugin marketplace update codex-handoff
+/plugin marketplace update fshadrin-skills
 ```
 
 В приложении отправьте строку для установки ещё раз.

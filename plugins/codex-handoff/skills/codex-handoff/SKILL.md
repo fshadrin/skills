@@ -107,7 +107,7 @@ bash "${CLAUDE_SKILL_DIR}/cx.sh" check
 It ends with `ready` when Git and Codex start and Codex is signed in with ChatGPT. It doesn't test the model: the first real run does. Otherwise it says what is wrong:
 
 - **Sign-in or settings problem:** follow step 5 and stop. The fallback below doesn't apply.
-- **Git or Codex is missing or doesn't start:** tell the user in plain words, point them to the setup guide at https://github.com/fshadrin/codex-handoff and offer to help fix it. Use the fallback only if they'd rather go on without Codex.
+- **Git or Codex is missing or doesn't start:** tell the user in plain words, point them to the setup guide at https://github.com/fshadrin/skills/tree/main/plugins/codex-handoff and offer to help fix it. Use the fallback only if they'd rather go on without Codex.
 - **Cloud session:** use the fallback.
 
 1. **Say so first,** in one line: Codex can't take part here, and the work can move to a Claude Code session on the user's own computer.
