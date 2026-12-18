@@ -12,7 +12,7 @@
       {
         "matcher": "startup|resume|clear",
         "hooks": [
-          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}\"/hooks/session-line.sh", "timeout": 20, "onFailure": "continue" }
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}\"/hooks/session-line.sh", "timeout": 10, "onFailure": "continue" }
         ]
       }
     ]

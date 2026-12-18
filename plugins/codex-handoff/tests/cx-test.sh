@@ -215,11 +215,13 @@ printf "${good}codex_reports: plus\r\ncodex_out: Carry-on\r\n" > "$H/plans.md"; 
 hk 2 "codex exec" 'codex exec -m gpt "hi"'; hk 2 "codex.cmd with options first" 'cd /x && codex.cmd -c a=b exec -'; hk 2 "a full path to codex" '"/c/Users/a b/npm/codex" exec x'; hk 2 "codex review" 'codex review'
 hk 2 "the script by name" 'bash ~/.claude/skills/codex-handoff/cx.sh build "$R" a "$W"'; hk 2 "the script through a variable" 'CX="$HOME/x/cx.sh"; R=1; CX_EFFORT=xhigh bash "$CX" read "$R" plan "$W"'; hk 2 "the script through a braced variable, on two lines" 'CX=/x/cx.sh
 bash "${CX}" fix "$R" fix "$W" abc'
+hk 2 "the mode in an array" 'nohup env CX_EFFORT=xhigh bash "$CX" "${args[@]}" > out 2>&1 &'; hk 2 "a path with a space" 'bash "/c/a b/cx.sh" "$MODE" r n w'; hk 2 "one safe call and one run" 'bash "$CX" limits; bash "$CX" build r n w'
+hk 0 "the script as a file" 'wc -c SKILL.md cx.sh references/a.md; bash -n cx.sh && cat cx.sh | head'; hk 0 "setting the variable" 'CX="$HOME/x/cx.sh"; echo "$CX"'; hk 0 "limits then plans" 'bash "$CX" limits; bash "/c/a b/cx.sh" plans'
 hk 0 "limits" 'bash "$CX" limits'; hk 0 "resume" 'bash /x/cx.sh resume'; hk 0 "plans" 'bash "$CX" plans'; hk 0 "the folder name" 'ls ~/codex-handoff/runs && cat ~/.codex/config.toml'; hk 0 "another program" 'npm exec codex-thing; echo codexexec'; hk 0 "prose about Codex" 'git commit -m "note: codex is how we exec reviews"'
 n=$((n+1)); out=$(echo 'not json' | bash "$G/codex-guard.sh" 2>&1); [ $? = 0 ] || { echo "FAIL: hook: unreadable input must not block -> $out"; fail=1; }
 n=$((n+1)); out=$(echo '{"tool_name":"Bash","tool_input":{"command":"codex exec x"}}' | bash "$G/codex-guard.sh" 2>&1); [ $? = 2 ] && grep -q "Codex is stopped (Why: a test)" <<< "$out" || { echo "FAIL: hook: message -> $out"; fail=1; }
-n=$((n+1)); out=$(echo '{}' | bash "$G/session-line.sh" 2>&1); grep -q "^codex-handoff: CODEX IS STOPPED" <<< "$out" || { echo "FAIL: session line while stopped -> $out"; fail=1; }
-rm "$H/codex-stopped.md"; n=$((n+1)); out=$(echo '{}' | bash "$G/session-line.sh" 2>&1); grep -q "^codex-handoff: step " <<< "$out" || { echo "FAIL: session line -> $out"; fail=1; }
+n=$((n+1)); out=$(echo '{}' | bash "$G/session-line.sh" 2>&1); grep -q "^codex-handoff: CODEX IS STOPPED (Why: a test).*carries on with Claude alone" <<< "$out" || { echo "FAIL: session line while stopped -> $out"; fail=1; }
+rm "$H/codex-stopped.md"; n=$((n+1)); out=$(echo '{}' | bash "$G/session-line.sh" 2>&1); grep -q "^codex-handoff: Codex's week was at [0-9]*% used after the last logged run (20" <<< "$out" || { echo "FAIL: session line -> $out"; fail=1; }
 rm "$H/plans.md"; n=$((n+1)); out=$(echo '{}' | bash "$G/session-line.sh" 2>&1); [ -z "$out" ] || { echo "FAIL: session line without plans must be silent -> $out"; fail=1; }
 rm -r "$HOME/.codex/sessions" "$HOME/.codex/archived_sessions"; rm -f "$H"/codex-resumed.txt
 if [ "$2" = unix ]; then sed 's/limit=1800/limit=2/' "$CX" > "$T/short.sh"; export SID=hang; s=$(date +%s); bash "$T/short.sh" read "$R" i "$R" >/dev/null; s=$(( $(date +%s)-s )); x=$(cat "$R/i-exit.txt"); n=$((n+1))
