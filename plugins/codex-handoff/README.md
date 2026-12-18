@@ -73,10 +73,10 @@ Have Codex argue against this plan. What breaks first?
 
 The first time, Claude asks which Claude and ChatGPT plans you have and which one usually runs out first. It then suggests the modes that fit and saves your choice. Change it any time: `Codex runs out first now`.
 
-- If ChatGPT runs out first, Claude builds, and Codex reviews and challenges.
+- If ChatGPT runs out first, Codex plans and reviews, and Claude builds and tests.
 - If Claude runs out first, Codex builds, and Claude briefs and checks.
 - It adapts to the Claude model you're on. On a smaller model, planning and reviewing move to Codex and to a fresh Claude on the model you chose for reviews (your strongest, unless you name another).
-- It watches Codex's usage. When you're using it faster than the week allows, building moves to Claude and Codex is kept for reviews and big decisions. If the limit is reached, it stops, saves the work and asks you.
+- It watches Codex's usage. When you're using it faster than the week allows, building moves to Claude and Codex is kept for reviews and big decisions. If the limit is reached, it stops, saves the work and asks you. If you'd rather not wait, say `when Codex is out, carry on with Claude`: ordinary work then continues with Claude alone and is marked as not reviewed by Codex, while big, risky and creative work still waits for you.
 
 ### Choose what to spend
 
@@ -93,8 +93,15 @@ Big, risky and creative work always gets max quality, unless you turn it off for
 
 | Say | What changes |
 |---|---|
+| `use planner mode` | Codex plans what isn't obvious and reviews. Claude builds and tests |
 | `use supervisor mode` | Claude plans and builds. Codex reviews and can veto |
 | `use lead mode` | Codex plans a longer project and builds it in batches. Claude checks each one |
+
+### Commands and the stop guard
+
+In Claude Code the plugin adds three commands: `/codex-handoff:limits` shows Codex's usage and whether it is stopped, `/codex-handoff:plans` shows or changes your saved plans, and `/codex-handoff:mode` shows or switches the modes.
+
+While Codex is stopped at its limit, a hook refuses any command that would start it, until you say it may run again. Each session also opens with one line on how much of Codex's limit is used.
 
 ## What stays with you
 

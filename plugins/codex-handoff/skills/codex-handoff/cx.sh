@@ -201,12 +201,13 @@ advice() {
     unknown) echo "step unknown: say that Codex's usage is unknown, and ask before a Big task or a long run" ;;
     0) echo "step 0: on pace. Use the roles that were chosen" ;;
     1) if [ "$tighter" = claude ]; then echo "step 1: Codex is ahead of pace, but Claude is the tighter plan. Ask the user before moving work to Claude"
+       elif [ "$(tr 'A-Z' 'a-z' <<< "${CX_LEAD:-$(plan lead)}")" = planner ]; then echo "step 1: ahead of pace. Codex stops planning ordinary work: Claude plans it. Its reviews and its part in Big decisions stay"
        else echo "step 1: ahead of pace. Codex stops building ordinary work. Its reviews and its part in Big decisions stay"; fi ;;
     2) if [ "$tighter" = claude ]; then echo "step 2: Codex is far ahead of pace, but Claude is the tighter plan. Ask the user before moving work to Claude"
        else echo "step 2: far ahead of pace. Codex only for work in Max quality: Big decisions, risky changes and creative work"; fi ;;
-    3) echo "step 3: 85% or more used. Tell the user the number and the reset time, and wait for their answer. The script refuses a run without CX_LOW_OK=<the task's run folder name>, which is only for after their OK" ;;
+    3) echo "step 3: 85% or more used. Tell the user the number and the reset time, and wait for their answer before any Codex run.$([ "$tighter" = claude ] || echo " Ordinary work goes on without Codex as in step 2.") The script refuses a run without CX_LOW_OK=<the task's run folder name>, which is only for after their OK" ;;
     4) if [ "${2:-}" = "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ] && [ -n "${2:-}" ]; then echo "step 4 in the last record, but the user let Codex run again after it (cx.sh resume). Runs may start. Codex stops again if a run hits the limit or a new record shows it"
-       else echo "step 4: the limit is reached, or the record shows 100% used. Codex is stopped until the user decides"; fi ;;
+       else echo "step 4: the limit is reached, or the record shows 100% used. Codex is stopped until the user decides$(carry)"; fi ;;
   esac
 }
 # A reached limit is saved, so that no later run starts until the user has decided. A passed reset time never clears it.
@@ -219,7 +220,8 @@ stop_codex() {
     return 1
   fi
 }
-stopped() { echo "cx: CODEX IS STOPPED. $(sed -n 2p "$stopfile"). Start no Codex run, not even a retry. Save progress and report to the user, who decides. Never assume a reset. After their OK: cx.sh resume"; }
+carry() { [ "$(plan codex_out | tr 'A-Z' 'a-z')" != carry-on ] || echo ". plans.md says codex_out: carry-on, so ordinary work that is not in Max quality carries on with Claude alone, marked as not reviewed by Codex. Big, risky and creative work waits for the user"; }
+stopped() { echo "cx: CODEX IS STOPPED. $(sed -n 2p "$stopfile"). Start no Codex run, not even a retry. Save progress and report to the user, who decides. Never assume a reset. After their OK: cx.sh resume$(carry)"; }
 # The user's subscriptions and the modes they chose for them, saved once in plans.md.
 plans() {
   p=$(sed -n 's/.*"plan_type":"\([^"]*\)".*/\1/p' <<< "$(reading)"); [ -z "$p" ] || echo "cx: Codex reports the ChatGPT plan as: $p"
@@ -227,9 +229,11 @@ plans() {
     echo "cx: plans: not set. Ask the user which Claude and ChatGPT plans they have and which runs out first, let them choose the modes, then save $home/plans.md"; return 0
   fi
   bad=
-  for want in 'claude_plan:' 'claude_model:' 'chatgpt_plan:' 'tighter:codex|claude|neither|unknown' 'budget:codex-first|claude-first|best value|max quality' 'lead:auto|supervisor|lead'; do
+  for want in 'claude_plan:' 'claude_model:' 'chatgpt_plan:' 'tighter:codex|claude|neither|unknown' 'budget:codex-first|claude-first|best value|max quality' 'lead:auto|supervisor|planner|lead' '?codex_out:ask|carry-on'; do
+    optional=; case "$want" in '?'*) optional=1; want=${want#?} ;; esac
     key=${want%%:*}; values=${want#*:}; count=$(tr -d '\r' < "$home/plans.md" | grep -c "^$key:"); value=$(plan "$key" | tr 'A-Z' 'a-z')
-    if [ "$count" -ne 1 ] || [ -z "$value" ]; then bad="$bad  '$key:' must be there once, with a value (found $count)$nl"
+    if [ -n "$optional" ] && [ "$count" -eq 0 ]; then continue
+    elif [ "$count" -ne 1 ] || [ -z "$value" ]; then bad="$bad  '$key:' must be there once, with a value (found $count)$nl"
     elif [ -n "$values" ] && ! grep -qxE "($values)" <<< "$value"; then bad="$bad  '$key:' must be one of: $values$nl"; fi
   done
   saw=$(plan codex_reports)

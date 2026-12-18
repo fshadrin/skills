@@ -49,3 +49,9 @@ jobs:
           cx=$(find ~/.claude/plugins/cache -name cx.sh | head -1)
           out=$(/bin/bash "$cx" check 2>&1) && exit 1
           echo "$out"; grep -q 'Codex is not signed in' <<< "$out"
+      - name: The installed plugin has its reference files, hooks and commands
+        run: |
+          root=$(dirname "$(dirname "$(dirname "$(find ~/.claude/plugins/cache -name cx.sh | head -1)")")")
+          ls "$root/skills/codex-handoff/references/failures.md" "$root/hooks/hooks.json" "$root/hooks/codex-guard.sh" "$root/hooks/session-line.sh" "$root/commands/limits.md"
+          echo '{"tool_name":"Bash","tool_input":{"command":"codex exec x"}}' | /bin/bash "$root/hooks/codex-guard.sh"
+

@@ -104,6 +104,7 @@ for b in q0 q1 q2 q3 q4 q5 q6 q7 q8 q9 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 review
 lim "limits with no record" "step unknown"
 mkdir -p "$S"; rec 2026-12-18T01:00:00Z "$(win 10.0 $soon)" > "$F"; lim "on pace" "step 0"; lim "names the week" "week: 10% used, 14% of the time gone"
 rec 2026-12-18T01:30:00Z "$(win 24.0 $soon)" >> "$F"; lim "ahead of pace" "step 1: ahead of pace"
+lim "step 1 without Planner" "Codex stops building ordinary work"; CX_LEAD=Planner lim "step 1 in Planner" "Codex stops planning ordinary work"
 rec 2026-12-18T02:00:00Z "$(win 31.5 $soon)" >> "$F"; lim "rounds up" "week: 32% used"
 rec 2026-12-18T03:00:00Z "$(win 99.0 $soon)" null false premium > "$S/rollout-b.jsonl"; lim "another limit's record is ignored" "week: 32% used"
 echo '{"timestamp":"2026-12-18T03:30:00Z","type":"response_item","payload":{"text":"\"rate_limits\":{\"primary\":{\"used_percent\":99.0}}"}}' >> "$F"; lim "a conversation line is ignored" "week: 32% used"
@@ -202,7 +203,25 @@ printf "${good}codex_reports: pro\r\n" > "$H/plans.md"; pl "the ChatGPT plan cha
 printf "${good}tighter: claude\r\n" > "$H/plans.md"; pl "two answers for one line" "'tighter:' must be there once, with a value (found 2)"
 printf 'claude_plan: big\nchatgpt_plan: plus\ntighter: maybe\nbudget: Max quality\nlead: Auto\n' > "$H/plans.md"; pl "bad tighter" "'tighter:' must be one of"; pl "missing model" "'claude_model:' must be there once"
 out=$(bash "$CX" plans 2>&1); n=$((n+1)); grep -q "'budget:'\|'lead:'" <<< "$out" && { echo "FAIL: good lines refused -> $out"; fail=1; }
-rm -r "$HOME/.codex/sessions" "$HOME/.codex/archived_sessions" "$H/plans.md"; rm -f "$H"/codex-resumed.txt
+printf "${good}codex_reports: plus\r\n" | sed 's/Supervisor/Planner/' > "$H/plans.md"; pl "Planner is a lead mode" "plans: ok"
+printf "${good}codex_reports: plus\r\ncodex_out: maybe\r\n" > "$H/plans.md"; pl "bad codex_out" "'codex_out:' must be one of: ask|carry-on"
+printf "${good}codex_reports: plus\r\ncodex_out: ask\r\n" > "$H/plans.md"; pl "codex_out: ask" "plans: ok"
+# The hook that blocks Codex commands while Codex is stopped, and the line at session start.
+G="$(dirname "$CX")/../../hooks"; hk() { want=$1; desc=$2; shift 2; out=$(perl -MJSON::PP -e 'print JSON::PP->new->encode({tool_name => "Bash", tool_input => {command => $ARGV[0]}})' "$1" | bash "$G/codex-guard.sh" 2>&1); got=$?; n=$((n+1)); [ $got = $want ] || { echo "FAIL: hook: $desc -> $got $out"; fail=1; }; }
+rm -f "$H/codex-stopped.md"; hk 0 "codex exec is let through while Codex is not stopped" 'codex exec -m x "hi"'
+printf 'Codex stopped 2026-12-18T00:00Z\nWhy: a test\n' > "$H/codex-stopped.md"
+lim "a stop without carry-on only waits" "After their OK: cx.sh resume"; n=$((n+1)); bash "$CX" limits 2>&1 | grep -q "carries on" && { echo "FAIL: carry-on without the setting"; fail=1; }
+printf "${good}codex_reports: plus\r\ncodex_out: Carry-on\r\n" > "$H/plans.md"; pl "codex_out: carry-on" "plans: ok"; lim "a stop with carry-on says so" "ordinary work that is not in Max quality carries on with Claude alone"
+hk 2 "codex exec" 'codex exec -m gpt "hi"'; hk 2 "codex.cmd with options first" 'cd /x && codex.cmd -c a=b exec -'; hk 2 "a full path to codex" '"/c/Users/a b/npm/codex" exec x'; hk 2 "codex review" 'codex review'
+hk 2 "the script by name" 'bash ~/.claude/skills/codex-handoff/cx.sh build "$R" a "$W"'; hk 2 "the script through a variable" 'CX="$HOME/x/cx.sh"; R=1; CX_EFFORT=xhigh bash "$CX" read "$R" plan "$W"'; hk 2 "the script through a braced variable, on two lines" 'CX=/x/cx.sh
+bash "${CX}" fix "$R" fix "$W" abc'
+hk 0 "limits" 'bash "$CX" limits'; hk 0 "resume" 'bash /x/cx.sh resume'; hk 0 "plans" 'bash "$CX" plans'; hk 0 "the folder name" 'ls ~/codex-handoff/runs && cat ~/.codex/config.toml'; hk 0 "another program" 'npm exec codex-thing; echo codexexec'; hk 0 "prose about Codex" 'git commit -m "note: codex is how we exec reviews"'
+n=$((n+1)); out=$(echo 'not json' | bash "$G/codex-guard.sh" 2>&1); [ $? = 0 ] || { echo "FAIL: hook: unreadable input must not block -> $out"; fail=1; }
+n=$((n+1)); out=$(echo '{"tool_name":"Bash","tool_input":{"command":"codex exec x"}}' | bash "$G/codex-guard.sh" 2>&1); [ $? = 2 ] && grep -q "Codex is stopped (Why: a test)" <<< "$out" || { echo "FAIL: hook: message -> $out"; fail=1; }
+n=$((n+1)); out=$(echo '{}' | bash "$G/session-line.sh" 2>&1); grep -q "^codex-handoff: CODEX IS STOPPED" <<< "$out" || { echo "FAIL: session line while stopped -> $out"; fail=1; }
+rm "$H/codex-stopped.md"; n=$((n+1)); out=$(echo '{}' | bash "$G/session-line.sh" 2>&1); grep -q "^codex-handoff: step " <<< "$out" || { echo "FAIL: session line -> $out"; fail=1; }
+rm "$H/plans.md"; n=$((n+1)); out=$(echo '{}' | bash "$G/session-line.sh" 2>&1); [ -z "$out" ] || { echo "FAIL: session line without plans must be silent -> $out"; fail=1; }
+rm -r "$HOME/.codex/sessions" "$HOME/.codex/archived_sessions"; rm -f "$H"/codex-resumed.txt
 if [ "$2" = unix ]; then sed 's/limit=1800/limit=2/' "$CX" > "$T/short.sh"; export SID=hang; s=$(date +%s); bash "$T/short.sh" read "$R" i "$R" >/dev/null; s=$(( $(date +%s)-s )); x=$(cat "$R/i-exit.txt"); n=$((n+1))
   { [ "$x" = 124 ] || [ "$x" = 137 ]; } && [ $s -lt 15 ] || { echo "FAIL: time limit: exit $x after ${s}s"; fail=1; }; fi
 git worktree remove --force "$W"; git worktree remove --force "$W2"; cd /; rm -rf "$T"; echo "$2 ${3:-timeout}: $n checks, fail=$fail"; exit $fail
