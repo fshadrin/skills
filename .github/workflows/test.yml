@@ -66,6 +66,8 @@ jobs:
           export CODEX_HANDOFF_HOME="$RUNNER_TEMP/guard-home"; mkdir -p "$CODEX_HANDOFF_HOME"
           ps='{"tool_name":"PowerShell","tool_input":{"command":"& codex.cmd exec x"}}'
           echo "$ps" | /bin/bash "$root/hooks/codex-guard.sh"
+          # The Windows installer puts codex on PATH for later sessions only, so this job adds its folder here.
+          command -v codex > /dev/null || export PATH="$PATH:$HOME/AppData/Local/Programs/OpenAI/Codex/bin"
           # The stand-in on PATH, as the session start sets it up: the real codex answers while Codex is not stopped.
           export CLAUDE_ENV_FILE="$RUNNER_TEMP/session-env"; echo '{}' | /bin/bash "$root/hooks/session-line.sh"
           . "$CLAUDE_ENV_FILE"; command -v codex | grep -q 'hooks/bin/codex'; codex --version
