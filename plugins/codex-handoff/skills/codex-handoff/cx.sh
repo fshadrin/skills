@@ -76,7 +76,8 @@ plans() {
   fi
   echo "cx: the user's plans and modes ($home/plans.md):"; cat "$home/plans.md"
   for want in 'tighter: codex|claude|neither|unknown' 'budget: Codex-first|Claude-first|Best value|Max quality' 'lead: Auto|Supervisor|Lead'; do
-    grep -qiE "^${want%%:*}: *(${want#*: }) *\$?$" <(tr -d '\r' < "$home/plans.md") || echo "cx: plans.md needs a line '${want%%:*}:' with one of: ${want#*: }"
+    key=${want%%:*}; values=${want#*: }
+    tr -d '\r' < "$home/plans.md" | grep -qiE "^$key: *($values) *\$" || echo "cx: plans.md needs a line '$key:' with one of: $values"
   done
 }
 if [ "${1:-}" = plans ]; then plans; exit 0; fi
