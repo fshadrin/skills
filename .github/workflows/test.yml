@@ -53,12 +53,14 @@ jobs:
         run: |
           root=$(dirname "$(dirname "$(dirname "$(find ~/.claude/plugins/cache -name cx.sh | head -1)")")")
           for f in choosing-plans smaller-claude lead-mode no-codex big-decisions creative pairing-plays no-git-yet failures; do ls "$root/skills/codex-handoff/references/$f.md"; done
-          ls "$root/hooks/hooks.json" "$root/hooks/codex-guard.sh" "$root/hooks/session-line.sh" "$root/commands/limits.md" "$root/commands/plans.md" "$root/commands/mode.md"
+          ls "$root/hooks/hooks.json" "$root/hooks/codex-guard.sh" "$root/hooks/codex-guard.pl" "$root/hooks/session-line.sh" "$root/commands/limits.md" "$root/commands/plans.md" "$root/commands/mode.md"
           export CODEX_HANDOFF_HOME="$RUNNER_TEMP/guard-home"; mkdir -p "$CODEX_HANDOFF_HOME"
           run='{"tool_name":"Bash","tool_input":{"command":"codex exec x"}}'
           echo "$run" | /bin/bash "$root/hooks/codex-guard.sh"
           printf 'Codex stopped\nWhy: a test\n' > "$CODEX_HANDOFF_HOME/codex-stopped.md"
-          if echo "$run" | /bin/bash "$root/hooks/codex-guard.sh"; then echo "the installed guard let a Codex run through while stopped"; exit 1; fi
-          echo '{"tool_name":"PowerShell","tool_input":{"command":"& codex.cmd exec x"}}' | /bin/bash "$root/hooks/codex-guard.sh" && exit 1
+          rc=0; echo "$run" | /bin/bash "$root/hooks/codex-guard.sh" || rc=$?
+          [ "$rc" = 2 ] || { echo "the installed guard answered $rc to a Codex run while stopped, not 2"; exit 1; }
+          rc=0; echo '{"tool_name":"PowerShell","tool_input":{"command":"& codex.cmd exec x"}}' | /bin/bash "$root/hooks/codex-guard.sh" || rc=$?
+          [ "$rc" = 2 ] || { echo "the installed guard answered $rc to a PowerShell Codex run while stopped, not 2"; exit 1; }
           echo '{"tool_name":"Bash","tool_input":{"command":"git status"}}' | /bin/bash "$root/hooks/codex-guard.sh"
           echo '{}' | /bin/bash "$root/hooks/session-line.sh" | grep -q 'CODEX IS STOPPED'

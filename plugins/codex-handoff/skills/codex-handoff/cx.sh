@@ -87,14 +87,13 @@ js() { perl -MJSON::PP -e '
       chomp $f; my ($h, $size);
       if ($f =~ /\.zst$/) { open($h, "-|", "zstd", "-dcq", $f) or next; $size = 0; }  # an older file that Codex compressed
       else { open($h, "<", $f) or next; $size = -s $h; }
-      binmode $h; my $found = 0;
-      # The end of the file first. Only if it holds no usage record, the whole file: a long tool output can fill the end.
-      for my $from ($size > 400000 ? ($size - 400000, 0) : (0)) {
-        seek($h, $from, 0); <$h> if $from;  # the first line of a cut is not whole
-        # Decoding every record took many seconds with hundreds of long sessions, and only the newest is used. So each
-        # line first gets the latest time written anywhere in it, which its own time cannot exceed, and lines are
-        # decoded newest first. A line is skipped only when that time is a whole second older than the best record
-        # found so far, so the result is the same as decoding them all, whatever order the file is in.
+      binmode $h;
+      # The whole file is read, because a long tool output can push the newest record far from the end. Decoding every
+      # record took many seconds with hundreds of long sessions, and only the newest is used. So each line first gets
+      # the latest time written anywhere in it, which its own time cannot exceed, and lines are decoded newest first.
+      # A line is skipped only when that time is a whole second older than the best record found so far, in this file
+      # or an earlier one, so the result is the same as decoding them all, whatever the order of files and lines.
+      {
         my @c; my $at = 0;
         while (my $l = <$h>) {
           next unless index($l, "token_count") >= 0;
@@ -102,7 +101,7 @@ js() { perl -MJSON::PP -e '
           push @c, [$top eq "" ? "9" : substr($top, 0, 19), $at++, $l];
         }
         for my $e (sort { $b->[0] cmp $a->[0] || $a->[1] <=> $b->[1] } @c) {
-          if ($bt ne "" && $e->[0] lt substr($bt, 0, 19)) { $found = 1; last; }
+          last if $bt ne "" && $e->[0] lt substr($bt, 0, 19);
           my $l = $e->[2];
           my $d = eval { $js->decode($l) }; next unless ref $d eq "HASH" && !ref $d->{type} && ($d->{type} // "") eq "event_msg";
           my $p = $d->{payload}; next unless ref $p eq "HASH" && !ref $p->{type} && ($p->{type} // "") eq "token_count";
@@ -112,12 +111,11 @@ js() { perl -MJSON::PP -e '
           my $own = !defined $r->{limit_id} || $r->{limit_id} eq "codex";
           next unless $own || defined $r->{rate_limit_reached_type} || $r->{spend_control_reached};
           my $t = $d->{timestamp}; next unless defined $t && !ref $t && $t =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z?$/;
-          $found = 1; (my $k = $t) =~ s/Z$//; next if $k lt $bt;
+          (my $k = $t) =~ s/Z$//; next if $k lt $bt;
           my $c = ref $r->{credits} eq "HASH" ? $r->{credits} : {};
           $bt = $k; $shown = $t; $best = sprintf(q("rate_limits":{"primary":%s,"secondary":%s,"credits":{"has_credits":%s,"unlimited":%s},"plan_type":%s,"rate_limit_reached_type":%s,"spend_control_reached":%s}),
             $own ? win($r->{primary}) : "null", $own ? win($r->{secondary}) : "null", bool($c->{has_credits}), bool($c->{unlimited}), str($r->{plan_type}), str($r->{rate_limit_reached_type}), bool($r->{spend_control_reached}));
         }
-        last if $found;
       }
     }
     print "$shown $best\n" if $best;
@@ -160,7 +158,7 @@ reading() {
 }
 windows() { grep -oE '"(primary|secondary)":\{[^}]*\}' <<< "$1"; }
 field() { sed -n "s/.*\"$1\":\([0-9][0-9.]*\).*/\1/p" <<< "$2"; }
-ceil() { i=${1%%.*}; case "$1" in *.*[1-9]*) i=$((i + 1)) ;; esac; echo "$i"; }  # 31.5% used counts as 32
+ceil() { i=${1%%.*}; case "$1" in *.*[1-9]*) [ "$i" -ge 99 ] || i=$((i + 1)) ;; esac; echo "$i"; }  # 31.5% used counts as 32, but only a full 100 is shown as 100
 epoch() { t=${1%%.*}; t=${t%Z}; date -u -d "${t}Z" +%s 2>/dev/null || date -j -u -f '%Y-%m-%dT%H:%M:%S' "$t" +%s 2>/dev/null; }
 when() { date -u -d "@$1" '+%Y-%m-%d %H:%M UTC' 2>/dev/null || date -u -r "$1" '+%Y-%m-%d %H:%M UTC'; }
 # used <reading> <minutes>: percent used in the window of that length, or n/a when it isn't reported or its reset time has passed.
@@ -193,7 +191,7 @@ assess() {
     if [ "$m" -ge 1440 ]; then  # pace only means something for a window of a day or more
       [ $((u - gone)) -lt 10 ] || s=1; [ $((u - gone)) -lt 20 ] || s=2
     fi
-    [ "$u" -lt 85 ] || s=3; [ "$full" -lt 100 ] || s=4  # shown rounded up, but only a full 100 is the limit
+    [ "$u" -lt 85 ] || s=3; [ "$full" -lt 100 ] || s=4  # only a full 100 is the limit, and only that is shown as 100
     [ "$s" -le "$step" ] || step=$s
   done < <(windows "$1")
   # Codex can say outright that a limit or a spend cap is reached, with or without a live window. That always stops.
@@ -215,7 +213,7 @@ advice() {
        elif [ "$(tr 'A-Z' 'a-z' <<< "${CX_LEAD:-$(plan lead)}")" = planner ]; then echo "step 1: ahead of pace. Codex stops planning work that is not in Max quality: Claude plans it. Its reviews and its part in Big decisions stay"
        else echo "step 1: ahead of pace. Codex stops building work that is not in Max quality. Its reviews and its part in Big decisions stay"; fi ;;
     2) if [ "$tighter" = claude ]; then echo "step 2: Codex is far ahead of pace, but Claude is the tighter plan. Ask the user before moving work to Claude"
-       else echo "step 2: far ahead of pace. Codex only for work in Max quality: Big decisions, risky changes and creative work"; fi ;;
+       else echo "step 2: far ahead of pace. Codex only for work in Max quality: Big decisions, risky changes, creative work, and tasks the user put in Max quality"; fi ;;
     3) echo "step 3: 85% or more used. Tell the user the number and the reset time, and wait for their answer before any Codex run.$([ "$tighter" = claude ] || echo " Work that is not in Max quality goes on without Codex as in step 2.") The script refuses a run without CX_LOW_OK=<the task's run folder name>, which is only for after their OK" ;;
     4) if [ "${2:-}" = "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ] && [ -n "${2:-}" ]; then echo "step 4 in the last record, but the user let Codex run again after it (cx.sh resume). Runs may start. Codex stops again if a run hits the limit or a new record shows it"
        else echo "step 4: the limit is reached, or the record shows 100% used. Codex is stopped until the user decides$(carry)"; fi ;;
@@ -232,7 +230,7 @@ stop_codex() {
   fi
 }
 # carry-on counts only when plans.md has that one line once: a doubled or empty line means the user must be asked.
-carry() { [ -f "$home/plans.md" ] && [ "$(tr -d '\r' < "$home/plans.md" | grep -c '^codex_out:')" = 1 ] && [ "$(plan codex_out | tr 'A-Z' 'a-z')" = carry-on ] || return 0; echo ". plans.md says codex_out: carry-on, so ordinary work carries on with Claude alone, marked as not reviewed by Codex. Big, risky and creative work, and any task in Max quality, waits for the user"; }
+carry() { [ -f "$home/plans.md" ] && [ "$(tr -d '\r' < "$home/plans.md" | grep -ci '^ *codex_out *:')" = 1 ] && [ "$(plan codex_out | tr 'A-Z' 'a-z')" = carry-on ] || return 0; echo ". plans.md says codex_out: carry-on, so ordinary work carries on with Claude alone, marked as not reviewed by Codex. Big, risky and creative work, and any task in Max quality, waits for the user"; }
 stopped() { echo "cx: CODEX IS STOPPED. $(sed -n 2p "$stopfile"). Start no Codex run, not even a retry. Save progress and report to the user, who decides. Never assume a reset. After their OK: cx.sh resume$(carry)"; }
 # The user's subscriptions and the modes they chose for them, saved once in plans.md.
 plans() {
