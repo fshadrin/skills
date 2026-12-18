@@ -76,7 +76,7 @@ The first time, Claude asks which Claude and ChatGPT plans you have and which on
 - If ChatGPT runs out first, Codex plans and reviews, and Claude builds and tests.
 - If Claude runs out first, Codex builds, and Claude briefs and checks.
 - It adapts to the Claude model you're on. On a smaller model, planning and reviewing move to Codex and to a fresh Claude on the model you chose for reviews (your strongest, unless you name another).
-- It watches Codex's usage. When you're using it faster than the week allows, building ordinary work moves to Claude and Codex is kept for reviews, big decisions and anything you put in Max quality. If the limit is reached, it stops, saves the work and asks you. If you'd rather not wait, say `when Codex is out, carry on with Claude`: ordinary work then continues with Claude alone and is marked as not reviewed by Codex, while big, risky and creative work, and anything you put in Max quality, still waits for you.
+- It watches Codex's usage. When you're using it faster than the week allows and Codex is the plan you want to protect, building ordinary work moves to Claude, and Codex is kept for reviews, then only for big decisions and anything you put in Max quality. If Claude is the plan to protect, it asks you first. If the limit is reached, it stops, saves the work and asks you. If you'd rather not wait, say `when Codex is out, carry on with Claude`: ordinary work then continues with Claude alone and is marked as not reviewed by Codex, while big, risky and creative work, and anything you put in Max quality, still waits for you.
 
 ### Choose what to spend
 

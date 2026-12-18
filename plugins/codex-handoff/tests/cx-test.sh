@@ -218,13 +218,16 @@ rm -f "$H/codex-stopped.md"; hk 0 PowerShell 'codex exec -m x "hi"'; hk 0 PowerS
 printf 'Codex stopped 2026-12-18T00:00Z\nWhy: a test\n' > "$H/codex-stopped.md"
 lim "a stop without carry-on only waits" "After their OK: cx.sh resume"; n=$((n+1)); bash "$CX" limits 2>&1 | grep -q "carries on" && { echo "FAIL: carry-on without the setting"; fail=1; }
 sl() { n=$((n+1)); out=$(echo '{}' | bash "$G/session-line.sh" 2>&1); grep -q -- "$2" <<< "$out" || { echo "FAIL: session line: $1 -> $out"; fail=1; }; }
-nocarry() { n=$((n+1)); { bash "$CX" limits; echo '{}' | bash "$G/session-line.sh"; } 2>&1 | grep -q "carries on" && { echo "FAIL: carry-on granted: $1"; fail=1; }; }
-printf "${good}codex_reports: plus\r\ncodex_out: carry-on\r\ncodex_out: ask\r\n" > "$H/plans.md"; nocarry "two lines that disagree"
+nocarry() { n=$((n+1)); out=$(bash "$CX" limits 2>&1) && out2=$(echo '{}' | bash "$G/session-line.sh" 2>&1) && grep -q "CODEX IS STOPPED" <<< "$out" && grep -q "CODEX IS STOPPED" <<< "$out2" && ! grep -q "carries on" <<< "$out$out2" || { echo "FAIL: carry-on granted, or no answer: $1 -> $out $out2"; fail=1; }; }
+notok() { n=$((n+1)); out=$(bash "$CX" plans 2>&1); grep -q "plans: incomplete" <<< "$out" || { echo "FAIL: plans accepted: $1 -> $out"; fail=1; }; }
+printf "${good}codex_reports: plus\r\ncodex_out: carry-on\r\ncodex_out: ask\r\n" > "$H/plans.md"; nocarry "two lines that disagree"; notok "two lines that disagree"
 printf "${good}codex_reports: plus\r\ncodex_out: carry-on\r\ncodex_out:\r\n" > "$H/plans.md"; nocarry "a second, empty line"
 printf "${good}codex_reports: plus\r\nCODEX_OUT: carry-on\r\n" > "$H/plans.md"; nocarry "a key in capitals"
 printf "${good}codex_reports: plus\r\ncodex_out: ask\r\n" > "$H/plans.md"; nocarry "ask"
-printf "${good}codex_reports: plus\r\ncodex_out: ask\r\nCODEX_OUT: carry-on\r\n" > "$H/plans.md"; nocarry "ask, then carry-on in capitals"
-printf "${good}codex_reports: plus\r\nCodex_Out: ask\r\ncodex_out: carry-on\r\n" > "$H/plans.md"; nocarry "ask in mixed case, then carry-on"
+printf "${good}codex_reports: plus\r\ncodex_out: ask\r\nCODEX_OUT: carry-on\r\n" > "$H/plans.md"; nocarry "ask, then carry-on in capitals"; notok "ask, then carry-on in capitals"
+printf "${good}codex_reports: plus\r\nCodex_Out: ask\r\ncodex_out: carry-on\r\n" > "$H/plans.md"; nocarry "ask in mixed case, then carry-on"; notok "ask in mixed case, then carry-on"
+printf "${good}codex_reports: plus\r\ncodex_out: carry-on\r\n\tcodex_out: ask\r\n" > "$H/plans.md"; nocarry "a second line after a tab"; notok "a second line after a tab"
+printf "${good}codex_reports: plus\r\ncodex_out: carry-on\r\ncodex_out\t: ask\r\n" > "$H/plans.md"; nocarry "a second line with a tab before the colon"; notok "a second line with a tab before the colon"
 rm "$H/plans.md"; n=$((n+1)); out=$(echo '{}' | bash "$G/session-line.sh" 2>&1); [ "$out" = "codex-handoff: CODEX IS STOPPED (Why: a test). Start no Codex run until the user says Codex may run again. Big, risky and creative work, and any task in Max quality, waits for the user." ] || { echo "FAIL: session line, stopped without plans -> $out"; fail=1; }
 printf "${good}codex_reports: plus\r\ncodex_out: Carry-on\r\n" > "$H/plans.md"; pl "codex_out: carry-on" "plans: ok"; lim "a stop with carry-on says so" "so ordinary work carries on with Claude alone, marked as not reviewed by Codex. Big, risky and creative work, and any task in Max quality, waits for the user"
 sl "stopped, with carry-on" "^codex-handoff: CODEX IS STOPPED (Why: a test).*so ordinary work carries on with Claude alone.*any task in Max quality, waits"
@@ -249,6 +252,9 @@ cases <<'CASES'
 CASES
 n=$((n+1)); out=$(echo 'not json, codex exec' | bash "$G/codex-guard.sh" 2>&1); [ $? = 0 ] || { echo "FAIL: hook: input it can't read is left alone -> $out"; fail=1; }
 n=$((n+1)); out=$(echo '{"tool_name":"PowerShell","tool_input":{"command":"codex exec x"}}' | bash "$G/codex-guard.sh" 2>&1); [ $? = 2 ] && grep -q "Codex is stopped (Why: a test)" <<< "$out" || { echo "FAIL: hook: message -> $out"; fail=1; }
+# The hook file registers both scripts, for the events and tools they are written for.
+n=$((n+1)); perl -MJSON::PP -e 'local $/; my $h = JSON::PP->new->decode(<STDIN>)->{hooks}; my ($p, $s) = ($h->{PreToolUse}[0], $h->{SessionStart}[0]);
+  exit 1 unless $p->{matcher} eq "PowerShell" && $p->{hooks}[0]{command} =~ m{hooks/codex-guard\.sh$} && $s->{matcher} =~ /startup/ && $s->{hooks}[0]{command} =~ m{hooks/session-line\.sh$} && $s->{hooks}[0]{command} =~ /CLAUDE_PLUGIN_ROOT/;' < "$G/hooks.json" || { echo "FAIL: hooks.json does not register the two hooks as expected"; fail=1; }
 # The stand-in codex that the session-start hook puts first on PATH: it refuses a run while Codex is stopped, lets
 # harmless subcommands through, and otherwise hands over to the real codex without changing anything.
 mkdir -p "$T/real"; printf '#!/bin/sh\necho "REAL $*"; exit 7\n' > "$T/real/codex"; chmod +x "$T/real/codex"
@@ -281,6 +287,19 @@ for other in rollout-0.jsonl rollout-z.jsonl; do
   lim "a second file ($other) does not hide the reached limit" "week: 100% used"; rm "$S/$other"
 done
 rm "$S/rollout-order.jsonl" "$H/codex-stopped.md"; { rec 2026-12-18T23:00:01.500Z "$(win 41 $soon)"; rec 2026-12-18T23:00:01.900Z "$(win 42 $soon)"; rec 2026-12-18T23:00:01.200Z "$(win 43 $soon)"; } > "$S/rollout-order.jsonl"; lim "also within one second" "week: 42% used"; rm "$S/rollout-order.jsonl"
+# Two records with the same time: the reached limit wins, in either order, and so does a spend cap.
+O="$S/rollout-order.jsonl"
+{ rec 2026-12-18T23:10:00.000Z "$(win 100 $soon)"; rec 2026-12-18T23:10:00.000Z "$(win 42 $soon)"; } > "$O"; lim "same time, the limit first" "week: 100% used"; rm "$H/codex-stopped.md"
+{ rec 2026-12-18T23:10:00.000Z "$(win 42 $soon)"; rec 2026-12-18T23:10:00.000Z "$(win 100 $soon)"; } > "$O"; lim "same time, the limit last" "week: 100% used"; rm "$H/codex-stopped.md"
+{ rec 2026-12-18T23:10:00.000Z "$(win 42 $soon)" null false codex '"workspace"'; rec 2026-12-18T23:10:00.000Z "$(win 42 $soon)"; } > "$O"; lim "same time, a reached limit named first" "The record says a limit or spend cap is reached"; rm "$H/codex-stopped.md"
+# A record whose keys are written with \u escapes is still found, also when another file holds an older record.
+rec 2026-12-18T23:10:01.500Z "$(win 42 $soon)" > "$S/rollout-0.jsonl"
+echo '{"time\u0073tamp":"2026-12-18T23:10:02.000Z","meta":{"timestamp":"2026-12-18T23:10:00Z"},"type":"event_msg","payload":{"type":"token\u005fcount","rate_limits":{"limit_id":"codex","primary":'"$(win 100 $soon)"',"secondary":null}}}' > "$O"
+lim "a record written with escapes" "week: 100% used"; rm "$H/codex-stopped.md" "$S/rollout-0.jsonl"
+# A compressed file that can't be unpacked and is newer than the best record: the step is unknown, not the older one.
+rec 2026-12-18T23:10:03.000Z "$(win 20 $soon)" > "$O"; echo "not zstd data" > "$S/rollout-bad.jsonl.zst"; touch -t 203001010000 "$S/rollout-bad.jsonl.zst"
+lim "an unreadable newer file is named" "1 newer session file(s) could not be read to the end"; lim "and makes the step unknown" "step unknown"
+rm "$S/rollout-bad.jsonl.zst" "$O"
 rm -r "$HOME/.codex/sessions" "$HOME/.codex/archived_sessions"; rm -f "$H"/codex-resumed.txt
 if [ "$2" = unix ]; then sed 's/limit=1800/limit=2/' "$CX" > "$T/short.sh"; export SID=hang; s=$(date +%s); bash "$T/short.sh" read "$R" i "$R" >/dev/null; s=$(( $(date +%s)-s )); x=$(cat "$R/i-exit.txt"); n=$((n+1))
   { [ "$x" = 124 ] || [ "$x" = 137 ]; } && [ $s -lt 15 ] || { echo "FAIL: time limit: exit $x after ${s}s"; fail=1; }; fi

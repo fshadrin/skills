@@ -21,7 +21,7 @@ if [ -e "$home/codex-stopped.md" ]; then
   why=$(sed -n 2p "$home/codex-stopped.md" 2> /dev/null | tr -d '\r')
   # As in cx.sh: carry-on counts only when a codex_out line is there exactly once, however it is written, and that
   # one line says carry-on.
-  carry=; if [ "$(grep -ci '^ *codex_out *:' <<< "$plans")" = 1 ] && grep -qE '^codex_out: *[Cc][Aa][Rr][Rr][Yy]-[Oo][Nn] *$' <<< "$plans"; then
+  carry=; if [ "$(grep -ciE '^[[:space:]]*codex_out[[:space:]]*:' <<< "$plans")" = 1 ] && grep -qE '^codex_out: *[Cc][Aa][Rr][Rr][Yy]-[Oo][Nn] *$' <<< "$plans"; then
     carry=" plans.md says codex_out: carry-on, so ordinary work carries on with Claude alone, marked as not reviewed by Codex."; fi
   echo "codex-handoff: CODEX IS STOPPED${why:+ ($why)}. Start no Codex run until the user says Codex may run again.$carry Big, risky and creative work, and any task in Max quality, waits for the user."
 elif [ -n "$plans" ] && [ -s "$home/runs-log.csv" ]; then

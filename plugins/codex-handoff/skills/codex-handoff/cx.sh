@@ -82,42 +82,64 @@ js() { perl -MJSON::PP -e '
   sub win { my $w = shift; return "null" unless ref $w eq "HASH";
     return sprintf(q({"used_percent":%s,"window_minutes":%s,"resets_at":%s}), num($w->{used_percent}), num($w->{window_minutes}), num($w->{resets_at})); }
   if ($cmd eq "reading") {
-    my ($bt, $best, $shown) = ("", "", "");
+    my ($bt, $best, $shown, $worst, @unread) = ("", "", "", -1);
+    # One line of a session file: if it is a usage record at least as new as the best so far, it becomes the best.
+    my $take = sub {
+      my $d = eval { $js->decode($_[0]) }; return unless ref $d eq "HASH" && !ref $d->{type} && ($d->{type} // "") eq "event_msg";
+      my $p = $d->{payload}; return unless ref $p eq "HASH" && !ref $p->{type} && ($p->{type} // "") eq "token_count";
+      my $r = $p->{rate_limits}; return unless ref $r eq "HASH";
+      # The bucket of Codex itself is named codex or has no name. Another bucket counts only for what it says about
+      # the whole workspace: a reached limit or spend cap. Its own percentages are not those of Codex.
+      my $own = !defined $r->{limit_id} || $r->{limit_id} eq "codex";
+      return unless $own || defined $r->{rate_limit_reached_type} || $r->{spend_control_reached};
+      my $t = $d->{timestamp}; return unless defined $t && !ref $t && $t =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z?$/;
+      (my $k = $t) =~ s/Z$//; return if $k lt $bt;
+      # Two records with the same time: the one that says more is used wins, and a reached limit or spend cap above
+      # all, so the answer does not depend on the order of files and lines.
+      my $bad = (defined $r->{rate_limit_reached_type} || $r->{spend_control_reached}) ? 1000 : -1;
+      if ($own) { for my $w ($r->{primary}, $r->{secondary}) { my $u = ref $w eq "HASH" ? num($w->{used_percent}) : "null"; $bad = $u if $u ne "null" && $u > $bad; } }
+      return if $k eq $bt && $bad <= $worst;
+      my $c = ref $r->{credits} eq "HASH" ? $r->{credits} : {};
+      $bt = $k; $shown = $t; $worst = $bad; $best = sprintf(q("rate_limits":{"primary":%s,"secondary":%s,"credits":{"has_credits":%s,"unlimited":%s},"plan_type":%s,"rate_limit_reached_type":%s,"spend_control_reached":%s}),
+        $own ? win($r->{primary}) : "null", $own ? win($r->{secondary}) : "null", bool($c->{has_credits}), bool($c->{unlimited}), str($r->{plan_type}), str($r->{rate_limit_reached_type}), bool($r->{spend_control_reached}));
+    };
     while (my $f = <STDIN>) {
-      chomp $f; my ($h, $size);
-      if ($f =~ /\.zst$/) { open($h, "-|", "zstd", "-dcq", $f) or next; $size = 0; }  # an older file that Codex compressed
-      else { open($h, "<", $f) or next; $size = -s $h; }
+      chomp $f; my $h; my $zst = $f =~ /\.zst$/;  # an older file that Codex compressed
+      my $mtime = (stat $f)[9];
+      unless ($zst ? open($h, "-|", "zstd", "-dcq", $f) : open($h, "<", $f)) { push @unread, $mtime; next; }
       binmode $h;
       # The whole file is read, because a long tool output can push the newest record far from the end. Decoding every
-      # record took many seconds with hundreds of long sessions, and only the newest is used. So each line first gets
-      # the latest time written anywhere in it, which its own time cannot exceed, and lines are decoded newest first.
-      # A line is skipped only when that time is a whole second older than the best record found so far, in this file
-      # or an earlier one, so the result is the same as decoding them all, whatever the order of files and lines.
-      {
-        my @c; my $at = 0;
-        while (my $l = <$h>) {
-          next unless index($l, "token_count") >= 0;
-          my $top = ""; while ($l =~ /"timestamp"\s*:\s*"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+)/g) { $top = $1 if $1 gt $top; }
-          push @c, [$top eq "" ? "9" : substr($top, 0, 19), $at++, $l];
-        }
-        for my $e (sort { $b->[0] cmp $a->[0] || $a->[1] <=> $b->[1] } @c) {
-          last if $bt ne "" && $e->[0] lt substr($bt, 0, 19);
-          my $l = $e->[2];
-          my $d = eval { $js->decode($l) }; next unless ref $d eq "HASH" && !ref $d->{type} && ($d->{type} // "") eq "event_msg";
-          my $p = $d->{payload}; next unless ref $p eq "HASH" && !ref $p->{type} && ($p->{type} // "") eq "token_count";
-          my $r = $p->{rate_limits}; next unless ref $r eq "HASH";
-          # The bucket of Codex itself is named codex or has no name. Another bucket counts only for what it says about
-          # the whole workspace: a reached limit or spend cap. Its own percentages are not those of Codex.
-          my $own = !defined $r->{limit_id} || $r->{limit_id} eq "codex";
-          next unless $own || defined $r->{rate_limit_reached_type} || $r->{spend_control_reached};
-          my $t = $d->{timestamp}; next unless defined $t && !ref $t && $t =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z?$/;
-          (my $k = $t) =~ s/Z$//; next if $k lt $bt;
-          my $c = ref $r->{credits} eq "HASH" ? $r->{credits} : {};
-          $bt = $k; $shown = $t; $best = sprintf(q("rate_limits":{"primary":%s,"secondary":%s,"credits":{"has_credits":%s,"unlimited":%s},"plan_type":%s,"rate_limit_reached_type":%s,"spend_control_reached":%s}),
-            $own ? win($r->{primary}) : "null", $own ? win($r->{secondary}) : "null", bool($c->{has_credits}), bool($c->{unlimited}), str($r->{plan_type}), str($r->{rate_limit_reached_type}), bool($r->{spend_control_reached}));
-        }
+      # record took many seconds with hundreds of long sessions, and only the newest is used. So each line that can be
+      # a usage record first gets the latest time written anywhere in it, which its own time cannot exceed, and lines
+      # are decoded newest first. A line is skipped only when that time is a whole second older than the best record
+      # found so far, in this file or an earlier one, so the result is the same as decoding every line. A line that
+      # writes plain letters as \u escapes could hide its name or its time from this first look, so it is always
+      # decoded. A very long line is decoded at once instead of being kept, so memory stays small.
+      my @c; my $at = 0;
+      while (my $l = <$h>) {
+        my $odd = $l =~ /\\u00[2-7]/i;
+        next unless $odd || index($l, "token_count") >= 0;
+        my $top = ""; unless ($odd) { while ($l =~ /"timestamp"\s*:\s*"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+)/g) { $top = $1 if $1 gt $top; } }
+        $top = $top eq "" ? "9" : substr($top, 0, 19);
+        if (length($l) > 65536) { $take->($l) unless $bt ne "" && $top lt substr($bt, 0, 19); next; }
+        push @c, [$top, $at++, $l];
+      }
+      # A compressed file that could not be unpacked to its end may hold a newer record than the ones seen.
+      push @unread, $mtime if !close($h) && $zst;
+      for my $e (sort { $b->[0] cmp $a->[0] || $a->[1] <=> $b->[1] } @c) {
+        last if $bt ne "" && $e->[0] lt substr($bt, 0, 19);
+        $take->($e->[2]);
       }
     }
+    # A file that could not be read matters only if it changed after the best record was written.
+    my $missed = 0;
+    if (@unread) {
+      my $limit = 0;
+      if ($bt =~ /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})/) { require Time::Local; $limit = eval { Time::Local::timegm($6, $5, $4, $3, $2 - 1, $1) } // 0; }
+      $missed = grep { !defined $_ || $_ + 120 >= $limit } @unread;
+    }
+    if ($best) { $best .= qq(,"unread":$missed) if $missed; }
+    elsif ($missed) { print qq(unread "unread":$missed\n); }
     print "$shown $best\n" if $best;
   } elsif ($cmd eq "stopinfo") {
     # How Codex itself classed a failed turn, from the session files named on standard input: only limit classes, and
@@ -148,13 +170,14 @@ js() { perl -MJSON::PP -e '
   }' "$@"; }
 parser=yes; perl -MJSON::PP -e 1 2>/dev/null || parser=no
 # The newest usage record Codex saved, among the files that changed in the last 8 days, so a resumed session counts and
-# an old record in a file touched today can't hide a newer one elsewhere. Only that record is kept, never the conversation.
+# an old record in a file touched today can't hide a newer one elsewhere. The files are scanned whole, on this computer;
+# only that record's numbers are kept and printed, never the conversation.
 reading() {
   [ "$parser" = yes ] || return 0
   # The trailing slash makes find follow a sessions folder that is itself a link. Archived sessions count too.
   for d in "$sessions" "${sessions%/sessions}/archived_sessions"; do
     [ ! -d "$d" ] || find "$d/" \( -name 'rollout-*.jsonl' -o -name 'rollout-*.jsonl.zst' \) -mtime -8 2>/dev/null
-  done | js reading
+  done | sort | js reading
 }
 windows() { grep -oE '"(primary|secondary)":\{[^}]*\}' <<< "$1"; }
 field() { sed -n "s/.*\"$1\":\([0-9][0-9.]*\).*/\1/p" <<< "$2"; }
@@ -171,6 +194,7 @@ assess() {
   step=0; report=; live=0; stale=0; tighter=$(plan tighter | tr 'A-Z' 'a-z')
   [ "$parser" = yes ] || { step=unknown; report="  Codex's usage can't be read: perl with its JSON::PP module is not installed$nl"; return 0; }
   [ -n "$1" ] || { step=unknown; report="  No usage record from the last 8 days in $sessions$nl"; return 0; }
+  case "$1" in unread*) step=unknown; report="  Codex's session files could not all be read (a compressed file needs the zstd program), and no usage record was found in the rest$nl"; return 0 ;; esac
   while IFS= read -r w; do
     u=$(field used_percent "$w"); m=$(field window_minutes "$w"); r=$(field resets_at "$w")
     [ -n "$u" ] || continue
@@ -199,6 +223,11 @@ assess() {
     step=4; report="$report  The record says a limit or spend cap is reached$nl"
   elif [ "$live" -eq 0 ]; then step=unknown; [ "$stale" -gt 0 ] || report="  The last record names no usage window$nl"
   elif [ "$step" = 0 ] && [ "$stale" -gt 0 ]; then step=unknown; fi
+  # A session file newer than this record could not be read, so a newer record may exist. A stop still stands.
+  if grep -qE '"unread":[1-9]' <<< "$1"; then
+    report="$report  $(field unread "$1") newer session file(s) could not be read to the end (a compressed file needs the zstd program), so this may not be the newest record$nl"
+    case "$step" in 0|1|2) step=unknown ;; esac
+  fi
   if grep -qE '"(has_credits|unlimited)":true' <<< "$1"; then
     report="$report  Extra credits are on: Codex can keep running past the plan's allowance and spend them. Tell the user$nl"
   fi
@@ -230,7 +259,7 @@ stop_codex() {
   fi
 }
 # carry-on counts only when plans.md has that one line once: a doubled or empty line means the user must be asked.
-carry() { [ -f "$home/plans.md" ] && [ "$(tr -d '\r' < "$home/plans.md" | grep -ci '^ *codex_out *:')" = 1 ] && [ "$(plan codex_out | tr 'A-Z' 'a-z')" = carry-on ] || return 0; echo ". plans.md says codex_out: carry-on, so ordinary work carries on with Claude alone, marked as not reviewed by Codex. Big, risky and creative work, and any task in Max quality, waits for the user"; }
+carry() { [ -f "$home/plans.md" ] && [ "$(tr -d '\r' < "$home/plans.md" | grep -ciE '^[[:space:]]*codex_out[[:space:]]*:')" = 1 ] && [ "$(plan codex_out | tr 'A-Z' 'a-z')" = carry-on ] || return 0; echo ". plans.md says codex_out: carry-on, so ordinary work carries on with Claude alone, marked as not reviewed by Codex. Big, risky and creative work, and any task in Max quality, waits for the user"; }
 stopped() { echo "cx: CODEX IS STOPPED. $(sed -n 2p "$stopfile"). Start no Codex run, not even a retry. Save progress and report to the user, who decides. Never assume a reset. After their OK: cx.sh resume$(carry)"; }
 # The user's subscriptions and the modes they chose for them, saved once in plans.md.
 plans() {
@@ -241,7 +270,7 @@ plans() {
   bad=
   for want in 'claude_plan:' 'claude_model:' 'chatgpt_plan:' 'tighter:codex|claude|neither|unknown' 'budget:codex-first|claude-first|best value|max quality' 'lead:auto|supervisor|planner|lead' '?codex_out:ask|carry-on'; do
     optional=; case "$want" in '?'*) optional=1; want=${want#?} ;; esac
-    key=${want%%:*}; values=${want#*:}; count=$(tr -d '\r' < "$home/plans.md" | grep -c "^$key:"); value=$(plan "$key" | tr 'A-Z' 'a-z')
+    key=${want%%:*}; values=${want#*:}; count=$(tr -d '\r' < "$home/plans.md" | grep -ciE "^[[:space:]]*$key[[:space:]]*:"); value=$(plan "$key" | tr 'A-Z' 'a-z')
     if [ -n "$optional" ] && [ "$count" -eq 0 ]; then continue
     elif [ "$count" -ne 1 ] || [ -z "$value" ]; then bad="$bad  '$key:' must be there once, with a value (found $count)$nl"
     elif [ -n "$values" ] && ! grep -qxE "($values)" <<< "$value"; then bad="$bad  '$key:' must be one of: $values$nl"; fi
