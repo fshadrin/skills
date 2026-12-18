@@ -10,7 +10,7 @@ Claude runs the task: it writes the brief, verifies the work and talks to the us
 **Who is who below:**
 
 - **Claude** is this session: it coordinates, and builds where a mode says so.
-- **Fresh Claude** is a Claude subagent that hasn't seen this conversation, started on the strongest Claude model the user's plan offers (`claude_model` in "Plans first"; Opus where nothing stronger is offered).
+- **Fresh Claude** is a Claude subagent that hasn't seen this conversation, started on `claude_model` from "Plans first": the model the user chose, or else the strongest Claude model their plan offers (Opus where nothing stronger is offered).
 - **Codex** is the builder or thinking partner, in its own session.
 - **Fresh Codex** is a new Codex session that didn't build or plan the work.
 
@@ -51,7 +51,7 @@ The modes spend two subscriptions, so they are chosen from what the user actuall
 
   ```
   claude_plan: <the name the user gave>
-  claude_model: <the strongest Claude model the plan offers: the top of `/model` or of the subagent model list>
+  claude_model: <the Claude model the user wants for reviews and big decisions; if they name none, the strongest the plan offers: the top of `/model` or of the subagent model list>
   chatgpt_plan: <the name, or none>
   tighter: codex | claude | neither | unknown
   budget: Codex-first | Claude-first | Best value | Max quality
