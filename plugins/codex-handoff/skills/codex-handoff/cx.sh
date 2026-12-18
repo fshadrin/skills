@@ -11,7 +11,7 @@
 # Reads <run-folder>/<name>-brief.md. Writes <name>-run.txt (mode and work folder), <name>.md (the answer), <name>.jsonl, <name>-stderr.txt, <name>-exit.txt.
 # Adds one line per run to runs-log.csv in the codex-handoff folder.
 # Exit 3 means this run did not succeed and Codex is stopped: its usage limit was reached, and codex-stopped.md blocks
-# every run until "cx.sh resume". A run that finished its work as the limit was reached exits 0 and prints CODEX IS STOPPED.
+# every run until "cx.sh resume" (if that file can't be written, the script says so and nothing blocks the next run). A run that finished its work as the limit was reached exits 0 and prints CODEX IS STOPPED.
 # CX_LOW_OK: at 85% or more used, a run starts only with the user's OK for that task. CX_BUDGET and CX_LEAD name the
 # modes this task really runs in, for the log, when they differ from plans.md.
 set -u
@@ -84,7 +84,10 @@ js() { perl -MJSON::PP -e '
   if ($cmd eq "reading") {
     my ($bt, $best, $shown) = ("", "", "");
     while (my $f = <STDIN>) {
-      chomp $f; open(my $h, "<", $f) or next; binmode $h; my $size = -s $h; my $found = 0;
+      chomp $f; my ($h, $size);
+      if ($f =~ /\.zst$/) { open($h, "-|", "zstd", "-dcq", $f) or next; $size = 0; }  # an older file that Codex compressed
+      else { open($h, "<", $f) or next; $size = -s $h; }
+      binmode $h; my $found = 0;
       # The end of the file first. Only if it holds no usage record, the whole file: a long tool output can fill the end.
       for my $from ($size > 400000 ? ($size - 400000, 0) : (0)) {
         seek($h, $from, 0); <$h> if $from;  # the first line of a cut is not whole
@@ -93,19 +96,37 @@ js() { perl -MJSON::PP -e '
           my $d = eval { $js->decode($l) }; next unless ref $d eq "HASH" && !ref $d->{type} && ($d->{type} // "") eq "event_msg";
           my $p = $d->{payload}; next unless ref $p eq "HASH" && !ref $p->{type} && ($p->{type} // "") eq "token_count";
           my $r = $p->{rate_limits}; next unless ref $r eq "HASH";
-          next if defined $r->{limit_id} && $r->{limit_id} ne "codex";  # the bucket of Codex itself is named codex or has no name
+          # The bucket of Codex itself is named codex or has no name. Another bucket counts only for what it says about
+          # the whole workspace: a reached limit or spend cap. Its own percentages are not those of Codex.
+          my $own = !defined $r->{limit_id} || $r->{limit_id} eq "codex";
+          next unless $own || defined $r->{rate_limit_reached_type} || $r->{spend_control_reached};
           my $t = $d->{timestamp}; next unless defined $t && !ref $t && $t =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z?$/;
           $found = 1; (my $k = $t) =~ s/Z$//; next if $k lt $bt;
           my $c = ref $r->{credits} eq "HASH" ? $r->{credits} : {};
           $bt = $k; $shown = $t; $best = sprintf(q("rate_limits":{"primary":%s,"secondary":%s,"credits":{"has_credits":%s,"unlimited":%s},"plan_type":%s,"rate_limit_reached_type":%s,"spend_control_reached":%s}),
-            win($r->{primary}), win($r->{secondary}), bool($c->{has_credits}), bool($c->{unlimited}), str($r->{plan_type}), str($r->{rate_limit_reached_type}), bool($r->{spend_control_reached}));
+            $own ? win($r->{primary}) : "null", $own ? win($r->{secondary}) : "null", bool($c->{has_credits}), bool($c->{unlimited}), str($r->{plan_type}), str($r->{rate_limit_reached_type}), bool($r->{spend_control_reached}));
         }
         last if $found;
       }
     }
     print "$shown $best\n" if $best;
+  } elsif ($cmd eq "stopinfo") {
+    # How Codex itself classed a failed turn, from the session files named on standard input: only limit classes, and
+    # only records written since the run began.
+    my @t = gmtime(shift); my $since = sprintf("%04d-%02d-%02dT%02d:%02d:%02d", $t[5] + 1900, $t[4] + 1, @t[3, 2, 1, 0]);
+    while (my $f = <STDIN>) {
+      chomp $f; open(my $h, "<", $f) or next; binmode $h;
+      while (my $l = <$h>) {
+        next unless index($l, "codex_error_info") >= 0;
+        my $d = eval { $js->decode($l) }; next unless ref $d eq "HASH" && !ref $d->{type} && ($d->{type} // "") eq "event_msg";
+        my $t = $d->{timestamp}; next unless defined $t && !ref $t && $t ge $since;
+        my $e = ref $d->{payload} eq "HASH" ? $d->{payload}{error} : undef; next unless ref $e eq "HASH";
+        my $i = $e->{codex_error_info}; next unless defined $i && !ref $i;
+        print "$i\n" if $i =~ /^(usage_limit_exceeded|(api_key|project|organization|gateway)_spend_limit_exceeded)$/;
+      }
+    }
   } elsif ($cmd eq "events") {
-    open(my $h, "<", $ARGV[0]) or exit 0; binmode $h;
+    open(my $h, "<", $ARGV[0]) or exit 3; binmode $h;
     while (my $l = <$h>) {
       my $d = eval { $js->decode($l) }; next unless ref $d eq "HASH"; my $t = $d->{type}; next unless defined $t && !ref $t;
       if ($t eq "thread.started") { my $id = $d->{thread_id}; print "thread $id\n" if defined $id && !ref $id && $id =~ /^[A-Za-z0-9_.-]+$/; }
@@ -120,8 +141,11 @@ parser=yes; perl -MJSON::PP -e 1 2>/dev/null || parser=no
 # The newest usage record Codex saved, among the files that changed in the last 8 days, so a resumed session counts and
 # an old record in a file touched today can't hide a newer one elsewhere. Only that record is kept, never the conversation.
 reading() {
-  [ -d "$sessions" ] && [ "$parser" = yes ] || return 0
-  find "$sessions" -name 'rollout-*.jsonl' -mtime -8 2>/dev/null | js reading
+  [ "$parser" = yes ] || return 0
+  # The trailing slash makes find follow a sessions folder that is itself a link. Archived sessions count too.
+  for d in "$sessions" "${sessions%/sessions}/archived_sessions"; do
+    [ ! -d "$d" ] || find "$d/" \( -name 'rollout-*.jsonl' -o -name 'rollout-*.jsonl.zst' \) -mtime -8 2>/dev/null
+  done | js reading
 }
 windows() { grep -oE '"(primary|secondary)":\{[^}]*\}' <<< "$1"; }
 field() { sed -n "s/.*\"$1\":\([0-9][0-9.]*\).*/\1/p" <<< "$2"; }
@@ -141,11 +165,11 @@ assess() {
   while IFS= read -r w; do
     u=$(field used_percent "$w"); m=$(field window_minutes "$w"); r=$(field resets_at "$w")
     [ -n "$u" ] || continue
-    u=$(ceil "$u"); m=${m%%.*}; m=${m:-0}; r=${r%%.*}
+    full=${u%%.*}; u=$(ceil "$u"); m=${m%%.*}; m=${m:-0}; r=${r%%.*}
     case "$m" in 300) label="5 hours" ;; 10080) label=week ;; 0) label="a window of unknown length" ;; *) label="$m minutes" ;; esac
     if [ -z "$r" ] || [ "$m" -le 0 ]; then  # no pace without both, but the amount used still counts
       [ -z "$r" ] || [ "$r" -gt "$now" ] || { stale=$((stale + 1)); report="$report  $label: unknown. The last record ($u% used) is older than its reset time. Don't assume the window has reset: ask the user$nl"; continue; }
-      live=$((live + 1)); report="$report  $label: $u% used$nl"; s=0; [ "$u" -lt 85 ] || s=3; [ "$u" -lt 100 ] || s=4; [ "$s" -le "$step" ] || step=$s
+      live=$((live + 1)); report="$report  $label: $u% used${r:+, resets $(when "$r")}$nl"; s=0; [ "$u" -lt 85 ] || s=3; [ "$full" -lt 100 ] || s=4; [ "$s" -le "$step" ] || step=$s
       continue
     fi
     if [ "$r" -le "$now" ]; then
@@ -158,7 +182,7 @@ assess() {
     if [ "$m" -ge 1440 ]; then  # pace only means something for a window of a day or more
       [ $((u - gone)) -lt 10 ] || s=1; [ $((u - gone)) -lt 20 ] || s=2
     fi
-    [ "$u" -lt 85 ] || s=3; [ "$u" -lt 100 ] || s=4
+    [ "$u" -lt 85 ] || s=3; [ "$full" -lt 100 ] || s=4  # shown rounded up, but only a full 100 is the limit
     [ "$s" -le "$step" ] || step=$s
   done < <(windows "$1")
   # Codex can say outright that a limit or a spend cap is reached, with or without a live window. That always stops.
@@ -219,6 +243,7 @@ plans() {
 if [ "${1:-}" = plans ]; then plans; exit 0; fi
 if [ "${1:-}" = resume ]; then
   [ -e "$stopfile" ] || { echo "cx: Codex was not stopped"; exit 0; }
+  [ "$parser" = yes ] || die "perl with its JSON::PP module is needed to read Codex's files, and is not installed"
   rd=$(reading)
   { printf '%s\n' "$rd" > "$home/codex-resumed.txt" && [ "$(cat "$home/codex-resumed.txt")" = "$rd" ] && mv "$stopfile" "$home/codex-stopped-$(date -u +%Y%m%dT%H%M%S).md"; } 2>/dev/null
   [ ! -e "$stopfile" ] || { echo "cx: could not resume: $home can't be written. Codex is still stopped" >&2; exit 3; }
@@ -279,7 +304,14 @@ if [ "$mode" != read ]; then
 fi
 if [ -e "$stopfile" ]; then stopped >&2; exit 3; fi
 # Rounds in which Codex began or finished a turn for this task. A start that failed before that doesn't count, whatever it logged.
-rounds() { c=0; for f in "$run"/$1-run.txt; do [ -s "${f%-run.txt}.jsonl" ] && grep -q "^$2 " "$f" && js events "${f%-run.txt}.jsonl" | grep -qE '^turn (started|completed)$' && c=$((c + 1)); done; echo "$c"; }
+# A log that can't be read counts as a round: the limit must not open because a file is unreadable.
+rounds() {
+  c=0
+  for f in "$run"/$1-run.txt; do
+    [ -s "${f%-run.txt}.jsonl" ] && grep -q "^$2 " "$f" || continue
+    if e=$(js events "${f%-run.txt}.jsonl" 2>/dev/null); then grep -qE '^turn (started|completed)$' <<< "$e" && c=$((c + 1)); else c=$((c + 1)); fi
+  done; echo "$c"
+}
 allowed=${CX_ROUNDS:-3}; case "$allowed" in 1|2|3) ;; *) die "CX_ROUNDS is the budget mode's number of fix rounds: 1, 2 or 3" ;; esac
 over() { [ "${CX_EXTRA_ROUND:-}" = "$name" ] || die "$1 already ran for this task, which is the limit: stop and take what is unresolved to the user. With their OK, put CX_EXTRA_ROUND=$name in front for this one run"; }
 case "$mode" in
@@ -330,10 +362,12 @@ sid=$(sed -n 's/^thread //p' <<< "$ev" | head -n 1)
 now=$(date +%s); after=$(reading); assess "$after"
 result=failed; [ "$rc" -eq 0 ] && [ "$done" = yes ] && result=ok
 # Only this run's own error events count, and only Codex's real limit messages: its answer may talk about limits too.
-# Only the run's own error events, and only messages that begin as Codex's own limit messages do: another error may
-# mention a quota or credits too. A spend limit worded by a workspace's administrator can't be told from other
-# failures here; the usage record catches it when Codex saves one.
-if [ "$done" = no ] && grep -qE "^error (You.{1,3}ve hit your usage limit|Your workspace is out of credits\.|You hit your spend cap |Quota exceeded\. Check your plan and billing details\.|Your API .* has reached its spend limit\.|You.{1,3}ve reached your spend limit\.)" <<< "$ev"; then
+# A reached limit is known in two ways. First, how Codex itself classed the failed turn in this session's own file,
+# which also covers a spend limit worded by a workspace's administrator. Second, Codex's own limit messages in this
+# run's error events, wherever they stand in the message: Codex can put "Error running remote compact task:" in front.
+# Another error may mention a quota or credits too, so only these exact wordings count.
+class=; [ "$done" = yes ] || [ -z "$sid" ] || class=$(find "$sessions/" "${sessions%/sessions}/archived_sessions/" -name "rollout-*$sid*.jsonl" 2>/dev/null | js stopinfo "$started" | head -n 1)
+if [ "$done" = no ] && { [ -n "$class" ] || grep -qE "^error .*(You.{1,3}ve hit your usage limit|Your workspace is out of credits\.|You hit your spend cap |Quota exceeded\. Check your plan and billing details\.|Your API .* has reached its spend limit\.|You.{1,3}ve reached your spend limit\.)" <<< "$ev"; }; then
   result=limit; stop_codex "the run '$name' hit Codex's limit" "$after"
 elif [ "$step" = 4 ] && [ "$after" != "$before" ]; then stop_codex "the usage record showed the limit after the run '$name'" "$after"; fi
 log="$home/runs-log.csv"; head="date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session"
