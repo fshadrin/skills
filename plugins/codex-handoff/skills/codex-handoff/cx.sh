@@ -91,8 +91,10 @@ js() { perl -MJSON::PP -e '
       # The end of the file first. Only if it holds no usage record, the whole file: a long tool output can fill the end.
       for my $from ($size > 400000 ? ($size - 400000, 0) : (0)) {
         seek($h, $from, 0); <$h> if $from;  # the first line of a cut is not whole
-        while (my $l = <$h>) {
-          next unless index($l, "token_count") >= 0;
+        # Codex appends to a session file, so its last valid record is its newest: decode from the end and stop there.
+        # Decoding every record took many seconds with hundreds of long sessions.
+        my @c; while (my $l = <$h>) { push @c, $l if index($l, "token_count") >= 0; }
+        for my $l (reverse @c) {
           my $d = eval { $js->decode($l) }; next unless ref $d eq "HASH" && !ref $d->{type} && ($d->{type} // "") eq "event_msg";
           my $p = $d->{payload}; next unless ref $p eq "HASH" && !ref $p->{type} && ($p->{type} // "") eq "token_count";
           my $r = $p->{rate_limits}; next unless ref $r eq "HASH";
@@ -101,10 +103,11 @@ js() { perl -MJSON::PP -e '
           my $own = !defined $r->{limit_id} || $r->{limit_id} eq "codex";
           next unless $own || defined $r->{rate_limit_reached_type} || $r->{spend_control_reached};
           my $t = $d->{timestamp}; next unless defined $t && !ref $t && $t =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z?$/;
-          $found = 1; (my $k = $t) =~ s/Z$//; next if $k lt $bt;
+          $found = 1; (my $k = $t) =~ s/Z$//; last if $k lt $bt;
           my $c = ref $r->{credits} eq "HASH" ? $r->{credits} : {};
           $bt = $k; $shown = $t; $best = sprintf(q("rate_limits":{"primary":%s,"secondary":%s,"credits":{"has_credits":%s,"unlimited":%s},"plan_type":%s,"rate_limit_reached_type":%s,"spend_control_reached":%s}),
             $own ? win($r->{primary}) : "null", $own ? win($r->{secondary}) : "null", bool($c->{has_credits}), bool($c->{unlimited}), str($r->{plan_type}), str($r->{rate_limit_reached_type}), bool($r->{spend_control_reached}));
+          last;
         }
         last if $found;
       }
