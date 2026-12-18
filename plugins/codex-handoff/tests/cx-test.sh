@@ -201,6 +201,13 @@ SID=builder2 t no "fourth real fix round" "3 fix rounds already ran" bash "$CX" 
 echo '{"type":"item.completed","item":{"type":"mcp_tool_call","result":{"thread_id":"judge"}}}' >> "$R2/b0.jsonl"
 SID=judge t no "a session id that only appears in a build's output" "did not build in this worktree" env CX_EXTRA_ROUND=f5 bash "$CX" fix "$R2" f5 "$W2" judge
 for b in 1 2 3 4; do t ok "review $b" bash "$CX" read "$R" review-$b "$W"; done
+n=$((n+1)); grep -q ",review-1,read,xhigh," "$H/runs-log.csv" && grep -q ",review-2,read,high," "$H/runs-log.csv" && grep -q ",review-4,read,high," "$H/runs-log.csv" || { echo "FAIL: review efforts -> $(grep ,review- "$H/runs-log.csv")"; fail=1; }
+t ok "the findings of a review" bash "$CX" findings "$R" review-2 5 3; n=$((n+1)); [ "$(head -1 "$H/review-results.csv")" = "date,task,run,effort,tokens,found,confirmed" ] && tail -1 "$H/review-results.csv" | grep -q ",self,review-2,high,n/a,5,3$" || { echo "FAIL: review results -> $(cat "$H/review-results.csv")"; fail=1; }
+t no "the same review's findings twice" "already recorded" bash "$CX" findings "$R" review-2 5 3
+t no "more confirmed than made" "more findings confirmed" bash "$CX" findings "$R" review-3 2 3
+t no "a count that is not a number" "whole numbers" bash "$CX" findings "$R" review-3 two 1
+t no "findings for a run that is not a read run" "is not a read run" bash "$CX" findings "$R" a 1 1
+t no "findings for a run that never ran" "is not a read run" bash "$CX" findings "$R" nosuch 1 1
 t no "fifth review" "4 reviews already ran" bash "$CX" read "$R" review-5 "$W"
 t ok "fifth review with the user's OK" env CX_EXTRA_ROUND=review-5 bash "$CX" read "$R" review-5 "$W"
 # Plans
