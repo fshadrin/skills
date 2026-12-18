@@ -325,7 +325,6 @@ fi
 # restart-check: would a restart cut off a Codex run? It reads the run folders and the list of processes, and starts,
 # stops and changes nothing. A run is open while it has a -run.txt and no -exit.txt. An open run that a Codex process
 # is still working on is in progress; an open run that nothing is working on was cut off earlier.
-mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
 # Processes that look like a Codex run ("codex exec ..."), as "<pid> <command line>". Fails if they can't be listed.
 codex_procs() {
   if (pwd -W) >/dev/null 2>&1; then
@@ -342,18 +341,24 @@ if [ "${1:-}" = restart-check ]; then
   listed=yes; procs=$(codex_procs) || listed=no
   procs=$(tr '\\' '/' <<< "$procs" | norm); claimed=
   running=; cut=; older=0; recent=
-  for f in "$home"/runs/*/*-run.txt; do
-    [ -f "$f" ] || continue
-    b=${f%-run.txt}; name=${b##*/}; dir=${b%/*}; task=${dir##*/}
-    read -r m w < <(tr -d '\r' < "$f"); started=$(mtime "$f") || continue; age=$((now - started))
-    if [ -e "$b-exit.txt" ]; then
-      ended=$(mtime "$b-exit.txt") || continue
-      [ $((now - ended)) -ge $((hours * 3600)) ] || recent="$recent$ended|$task|$name|finished with exit $(tr -d '\r\n' < "$b-exit.txt")|$w|$dir$nl"
-      continue
-    fi
+  # One pass over the run folders in perl: a process per file is slow on Windows, where there can be hundreds of runs.
+  # Prints the open runs, and the finished ones that ended inside the hours asked for, as
+  # state|task|name|mode|work folder|start|end|exit code|time of the last output.
+  scan=$(perl -e 'my ($runs, $since) = @ARGV; opendir(my $d, $runs) or exit 0;
+    for my $task (sort readdir $d) { next if $task =~ /^\./; opendir(my $t, "$runs/$task") or next;
+      for my $f (sort readdir $t) { next unless $f =~ /^(.+)-run\.txt$/; my ($n, $p) = ($1, "$runs/$task/$1");
+        my $start = (stat "$p-run.txt")[9] or next; my $end = (stat "$p-exit.txt")[9]; my $out = (stat "$p.jsonl")[9];
+        next if defined $end and $end <= $since;
+        open(my $h, "<", "$p-run.txt") or next; my $l = <$h> // ""; close $h; $l =~ s/[\r\n|]//g; my ($m, $w) = split / /, $l, 2;
+        my $x = ""; if (defined $end and open(my $e, "<", "$p-exit.txt")) { $x = <$e> // ""; $x =~ s/[^0-9]//g }
+        print join("|", defined $end ? "done" : "open", $task, $n, $m // "", $w // "", $start, $end // "", $x, $out // ""), "\n" } }' "$home/runs" "$((now - hours * 3600))") || die "could not read $home/runs"
+  while IFS='|' read -r state task name m w started ended code out; do
+    [ -n "$state" ] || continue
+    dir="$home/runs/$task"; age=$((now - started))
+    if [ "$state" = done ]; then recent="$recent$ended|$task|$name|finished with exit $code|$w|$dir$nl"; continue; fi
     case "$m" in build) limit=5400 ;; fix) limit=3600 ;; *) limit=1800 ;; esac
-    quiet=; [ ! -e "$b.jsonl" ] || quiet=", last output $(mins $((now - $(mtime "$b.jsonl")))) min ago"
-    line="  $task / $name ($m) in $w: started $(mins $age) min ago$quiet"
+    quiet=; [ -z "$out" ] || quiet=", last output $(( (now - out + 30) / 60 )) min ago"
+    line="  $task / $name ($m) in $w: started $(( (age + 30) / 60 )) min ago$quiet"
     key=$(norm <<< "/$task/$name.md"); mine=$(grep -F -- "$key" <<< "$procs")
     [ -z "$mine" ] || claimed="$claimed$mine$nl"
     # Without a process list, a run inside its time limit counts as in progress. With one, a run with no process is
@@ -363,7 +368,7 @@ if [ "${1:-}" = restart-check ]; then
       running="$running$line. The script ends it at $((limit / 60)) min, so at most $(mins $left) min more$nl"
     elif [ "$age" -gt $((7 * 86400)) ]; then older=$((older + 1))
     else cut="$cut$line$nl"; [ "$age" -ge $((hours * 3600)) ] || recent="$recent$started|$task|$name|was cut off|$w|$dir$nl"; fi
-  done
+  done <<< "$scan"
   others=$(grep -vxF -- "$claimed" <<< "$procs" | grep .)
   if [ -n "$running" ] || [ -n "$others" ]; then echo "cx: restart: WAIT. A restart now would cut off Codex."
   elif [ "$listed" = no ]; then echo "cx: restart: PROBABLY SAFE for Codex. No run in $home/runs is inside its time limit, but the processes on this computer could not be listed, so a Codex run started another way would not be seen."
