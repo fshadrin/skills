@@ -17,6 +17,14 @@ if (pwd -W) >/dev/null 2>&1; then  # Git Bash on Windows: C:/... paths, where up
 else here() { pwd -P; }; norm() { cat; }; spelled() { echo "$1"; }; fi
 # True if $1 is inside $2. A folder reached through a link (a Windows junction, even to another drive) can be
 # reported by its own path or by the link's, so callers check both.
+# The real path of a folder. In Git Bash, cd -P does not always follow a Windows junction, and Codex refuses to
+# write through one, so ask realpath or readlink first and fall back to cd -P.
+real() {
+  local r
+  r=$(realpath "$1" 2>/dev/null) || r=$(readlink -f "$1" 2>/dev/null) || r=
+  [ -n "$r" ] && [ -d "$r" ] || r=$1
+  (cd -P "$r" 2>/dev/null && here)
+}
 under() { case "$(norm <<< "$1")" in "$(norm <<< "$2")"/*) return 0 ;; esac; return 1; }
 # Apps started from the desktop often miss these folders, where the Codex installers put it.
 PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/AppData/Local/Programs/OpenAI/Codex/bin:$HOME/AppData/Roaming/npm"
@@ -177,7 +185,7 @@ brief="$run/$name-brief.md"
 under "$run" "$home/runs" || under "$run" "$homel/runs" || die "run folder must be under $home/runs: $run"
 for f in .jsonl .md -stderr.txt -exit.txt -run.txt; do [ ! -e "$run/$name$f" ] || die "'$name' was already used in this run folder: pick a new name"; done
 # Codex refuses to write through a link (a Windows junction), so its own files go by the folder's real path.
-out=$(cd -P "$run" && here) || die "cannot open $run"
+out=$(real "$run") || die "cannot open $run"
 cd "$work" || die "no such folder: $work"
 work=$(here)
 # A linked worktree has its own git dir; the main checkout's git dir is the shared one.
