@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Run Codex once and keep its files together. Windows (Git Bash), macOS and Linux.
+# Needs Git, Codex and perl with its JSON::PP module (part of Git for Windows, macOS and most Linux systems).
 # Usage: cx.sh check
 #        cx.sh plans    (the subscriptions and modes the user saved in plans.md; needs neither Git nor Codex)
 #        cx.sh limits   (how much of the ChatGPT plan Codex has used, and how careful to be with it)
@@ -70,21 +71,57 @@ signed_in() {
 sessions="${CODEX_HOME:-$HOME/.codex}/sessions"; stopfile="$home/codex-stopped.md"; now=$(date +%s); nl=$'\n'
 # One value from the user's plans.md.
 plan() { [ -f "$home/plans.md" ] && tr -d '\r' < "$home/plans.md" | sed -n "s/^$1: *//p" | sed 's/ *$//'; }
-# The newest usage record Codex saved in the last day, or else in the last 8 days, as "<time> <the rate_limits record>".
-# Files are picked by when they changed, so a resumed session counts. Only token-count events are matched and only
-# that record is kept, never the conversation.
-# Quotes inside a JSON string are escaped, so these never match text that a conversation or a tool only quotes.
-# Codex's own bucket is named codex, or has no name at all.
-last_record() { awk '/"type":"token_count"/ && /"rate_limits":\{/ && (/"limit_id":"codex"/ || /"limit_id":null/ || !/"limit_id"/) { l = $0 } END { if (l) print l }'; }
+# Codex's files are JSON, so they are read with a JSON parser (perl's JSON::PP), never by matching text: a tool's
+# output or a conversation can hold the same words. js reading: the newest usage record, by its own time, among the
+# files named on standard input, as "<time> <the fields below>". js events <file>: a run's own events, one per line.
+js() { perl -MJSON::PP -e '
+  my $cmd = shift; my $js = JSON::PP->new->utf8; binmode STDOUT, ":utf8";
+  sub num { my $v = shift; return (defined $v && !ref $v && $v =~ /^-?[0-9]+(\.[0-9]+)?$/) ? $v : "null"; }
+  sub str { my $v = shift; return "null" unless defined $v && !ref $v; $v =~ s/[^A-Za-z0-9_.-]//g; return qq("$v"); }
+  sub bool { my $v = shift; return "null" unless defined $v; return $v ? "true" : "false"; }
+  sub win { my $w = shift; return "null" unless ref $w eq "HASH";
+    return sprintf(q({"used_percent":%s,"window_minutes":%s,"resets_at":%s}), num($w->{used_percent}), num($w->{window_minutes}), num($w->{resets_at})); }
+  if ($cmd eq "reading") {
+    my ($bt, $best, $shown) = ("", "", "");
+    while (my $f = <STDIN>) {
+      chomp $f; open(my $h, "<", $f) or next; binmode $h; my $size = -s $h; my $found = 0;
+      # The end of the file first. Only if it holds no usage record, the whole file: a long tool output can fill the end.
+      for my $from ($size > 400000 ? ($size - 400000, 0) : (0)) {
+        seek($h, $from, 0); <$h> if $from;  # the first line of a cut is not whole
+        while (my $l = <$h>) {
+          next unless index($l, "token_count") >= 0;
+          my $d = eval { $js->decode($l) }; next unless ref $d eq "HASH" && !ref $d->{type} && ($d->{type} // "") eq "event_msg";
+          my $p = $d->{payload}; next unless ref $p eq "HASH" && !ref $p->{type} && ($p->{type} // "") eq "token_count";
+          my $r = $p->{rate_limits}; next unless ref $r eq "HASH";
+          next if defined $r->{limit_id} && $r->{limit_id} ne "codex";  # the bucket of Codex itself is named codex or has no name
+          my $t = $d->{timestamp}; next unless defined $t && !ref $t && $t =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z?$/;
+          $found = 1; (my $k = $t) =~ s/Z$//; next if $k lt $bt;
+          my $c = ref $r->{credits} eq "HASH" ? $r->{credits} : {};
+          $bt = $k; $shown = $t; $best = sprintf(q("rate_limits":{"primary":%s,"secondary":%s,"credits":{"has_credits":%s,"unlimited":%s},"plan_type":%s,"rate_limit_reached_type":%s,"spend_control_reached":%s}),
+            win($r->{primary}), win($r->{secondary}), bool($c->{has_credits}), bool($c->{unlimited}), str($r->{plan_type}), str($r->{rate_limit_reached_type}), bool($r->{spend_control_reached}));
+        }
+        last if $found;
+      }
+    }
+    print "$shown $best\n" if $best;
+  } elsif ($cmd eq "events") {
+    open(my $h, "<", $ARGV[0]) or exit 0; binmode $h;
+    while (my $l = <$h>) {
+      my $d = eval { $js->decode($l) }; next unless ref $d eq "HASH"; my $t = $d->{type}; next unless defined $t && !ref $t;
+      if ($t eq "thread.started") { my $id = $d->{thread_id}; print "thread $id\n" if defined $id && !ref $id && $id =~ /^[A-Za-z0-9_.-]+$/; }
+      elsif ($t =~ /^turn\.(started|completed|failed)$/) { print "turn $1\n"; }
+      if ($t eq "error" || $t eq "turn.failed") {
+        my $m = $t eq "error" ? $d->{message} : (ref $d->{error} eq "HASH" ? $d->{error}{message} : undef);
+        if (defined $m && !ref $m) { $m =~ s/\s+/ /g; print "error $m\n"; }
+      }
+    }
+  }' "$@"; }
+parser=yes; perl -MJSON::PP -e 1 2>/dev/null || parser=no
+# The newest usage record Codex saved, among the files that changed in the last 8 days, so a resumed session counts and
+# an old record in a file touched today can't hide a newer one elsewhere. Only that record is kept, never the conversation.
 reading() {
-  [ -d "$sessions" ] || return 0
-  for days in -1 -8; do
-    newest=$(find "$sessions" -name 'rollout-*.jsonl' -mtime "$days" 2>/dev/null | while IFS= read -r f; do
-      l=$(tail -c 400000 "$f" | last_record); [ -n "$l" ] || l=$(last_record < "$f")  # a long tool output can fill the tail
-      [ -z "$l" ] || echo "$l"
-    done | sed -n 's/^{"timestamp":"\([^"]*\)".*\("rate_limits":{.*\)$/\1 \2/p' | sort | tail -n 1)
-    [ -z "$newest" ] || { echo "$newest"; return 0; }
-  done
+  [ -d "$sessions" ] && [ "$parser" = yes ] || return 0
+  find "$sessions" -name 'rollout-*.jsonl' -mtime -8 2>/dev/null | js reading
 }
 windows() { grep -oE '"(primary|secondary)":\{[^}]*\}' <<< "$1"; }
 field() { sed -n "s/.*\"$1\":\([0-9][0-9.]*\).*/\1/p" <<< "$2"; }
@@ -99,13 +136,19 @@ used() {
 # assess <reading>: sets step (0 to 4, or unknown) and report (the lines to show). Each window is judged on its own.
 assess() {
   step=0; report=; live=0; stale=0; tighter=$(plan tighter | tr 'A-Z' 'a-z')
+  [ "$parser" = yes ] || { step=unknown; report="  Codex's usage can't be read: perl with its JSON::PP module is not installed$nl"; return 0; }
   [ -n "$1" ] || { step=unknown; report="  No usage record from the last 8 days in $sessions$nl"; return 0; }
   while IFS= read -r w; do
     u=$(field used_percent "$w"); m=$(field window_minutes "$w"); r=$(field resets_at "$w")
-    [ -n "$u" ] && [ -n "$m" ] && [ "${m%%.*}" -gt 0 ] || continue
-    u=$(ceil "$u"); m=${m%%.*}; r=${r%%.*}
-    case "$m" in 300) label="5 hours" ;; 10080) label=week ;; *) label="$m minutes" ;; esac
-    if [ -z "$r" ] || [ "$r" -le "$now" ]; then
+    [ -n "$u" ] || continue
+    u=$(ceil "$u"); m=${m%%.*}; m=${m:-0}; r=${r%%.*}
+    case "$m" in 300) label="5 hours" ;; 10080) label=week ;; 0) label="a window of unknown length" ;; *) label="$m minutes" ;; esac
+    if [ -z "$r" ] || [ "$m" -le 0 ]; then  # no pace without both, but the amount used still counts
+      [ -z "$r" ] || [ "$r" -gt "$now" ] || { stale=$((stale + 1)); report="$report  $label: unknown. The last record ($u% used) is older than its reset time. Don't assume the window has reset: ask the user$nl"; continue; }
+      live=$((live + 1)); report="$report  $label: $u% used$nl"; s=0; [ "$u" -lt 85 ] || s=3; [ "$u" -lt 100 ] || s=4; [ "$s" -le "$step" ] || step=$s
+      continue
+    fi
+    if [ "$r" -le "$now" ]; then
       stale=$((stale + 1)); report="$report  $label: unknown. The last record ($u% used) is older than its reset time. Don't assume the window has reset: ask the user$nl"
       continue
     fi
@@ -149,7 +192,7 @@ stop_codex() {
   rm -f "$home/codex-resumed.txt" 2>/dev/null
   if [ ! -s "$stopfile" ] || [ -e "$home/codex-resumed.txt" ]; then
     unsaved="cx: CODEX IS STOPPED ($1), but the stop could not be saved in $home. Start no Codex run. Tell the user that the folder can't be written and that nothing will block the next run"
-    echo "$unsaved" >&2; return 1
+    return 1
   fi
 }
 stopped() { echo "cx: CODEX IS STOPPED. $(sed -n 2p "$stopfile"). Start no Codex run, not even a retry. Save progress and report to the user, who decides. Never assume a reset. After their OK: cx.sh resume"; }
@@ -185,16 +228,18 @@ if [ "${1:-}" = limits ]; then
   rd=$(reading); assess "$rd"
   [ -z "$rd" ] || echo "cx: Codex usage, last recorded ${rd%% *} (UTC)"
   printf '%s' "$report"
-  if [ "$step" = 4 ] && [ "$rd" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ]; then stop_codex "the usage record shows the limit" "$rd" || exit 3; fi
+  if [ "$step" = 4 ] && [ "$rd" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ]; then stop_codex "the usage record shows the limit" "$rd" || { echo "$unsaved" >&2; exit 3; }; fi
   if [ -e "$stopfile" ]; then stopped; else echo "cx: $(advice "$step" "$rd")"; fi
   exit 0
 fi
 env_files() { grep -iE '(^|/)(\.env|\.dev\.vars)(\.[^/]*)?$' | grep -qivE '\.(example|sample|template)$'; }
 if [ "${1:-}" = check ]; then
   limited 60 "$codex" --version || die "Codex is installed but does not start"
+  [ "$parser" = yes ] || die "perl with its JSON::PP module is needed to read Codex's files, and is not installed"
   signed_in
   echo "cx: ready. Codex is $codex, signed in with ChatGPT. Files go in $home, worktrees in $wthome"; exit 0
 fi
+[ "$parser" = yes ] || die "perl with its JSON::PP module is needed to read Codex's files, and is not installed"
 [ $# -ge 4 ] || die "usage: cx.sh check, cx.sh plans, cx.sh limits, cx.sh resume, or cx.sh build|read|fix <run-folder> <name> <work-folder> [session-id]"
 mode=$1 run=$2 name=$3 work=$4 session=${5:-}
 case "$name" in ''|[.-]*|*[!A-Za-z0-9._-]*) die "run name may only use letters, digits, dot, dash and underscore, and starts with a letter or digit: $name" ;; esac
@@ -234,7 +279,7 @@ if [ "$mode" != read ]; then
 fi
 if [ -e "$stopfile" ]; then stopped >&2; exit 3; fi
 # Rounds in which Codex began or finished a turn for this task. A start that failed before that doesn't count, whatever it logged.
-rounds() { c=0; for f in "$run"/$1-run.txt; do grep -qsE '"type":"turn\.(started|completed)"' "${f%-run.txt}.jsonl" && grep -q "^$2 " "$f" && c=$((c + 1)); done; echo "$c"; }
+rounds() { c=0; for f in "$run"/$1-run.txt; do [ -s "${f%-run.txt}.jsonl" ] && grep -q "^$2 " "$f" && js events "${f%-run.txt}.jsonl" | grep -qE '^turn (started|completed)$' && c=$((c + 1)); done; echo "$c"; }
 allowed=${CX_ROUNDS:-3}; case "$allowed" in 1|2|3) ;; *) die "CX_ROUNDS is the budget mode's number of fix rounds: 1, 2 or 3" ;; esac
 over() { [ "${CX_EXTRA_ROUND:-}" = "$name" ] || die "$1 already ran for this task, which is the limit: stop and take what is unresolved to the user. With their OK, put CX_EXTRA_ROUND=$name in front for this one run"; }
 case "$mode" in
@@ -244,8 +289,9 @@ case "$mode" in
   fix)   limit=3600 effort=${CX_EFFORT:-high}
          [ -n "$session" ] || die "fix needs the build's session id"
          mine=no
-         for f in $(cd "$run" && grep -lsF "\"thread_id\":\"$session\"" *.jsonl); do
-           [ "$(cat "$run/${f%.jsonl}-run.txt" 2>/dev/null)" = "build $work" ] && mine=yes
+         # The session must be the one a build in this worktree started, not an id that only appears in its output.
+         for f in "$run"/*-run.txt; do
+           [ "$(cat "$f" 2>/dev/null)" = "build $work" ] && js events "${f%-run.txt}.jsonl" | grep -qxF "thread $session" && mine=yes
          done
          [ "$mine" = yes ] || die "session $session did not build in this worktree"
          [ "$(rounds '*' fix)" -lt "$allowed" ] || over "$allowed fix rounds" ;;
@@ -264,7 +310,7 @@ if [ -e "$stopfile" ]; then stopped >&2; exit 3; fi
 probe=$(mktemp "$home/.cx-write.XXXXXX" 2>/dev/null) && rm -f "$probe" || die "cannot write in $home, so a reached limit could not be saved: fix that before any Codex run"
 before=$(reading); assess "$before"
 if [ "$step" = 4 ] && [ "$before" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ]; then
-  stop_codex "the usage record showed the limit before the run '$name'" "$before" && stopped >&2; exit 3
+  stop_codex "the usage record showed the limit before the run '$name'" "$before" && stopped >&2 || echo "$unsaved" >&2; exit 3
 fi
 if [ "$step" = 3 ] && [ "${CX_LOW_OK:-}" != "$(basename "$run")" ]; then
   printf '%s' "$report" >&2
@@ -272,21 +318,22 @@ if [ "$step" = 3 ] && [ "${CX_LOW_OK:-}" != "$(basename "$run")" ]; then
 fi
 week_before=$(used "$before" 10080); five_before=$(used "$before" 300)
 signed_in
-echo "$mode $work" > "$run/$name-run.txt"
+echo "$mode $work" > "$run/$name-run.txt" && [ -s "$run/$name-run.txt" ] || die "cannot write $run/$name-run.txt, so this round could not be counted"
 started=$(date +%s); rc=0
 cd -P . 2>/dev/null
 limited "$limit" "$codex" "$@" --json -o "$out/$name.md" - < "$brief" > "$out/$name.jsonl" 2> "$out/$name-stderr.txt" || rc=$?
 echo "$rc" > "$run/$name-exit.txt"
-done=no; grep -q '"type":"turn.completed"' "$run/$name.jsonl" && done=yes
+ev=$(js events "$run/$name.jsonl")
+done=no; grep -qx 'turn completed' <<< "$ev" && done=yes
 [ -s "$run/$name.md" ] || done=no  # no answer, nothing to show
-sid=$(grep -o '"thread_id":"[^"]*"' "$run/$name.jsonl" | head -n 1 | cut -d'"' -f4)
+sid=$(sed -n 's/^thread //p' <<< "$ev" | head -n 1)
 now=$(date +%s); after=$(reading); assess "$after"
 result=failed; [ "$rc" -eq 0 ] && [ "$done" = yes ] && result=ok
 # Only this run's own error events count, and only Codex's real limit messages: its answer may talk about limits too.
-# Only the run's own error events, not a warning inside an item, and only Codex's own limit messages: another error
-# may mention a quota or credits too.
-if [ "$done" = no ] && grep -aE '"type":"(error|turn\.failed)"' "$run/$name.jsonl" | grep -av '"type":"item\.' |
-    grep -qE 've hit your usage limit|Your workspace is out of credits|You hit your spend cap|Quota exceeded\. Check your plan|has reached its spend limit|ve reached your spend limit'; then
+# Only the run's own error events, and only messages that begin as Codex's own limit messages do: another error may
+# mention a quota or credits too. A spend limit worded by a workspace's administrator can't be told from other
+# failures here; the usage record catches it when Codex saves one.
+if [ "$done" = no ] && grep -qE "^error (You.{1,3}ve hit your usage limit|Your workspace is out of credits\.|You hit your spend cap |Quota exceeded\. Check your plan and billing details\.|Your API .* has reached its spend limit\.|You.{1,3}ve reached your spend limit\.)" <<< "$ev"; then
   result=limit; stop_codex "the run '$name' hit Codex's limit" "$after"
 elif [ "$step" = 4 ] && [ "$after" != "$before" ]; then stop_codex "the usage record showed the limit after the run '$name'" "$after"; fi
 log="$home/runs-log.csv"; head="date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session"

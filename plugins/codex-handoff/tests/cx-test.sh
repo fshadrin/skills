@@ -100,7 +100,7 @@ pl() { x 0 "$1" "$2" bash "$CX" plans; }
 win() { echo "{\"used_percent\":$1,\"window_minutes\":${3:-10080},\"resets_at\":$2}"; }
 rec() { echo "{\"timestamp\":\"$1\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"limit_id\":\"${5:-codex}\",\"primary\":$2,\"secondary\":${3:-null},\"credits\":{\"has_credits\":${4:-false},\"unlimited\":false},\"plan_type\":\"plus\",\"rate_limit_reached_type\":${6:-null}}}}"; }
 S="$HOME/.codex/sessions/2026/12/18"; now=$(date +%s); day=86400; soon=$((now + 6 * day)); F="$S/rollout-a.jsonl"
-for b in q0 q1 q2 q3 q4 q5 q6 q7 q8 q9 s1 s2 s3 s4 s5 s6 review-1 review-2 review-3 review-4 review-5; do echo brief > "$R/$b-brief.md"; done
+for b in q0 q1 q2 q3 q4 q5 q6 q7 q8 q9 s1 s2 s3 s4 s5 s6 s7 review-1 review-2 review-3 review-4 review-5; do echo brief > "$R/$b-brief.md"; done
 lim "limits with no record" "step unknown"
 mkdir -p "$S"; rec 2026-12-18T01:00:00Z "$(win 10.0 $soon)" > "$F"; lim "on pace" "step 0"; lim "names the week" "week: 10% used, 14% of the time gone"
 rec 2026-12-18T01:30:00Z "$(win 24.0 $soon)" >> "$F"; lim "ahead of pace" "step 1: ahead of pace"
@@ -138,17 +138,30 @@ n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",q7,read,xhigh,gpt-6.3-astra,0,
 x 3 "the run after a reached limit is refused" "Never assume a reset" bash "$CX" build "$R" q8 "$W"; x 0 "resume a third time" "may run again" bash "$CX" resume; x 0 "resume when not stopped" "was not stopped" bash "$CX" resume
 LIMITHIT="Disk quota exceeded" x 1 "another error that mentions a quota is not a reached limit" "finished=no" bash "$CX" read "$R" s2 "$W"; n=$((n+1)); [ ! -e "$H/codex-stopped.md" ] || { echo "FAIL: stopped by a disk quota"; fail=1; }
 LIMITHIT="Image service out of credits" x 1 "another service's credits are not a reached limit" "finished=no" bash "$CX" read "$R" s4 "$W"; n=$((n+1)); [ ! -e "$H/codex-stopped.md" ] || { echo "FAIL: stopped by another service"; fail=1; }
+LIMITHIT="Image service has reached its spend limit." x 1 "another service's spend limit is not a reached limit" "finished=no" bash "$CX" read "$R" s7 "$W"; n=$((n+1)); [ ! -e "$H/codex-stopped.md" ] || { echo "FAIL: stopped by another service's spend limit"; fail=1; }
 LIMITHIT="You've reached your spend limit. Contact your administrator for more access." x 3 "the gateway's spend limit stops Codex" "CODEX IS STOPPED" bash "$CX" read "$R" s5 "$W"; bash "$CX" resume >/dev/null
 echo keep > "$H/.cx-write-test"; t ok "a run leaves other files in the folder alone" bash "$CX" read "$R" s6 "$W"; n=$((n+1)); [ "$(cat "$H/.cx-write-test")" = keep ] && [ -z "$(ls "$H"/.cx-write.* 2>/dev/null)" ] || { echo "FAIL: write check left or lost a file"; fail=1; }
 rm "$F"; rec 2026-12-18T08:05:00Z "$(win 20.0 $((now - 60)))" null false codex '"workspace_owner_credits_depleted"' | sed 's/"limit_id":"codex"/"limit_id":null/' > "$F"; lim "a record whose limit has no name" "CODEX IS STOPPED"; bash "$CX" resume >/dev/null
 rec 2026-12-18T08:06:00Z "$(win 20.0 $soon)" > "$F"
 # What Codex says outright stops it, with or without a live window; a long tool output after the record doesn't hide it
-rec 2026-12-18T08:00:00Z "$(win 20.0 $((now - 60)))" null false codex '"workspace_owner_credits_depleted"' >> "$F"; lim "a marker with no live window" "CODEX IS STOPPED"; bash "$CX" resume >/dev/null
+rec 2026-12-18T08:07:00Z "$(win 20.0 $((now - 60)))" null false codex '"workspace_owner_credits_depleted"' >> "$F"; lim "a marker with no live window" "CODEX IS STOPPED"; bash "$CX" resume >/dev/null
 rec 2026-12-18T08:10:00Z "$(win 10.0 $soon)" | sed 's/"plan_type"/"spend_control_reached":true,"plan_type"/' >> "$F"; lim "a reached spend cap at 10% used" "CODEX IS STOPPED"
 x 0 "resume after the spend cap" "may run again" bash "$CX" resume; lim "limits after the user's OK, same record" "the user let Codex run again"
 t ok "a run after the user's OK, same record" bash "$CX" read "$R" s3 "$W"
 rec 2026-12-18T08:20:00Z "$(win 100.0 $soon)" >> "$F"; { printf '{"timestamp":"2026-12-18T08:21:00Z","type":"response_item","payload":{"text":"'; head -c 401000 /dev/zero | tr '\0' x; echo '"}}'; } >> "$F"
 lim "a record pushed out of the file's tail still counts" "CODEX IS STOPPED"; bash "$CX" resume >/dev/null; rec 2026-12-18T08:30:00Z "$(win 20.0 $soon)" >> "$F"
+# Records are read as JSON: the order of fields, a line cut in two, a tool's data, a window without a length, another file
+echo '{"type":"event_msg","payload":{"rate_limits":{"spend_control_reached":true,"limit_id":null},"type":"token_count"},"timestamp":"2026-12-18T09:00:00Z"}' >> "$F"; lim "fields in another order" "CODEX IS STOPPED"; bash "$CX" resume >/dev/null
+echo '{"timestamp":"2026-12-18T09:10:00Z","type":"event_msg","payload":{"type":"mcp_tool_call_end","invocation":{"arguments":{"type":"token_count","rate_limits":{"limit_id":null,"spend_control_reached":true},"note":"more"}}}}' >> "$F"
+lim "a tool's data that looks like a usage record is ignored" "the user let Codex run again"; n=$((n+1)); [ ! -e "$H/codex-stopped.md" ] || { echo "FAIL: stopped by a tool's data"; fail=1; }
+rec 2026-12-18T09:20:00Z "$(win 90.0 $soon null)" >> "$F"; lim "90% of a window without a length" "step 3"
+rec 2026-12-18T09:30:00Z "$(win 100.0 $soon null)" >> "$F"; lim "100% of a window without a length" "CODEX IS STOPPED"; bash "$CX" resume >/dev/null
+G="$S/rollout-c.jsonl"; rec 2026-12-18T09:40:00Z "$(win 100.0 $soon)" > "$G"; pre='{"timestamp":"2026-12-18T09:41:00Z","type":"response_item","payload":{"text":"'
+pad=$((400001 - $(wc -c < "$G") - ${#pre} - 4)); { printf '%s' "$pre"; head -c $pad /dev/zero | tr '\0' x; echo '"}}'; } >> "$G"
+n=$((n+1)); [ "$(wc -c < "$G" | tr -d ' ')" = 400001 ] || { echo "FAIL: the cut-line test file is $(wc -c < "$G") bytes"; fail=1; }
+lim "a record whose first byte is cut off still counts" "CODEX IS STOPPED"; bash "$CX" resume >/dev/null; rec 2026-12-18T09:50:00Z "$(win 20.0 $soon)" >> "$F"; lim "back on pace" "step 0"
+rec 2026-12-18T09:55:00Z "$(win 100.0 $soon)" > "$S/rollout-d.jsonl"; perl -e 'utime(time - 2 * 86400, time - 2 * 86400, $ARGV[0])' "$S/rollout-d.jsonl"
+lim "a newer record in a file not touched today" "CODEX IS STOPPED"; bash "$CX" resume >/dev/null; rec 2026-12-18T09:59:00Z "$(win 20.0 $soon)" >> "$F"
 # Round limits
 t ok "second fix round" bash "$CX" fix "$R" q1 "$W" builder; t ok "third fix round" bash "$CX" fix "$R" q2 "$W" builder
 t no "fourth fix round" "3 fix rounds already ran" bash "$CX" fix "$R" q3 "$W" builder
@@ -157,10 +170,12 @@ t ok "fourth fix round with the user's OK" env CX_EXTRA_ROUND=q3 bash "$CX" fix 
 t no "Best value's single round" "1 fix rounds already ran" env CX_ROUNDS=1 bash "$CX" fix "$R" q8 "$W" builder
 t no "more rounds than any mode has" "CX_ROUNDS" env CX_ROUNDS=9 bash "$CX" fix "$R" q8 "$W" builder
 echo stopped > "$H/codex-stopped.md"; x 3 "a stop comes before the round limit" "CODEX IS STOPPED" bash "$CX" fix "$R" q8 "$W" builder; rm "$H/codex-stopped.md"
-R2="$H/runs/self-b"; mkdir -p "$R2"; for b in b0 f1 f2 f3 f4; do echo brief > "$R2/$b-brief.md"; done
+R2="$H/runs/self-b"; mkdir -p "$R2"; for b in b0 f1 f2 f3 f4 f5; do echo brief > "$R2/$b-brief.md"; done
 SID=builder2 bash "$CX" build "$R2" b0 "$W2" >/dev/null 2>&1; for b in e1 e2 e3; do echo "fix $W2" > "$R2/$b-run.txt"; : > "$R2/$b.jsonl"; done; echo '{"type":"error","message":"could not start"}' > "$R2/e1.jsonl"; echo '{"type":"turn.failed","error":{"message":"could not start"}}' > "$R2/e2.jsonl"
 for b in f1 f2 f3; do SID=builder2 t ok "fix round $b after starts that never reached Codex" bash "$CX" fix "$R2" $b "$W2" builder2; done
 SID=builder2 t no "fourth real fix round" "3 fix rounds already ran" bash "$CX" fix "$R2" f4 "$W2" builder2
+echo '{"type":"item.completed","item":{"type":"mcp_tool_call","result":{"thread_id":"judge"}}}' >> "$R2/b0.jsonl"
+SID=judge t no "a session id that only appears in a build's output" "did not build in this worktree" env CX_EXTRA_ROUND=f5 bash "$CX" fix "$R2" f5 "$W2" judge
 for b in 1 2 3 4; do t ok "review $b" bash "$CX" read "$R" review-$b "$W"; done
 t no "fifth review" "4 reviews already ran" bash "$CX" read "$R" review-5 "$W"
 t ok "fifth review with the user's OK" env CX_EXTRA_ROUND=review-5 bash "$CX" read "$R" review-5 "$W"
