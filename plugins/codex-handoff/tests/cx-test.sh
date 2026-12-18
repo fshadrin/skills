@@ -313,6 +313,40 @@ rec 2026-12-18T23:10:03.000Z "$(win 20 $soon)" > "$O"; echo "not zstd data" > "$
 lim "an unreadable newer file is named" "1 newer session file(s) could not be read to the end"; lim "and makes the step unknown" "step unknown"
 rm "$S/rollout-bad.jsonl.zst" "$O"
 rm -r "$HOME/.codex/sessions" "$HOME/.codex/archived_sessions"; rm -f "$H"/codex-resumed.txt
+# restart-check, in a folder of its own. A stand-in for the process list (ps, or powershell.exe on Windows) prints the
+# file $PSOUT, so the result does not depend on what else runs on this computer.
+RC="$T/rc"; mkdir -p "$RC/runs/t0" "$RC/runs/t1"; printf '#!/bin/sh\ncase "$0" in *ps) echo "1 init" ;; esac\n[ -z "$PSOUT" ] || cat "$PSOUT"\nexit ${PSRC:-0}\n' > "$T/bin/ps"; cp "$T/bin/ps" "$T/bin/powershell.exe"; chmod +x "$T/bin/ps" "$T/bin/powershell.exe"
+rc() { desc=$1; shift; out=$(env CODEX_HANDOFF_HOME="$RC" "$@" bash "$CX" restart-check 2>&1); }
+yes() { n=$((n+1)); grep -qF -- "$1" <<< "$out" || { echo "FAIL: restart-check, $desc: no '$1' in: $out"; fail=1; }; }
+not() { n=$((n+1)); ! grep -qF -- "$1" <<< "$out" || { echo "FAIL: restart-check, $desc: '$1' in: $out"; fail=1; }; }
+aged() { perl -e '$t = time - shift; utime $t, $t, @ARGV' "$@"; }
+rc "nothing ever ran"; yes "restart: SAFE for Codex"; yes "No task had a Codex run"
+rc "no process list" PSRC=1; yes "restart: PROBABLY SAFE"
+echo "read /w/t0" > "$RC/runs/t0/a-run.txt"; echo 0 > "$RC/runs/t0/a-exit.txt"
+rc "a finished run"; yes "restart: SAFE for Codex"; yes "No Codex run of task t0 was cut off: the last one, 'a', finished with exit 0"
+out=$(CODEX_HANDOFF_HOME="$RC" bash "$CX" restart-check 0 2>&1); desc="hours given"; yes "No task had a Codex run in the last 0 hours"
+t no "restart-check with a bad number" "usage: cx.sh restart-check" env CODEX_HANDOFF_HOME="$RC" bash "$CX" restart-check soon
+echo "build /w/t1" > "$RC/runs/t1/b-run.txt"
+rc "a run in its first minute"; yes "restart: WAIT"; yes "t1 / b (build) in /w/t1"; yes "does not count the runs in progress"
+aged 600 "$RC/runs/t1/b-run.txt"
+rc "an open run that nothing works on"; yes "restart: SAFE for Codex"; yes "Cut off earlier"; yes "Codex run 'b' of task t1 was cut off"; not "In progress"
+rc "the same without a process list" PSRC=1; yes "restart: WAIT"; yes "at most 80 min more"
+printf '%s\n' '4242 C:\x\codex.exe exec -m m --json -o D:\any\runs\t1\b.md -' > "$T/ps1"
+rc "its process is alive" PSOUT="$T/ps1"; yes "restart: WAIT"; yes "In progress"; not "belong to no open run"; not "Cut off earlier"
+printf '%s\n' '77 /usr/bin/codex exec -m z' > "$T/ps2"
+rc "another Codex process" PSOUT="$T/ps2"; yes "restart: WAIT"; yes "belong to no open run"; yes "pid 77"; yes "Cut off earlier"
+aged 10800 "$RC/runs/t1/b-run.txt"
+rc "past its time limit, no process list" PSRC=1; yes "restart: PROBABLY SAFE"; yes "Cut off earlier"
+aged 700000 "$RC/runs/t1/b-run.txt"
+rc "an old open run"; yes "1 open run(s) older than 7 days"; not "Cut off earlier"
+echo stop > "$RC/codex-stopped.md"; rc "while Codex is stopped"; yes "stays stopped after a restart"
+n=$((n+1)); [ "$(cd "$RC" && find . -type f | sort | tr '\n' ' ')" = "./codex-stopped.md ./runs/t0/a-exit.txt ./runs/t0/a-run.txt ./runs/t1/b-run.txt " ] || { echo "FAIL: restart-check wrote files: $(cd "$RC" && find . -type f)"; fail=1; }
+rm "$T/bin/ps" "$T/bin/powershell.exe" "$RC/codex-stopped.md"; hash -r
+# The real process list, where the fake Codex is a shell script that shows up in it (not on Windows).
+if [ "$2" = unix ] && ! (pwd -W) >/dev/null 2>&1; then
+  aged 300 "$RC/runs/t1/b-run.txt"; SID=hang "$T/bin/codex" exec --json -o "$RC/runs/t1/b.md" - </dev/null >/dev/null 2>&1 & live=$!; sleep 1
+  rc "a live process, really listed"; yes "In progress"; yes "t1 / b (build)"; kill $live 2>/dev/null; wait $live 2>/dev/null
+fi
 if [ "$2" = unix ]; then sed 's/limit=1800/limit=2/' "$CX" > "$T/short.sh"; export SID=hang; s=$(date +%s); bash "$T/short.sh" read "$R" i "$R" >/dev/null; s=$(( $(date +%s)-s )); x=$(cat "$R/i-exit.txt"); n=$((n+1))
   { [ "$x" = 124 ] || [ "$x" = 137 ]; } && [ $s -lt 15 ] || { echo "FAIL: time limit: exit $x after ${s}s"; fail=1; }; fi
 git worktree remove --force "$W"; git worktree remove --force "$W2"; cd /; rm -rf "$T"; echo "$2 ${3:-timeout}: $n checks, fail=$fail"; exit $fail

@@ -5,6 +5,7 @@
 #        cx.sh plans    (the subscriptions and modes the user saved in plans.md; needs neither Git nor Codex)
 #        cx.sh limits   (how much of the ChatGPT plan Codex has used, and how careful to be with it)
 #        cx.sh resume   (lets Codex run again after a reached limit; only after the user's OK)
+#        cx.sh restart-check [hours]   (is a Codex run in progress, so that restarting the computer or Claude would cut it off? Starts nothing)
 #        [CX_EFFORT=medium|high|xhigh|max] [CX_MODEL=name] [CX_ROUNDS=1|2|3] [CX_EXTRA_ROUND=<this run's name>] [CX_LOW_OK=<the task's run folder name>] [CX_BUDGET=<mode>] [CX_LEAD=<mode>] cx.sh build|read|fix <run-folder> <name> <work-folder> [session-id, for fix]
 # Run folders live in ~/codex-handoff/runs and worktrees in ~/codex-handoff/worktrees.
 # CODEX_HANDOFF_HOME moves the whole folder; CODEX_HANDOFF_WORKTREES moves only the worktrees. Both must be full paths.
@@ -34,7 +35,7 @@ under() { case "$(norm <<< "$1")" in "$(norm <<< "$2")"/*) return 0 ;; esac; ret
 # Apps started from the desktop often miss these folders, where the Codex installers put it.
 PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/AppData/Local/Programs/OpenAI/Codex/bin:$HOME/AppData/Roaming/npm"
 # A new Mac has a git command that only offers to install the real one, so run it.
-case "${1:-}" in plans|limits|resume) ;; *)
+case "${1:-}" in plans|limits|resume|restart-check) ;; *)
   git --version >/dev/null 2>&1 || die "Git is not installed, or its installation is not finished"
   codex=$(command -v codex.exe || command -v codex.cmd || command -v codex) || die "Codex is not installed" ;;
 esac
@@ -321,6 +322,73 @@ if [ "${1:-}" = limits ]; then
   if [ -e "$stopfile" ]; then stopped; else echo "cx: $(advice "$step" "$rd")"; fi
   exit 0
 fi
+# restart-check: would a restart cut off a Codex run? It reads the run folders and the list of processes, and starts,
+# stops and changes nothing. A run is open while it has a -run.txt and no -exit.txt. An open run that a Codex process
+# is still working on is in progress; an open run that nothing is working on was cut off earlier.
+mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
+# Processes that look like a Codex run ("codex exec ..."), as "<pid> <command line>". Fails if they can't be listed.
+codex_procs() {
+  if (pwd -W) >/dev/null 2>&1; then
+    ps1=$(command -v powershell.exe 2>/dev/null) || ps1="${SYSTEMROOT:-C:/Windows}/System32/WindowsPowerShell/v1.0/powershell.exe"
+    "$ps1" -NoProfile -NonInteractive -Command '$ErrorActionPreference = "Stop"; Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match "c[o]dex(\.exe|\.cmd|\.js)?.? +exec " } | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }' 2>/dev/null | tr -d '\r'
+    return "${PIPESTATUS[0]}"
+  fi
+  all=$(ps -e -ww -o pid=,args= 2>/dev/null) && [ -n "$all" ] || return 1
+  awk '/[c]odex(\.exe|\.cmd|\.js)?.? +exec /' <<< "$all" | sed 's/^ *//'
+}
+mins() { echo $(( ($1 + 30) / 60 )); }
+if [ "${1:-}" = restart-check ]; then
+  hours=${2:-12}; case "$hours" in ''|*[!0-9]*) die "usage: cx.sh restart-check [hours]   (hours: how far back to list the tasks to pick up again, 12 if left out)" ;; esac
+  listed=yes; procs=$(codex_procs) || listed=no
+  procs=$(tr '\\' '/' <<< "$procs" | norm); claimed=
+  running=; cut=; older=0; recent=
+  for f in "$home"/runs/*/*-run.txt; do
+    [ -f "$f" ] || continue
+    b=${f%-run.txt}; name=${b##*/}; dir=${b%/*}; task=${dir##*/}
+    read -r m w < <(tr -d '\r' < "$f"); started=$(mtime "$f") || continue; age=$((now - started))
+    if [ -e "$b-exit.txt" ]; then
+      ended=$(mtime "$b-exit.txt") || continue
+      [ $((now - ended)) -ge $((hours * 3600)) ] || recent="$recent$ended|$task|$name|finished with exit $(tr -d '\r\n' < "$b-exit.txt")|$w|$dir$nl"
+      continue
+    fi
+    case "$m" in build) limit=5400 ;; fix) limit=3600 ;; *) limit=1800 ;; esac
+    quiet=; [ ! -e "$b.jsonl" ] || quiet=", last output $(mins $((now - $(mtime "$b.jsonl")))) min ago"
+    line="  $task / $name ($m) in $w: started $(mins $age) min ago$quiet"
+    key=$(norm <<< "/$task/$name.md"); mine=$(grep -F -- "$key" <<< "$procs")
+    [ -z "$mine" ] || claimed="$claimed$mine$nl"
+    # Without a process list, a run inside its time limit counts as in progress. With one, a run with no process is
+    # in progress only in its first minute, before Codex shows up in the list.
+    if [ -n "$mine" ] || [ "$age" -lt 60 ] || { [ "$listed" = no ] && [ "$age" -le $((limit + 60)) ]; }; then
+      left=$((limit - age)); [ "$left" -gt 0 ] || left=0
+      running="$running$line. The script ends it at $((limit / 60)) min, so at most $(mins $left) min more$nl"
+    elif [ "$age" -gt $((7 * 86400)) ]; then older=$((older + 1))
+    else cut="$cut$line$nl"; [ "$age" -ge $((hours * 3600)) ] || recent="$recent$started|$task|$name|was cut off|$w|$dir$nl"; fi
+  done
+  others=$(grep -vxF -- "$claimed" <<< "$procs" | grep .)
+  if [ -n "$running" ] || [ -n "$others" ]; then echo "cx: restart: WAIT. A restart now would cut off Codex."
+  elif [ "$listed" = no ]; then echo "cx: restart: PROBABLY SAFE for Codex. No run in $home/runs is inside its time limit, but the processes on this computer could not be listed, so a Codex run started another way would not be seen."
+  else echo "cx: restart: SAFE for Codex. No Codex run is in progress."; fi
+  [ -z "$running" ] || printf 'In progress:\n%s' "$running"
+  [ -z "$others" ] || printf 'Codex processes that belong to no open run in %s (started another way, or by an older copy of the script). Check them before restarting:\n%s\n' "$home/runs" "$(sed 's/^/  pid /' <<< "$others" | cut -c1-300)"
+  [ -z "$cut" ] || printf 'Cut off earlier (started, never finished, and no process is working on them now). A restart changes nothing for these:\n%s' "$cut"
+  [ "$older" -eq 0 ] || echo "Also $older open run(s) older than 7 days, not listed."
+  if [ -n "$recent" ]; then
+    echo "After the restart, the tasks with a Codex run in the last $hours hours, newest first. Reopen the Claude session of each and tell it:"
+    seen="$nl"
+    while IFS='|' read -r at task name what w dir; do
+      [ -n "$task" ] || continue; case "$seen" in *"$nl$task$nl"*) continue ;; esac; seen="$seen$task$nl"
+      case "$what" in
+        "was cut off") tell="The computer was restarted. Codex run '$name' of task $task was cut off and has no result. Look at what it left in $w (git status), then decide whether to start it again; it needs a new run name." ;;
+        *) tell="The computer was restarted. No Codex run of task $task was cut off: the last one, '$name', $what at $(when "$at"). Its files are in $dir. Carry on from there." ;;
+      esac
+      printf '  %s (%s)\n    "%s"\n' "$task" "$w" "$tell"
+    done < <(sort -t'|' -k1,1nr <<< "$recent")
+    [ -z "$running" ] || echo "This list does not count the runs in progress. Run this check again once they have ended."
+  else echo "No task had a Codex run in the last $hours hours, so no session needs a message about Codex."; fi
+  [ ! -e "$stopfile" ] || echo "Codex is stopped (a reached limit), and stays stopped after a restart."
+  echo "This covers Codex runs made with this script in $home and Codex processes on this computer. It does not see what a Claude session is doing in the middle of its own work, or other programs (tests, servers, downloads)."
+  exit 0
+fi
 env_files() { grep -iE '(^|/)(\.env|\.dev\.vars)(\.[^/]*)?$' | grep -qivE '\.(example|sample|template)$'; }
 if [ "${1:-}" = check ]; then
   limited 60 "$codex" --version || die "Codex is installed but does not start"
@@ -329,7 +397,7 @@ if [ "${1:-}" = check ]; then
   echo "cx: ready. Codex is $codex, signed in with ChatGPT. Files go in $home, worktrees in $wthome"; exit 0
 fi
 [ "$parser" = yes ] || die "perl with its JSON::PP module is needed to read Codex's files, and is not installed"
-[ $# -ge 4 ] || die "usage: cx.sh check, cx.sh plans, cx.sh limits, cx.sh resume, or cx.sh build|read|fix <run-folder> <name> <work-folder> [session-id]"
+[ $# -ge 4 ] || die "usage: cx.sh check, cx.sh plans, cx.sh limits, cx.sh resume, cx.sh restart-check, or cx.sh build|read|fix <run-folder> <name> <work-folder> [session-id]"
 mode=$1 run=$2 name=$3 work=$4 session=${5:-}
 case "$name" in ''|[.-]*|*[!A-Za-z0-9._-]*) die "run name may only use letters, digits, dot, dash and underscore, and starts with a letter or digit: $name" ;; esac
 run=$(cd "$run" 2>/dev/null && here) || die "no such run folder: $2"

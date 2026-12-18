@@ -251,6 +251,10 @@ Read that run's `<name>-exit.txt`, `<name>-stderr.txt` and the last events in `<
   - **Roles the project gives only to Codex:** blocked. Say which.
   - **Big, risky or creative work, and any task the user put in Max quality:** Claude prepares what doesn't need Codex (facts, the brief, its own proposal or options). It builds nothing of that task on `codex_out: carry-on` alone. Only where the user themselves, after this stop, said Claude may carry on with that task, and both models had already given their `GO`, may Claude also build and a fresh Claude review, labelled "Claude only: same model family, less independent". Every Codex step that was skipped is owed: list them in `next.md` and in the report. Nothing that needs one goes ahead until Codex has done it: no `GO` on a Big decision, no pick of a creative direction, no merge and no release. Only the user waiving Max quality for that exact task, naming the step, changes that.
 
+### Before a restart
+
+When the user asks whether it is safe to restart the computer or Claude, run `bash "${CLAUDE_SKILL_DIR}/cx.sh" restart-check` and show its output. It reads the run folders and the list of processes and changes nothing. It says whether a Codex run is in progress (wait), which runs were cut off earlier, and which tasks had a Codex run in the last 12 hours, with a sentence to give each task's session afterwards. It covers Codex only: say separately what this session itself has in progress, and claim nothing about other sessions. A run that a restart cut off has a `-run.txt` and no `-exit.txt`; treat it as a failed run (read what it left in the worktree first) and give the next run a new name.
+
 ### Stuck processes
 
 Every command gets a time limit, including Claude's own test runs. After every Codex run and every test run, whether it passed or failed, and again before `git worktree remove`, list leftover processes. The commands for Windows, Mac and Linux, and the three conditions for stopping one, are in `references/failures.md`. Never stop an editor, a terminal or anything uncertain: report it instead.
