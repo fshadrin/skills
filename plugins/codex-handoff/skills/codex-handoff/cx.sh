@@ -114,13 +114,14 @@ js() { perl -MJSON::PP -e '
       # a usage record first gets the latest time written anywhere in it, which its own time cannot exceed, and lines
       # are decoded newest first. A line is skipped only when that time is a whole second older than the best record
       # found so far, in this file or an earlier one, so the result is the same as decoding every line. A line that
-      # writes plain letters as \u escapes could hide its name or its time from this first look, so it is always
-      # decoded. A very long line is decoded at once instead of being kept, so memory stays small.
+      # writes plain letters as \u escapes could hide its name or its time from this first look, so the first look
+      # is taken at a copy with those escapes turned back into letters. A very long line is decoded at once instead of being kept, so memory stays small.
       my @c; my $at = 0;
       while (my $l = <$h>) {
         my $odd = $l =~ /\\u00[2-7]/i;
-        next unless $odd || index($l, "token_count") >= 0;
-        my $top = ""; unless ($odd) { while ($l =~ /"timestamp"\s*:\s*"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+)/g) { $top = $1 if $1 gt $top; } }
+        my $s = $l; $s =~ s/\\u00([2-7][0-9a-f])/chr(hex($1))/gie if $odd;
+        next unless index($s, "token_count") >= 0;
+        my $top = ""; while ($s =~ /"timestamp"\s*:\s*"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+)/g) { $top = $1 if $1 gt $top; }
         $top = $top eq "" ? "9" : substr($top, 0, 19);
         if (length($l) > 65536) { $take->($l) unless $bt ne "" && $top lt substr($bt, 0, 19); next; }
         push @c, [$top, $at++, $l];
@@ -197,7 +198,7 @@ reading() {
   # The trailing slash makes find follow a sessions folder that is itself a link. Archived sessions count too.
   for d in "$sessions" "${sessions%/sessions}/archived_sessions"; do
     [ ! -d "$d" ] || find "$d/" \( -name 'rollout-*.jsonl' -o -name 'rollout-*.jsonl.zst' \) -mtime -8 2>/dev/null
-  done | sort | js reading
+  done | sort -r | js reading  # newest names first, so older lines are skipped sooner; the result does not depend on the order
 }
 windows() { grep -oE '"(primary|secondary)":\{[^}]*\}' <<< "$1"; }
 field() { sed -n "s/.*\"$1\":\([0-9][0-9.]*\).*/\1/p" <<< "$2"; }
