@@ -70,16 +70,16 @@ The modes spend two subscriptions, so they are chosen from what the user actuall
 
 ### Which Claude is running
 
-The split also follows the Claude model this session runs on, without being asked. Compare it (the session's own system prompt names it; otherwise ask) with `claude_model`. Say the result in the one-line summary ("this session runs Sonnet, so Codex plans and a fresh Claude on Opus reviews").
+The split also follows the Claude model this session runs on, without being asked. Compare it (the session's own system prompt names it; otherwise ask) with `claude_model`. Say the result in the one-line summary ("this session runs Sonnet, so Codex plans and a fresh Claude on Opus reviews"), and say nothing when this session runs Opus or stronger.
 
 | This session runs | Claude does itself | What moves elsewhere |
 |---|---|---|
-| The strongest model the plan offers (Opus or above) | Everything the modes give it | Nothing |
+| Opus, or a stronger model | Everything the modes give it | Nothing. Fresh Claude reviewers still start on `claude_model`, if that is stronger than this session's |
 | A mid-size model (Sonnet) | Coordinates, builds to an agreed plan, runs the checks, tries the result | Plans, hard diagnosis and Claude's side of any Big, risky or creative decision. Its own read of a diff is not a review: every Standard task gets a fresh review, in Best value too |
 | A small model (Haiku) | Coordinates only: writes down the request, runs the script and the checks, reports | All planning, judging and building beyond Small. Before Big, risky or creative work, tell the user and recommend switching this session to the strongest model |
 
 - **Where the moved work goes:** to Codex, unless Codex is the tighter plan, the ladder (step 1) holds it back, or the step needs Claude's independent view. In those cases a subagent on `claude_model` does it. This session passes that work on unchanged and never rewrites it.
-- **Claude's own view** in "Decide together", Claude's options and judgement in "Options first", step 6's diff read and every "fresh Claude" always come from `claude_model`, whatever this session runs on.
+- **On a mid-size or small model,** Claude's own view in "Decide together", Claude's options and judgement in "Options first" and step 6's diff read come from a subagent on `claude_model`. Every "fresh Claude" starts on `claude_model` whatever this session runs on.
 - **Never count a smaller model's opinion as one of the two views** on a Big decision, and never let it overrule a review.
 - If the session's model changes during the work (the user switches it, or a limit moves it to another one), apply this table again from that point and tell the user.
 
