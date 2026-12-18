@@ -1,20 +1,20 @@
 ---
 name: codex-handoff
-description: Use when a coding task is big enough to hand to Codex (OpenAI's coding agent, running GPT 6.3), such as a feature, a multi-file change or a hard fix; when a decision is big or hard to undo and needs a second strong opinion; or when design, content, images or video deserve several creative options before one is picked. Also use when the user names a budget or lead mode (Codex-first, Claude-first, max quality, best value, supervisor, "use lead mode for X"), and for a second opinion when stuck, independent tests, fact checks and web research, blind judging, draft and critique, red team, skill and prompt review, and images or code-rendered video made by Codex. Always use for consequential decisions, risky changes and creative work, whatever the size of the edit, including changes to a character's voice or behaviour. Skip only routine, low-risk edits with one obvious answer.
+description: Use when a coding task is big enough to hand to Codex (OpenAI's coding agent, running GPT 6.3), such as a feature, a multi-file change or a hard fix; when a decision is big or hard to undo and needs a second strong opinion; or when design, content, images or video deserve several creative options before one is picked. Also use when the user says which Claude or ChatGPT plan they have or which runs out first, or names a budget or lead mode (Codex-first, Claude-first, max quality, best value, supervisor, "use lead mode for X"), and for a second opinion when stuck, independent tests, fact checks and web research, blind judging, draft and critique, red team, skill and prompt review, and images or code-rendered video made by Codex. Always use for consequential decisions, risky changes and creative work, whatever the size of the edit, including changes to a character's voice or behaviour. Skip only routine, low-risk edits with one obvious answer.
 ---
 
 # Codex hand-off
 
-Claude runs the task: it writes the brief, verifies the work and talks to the user. Codex (OpenAI's coding agent, running GPT 6.3) is the builder, an equal thinking partner on big decisions, and the independent challenger. Both should ask whether the idea solves the user's real problem before anyone builds it.
+Claude runs the task: it writes the brief, verifies the work and talks to the user. Codex (OpenAI's coding agent, running GPT 6.3) is the builder or the reviewer, as the user's plans and modes decide, an equal thinking partner on big decisions, and the independent challenger. Both should ask whether the idea solves the user's real problem before anyone builds it.
 
 **Who is who below:**
 
 - **Claude** is this session: it coordinates, and builds where a mode says so.
-- **Fresh Opus** is a Claude subagent started with `model: opus` that hasn't seen this conversation.
+- **Fresh Claude** is a Claude subagent that hasn't seen this conversation, started on `claude_model` from "Plans first": the model the user chose, or else the strongest Claude model their plan offers (Opus where nothing stronger is offered).
 - **Codex** is the builder or thinking partner, in its own session.
 - **Fresh Codex** is a new Codex session that didn't build or plan the work.
 
-Where a step needs fresh Opus and the user's plan doesn't offer it, say so and stop before that step. Never swap in a weaker model silently: the user may approve another one for that task.
+Where a step needs fresh Claude and that model can't be started, say so and stop before that step. Never swap in a weaker model silently: the user may approve another one for that task.
 
 Extra usage goes where it can change the outcome: competing ideas, testing the riskiest assumption, trying the real thing, independent review. It never goes on busywork: in a side-by-side test, long plans written for another model cost more and scored no better.
 
@@ -25,21 +25,73 @@ If the project, the target or a key fact is missing from the request, ask one sh
 Settle these in order, then do the work as **one** workflow. Tell the user the result in one line ("Max quality, Big: Codex and I each propose an approach, then Codex builds").
 
 1. **Project rules.** Read the project's AGENTS.md, whatever it points to for current authority, and the project's memory. **Project rules beat this skill.** Pull out who may build, review or judge, the required approvals and verdicts, the evidence to keep, and limits on subagents, engine calls, data, spending, pushes and merges. Add those gates to the workflow even where this skill asks for less, and copy the limits into the brief.
-   - Use only the roles the project allows. Where it names Codex as the judge, one fresh Judge session does the review. Don't run a second one to stand in for a barred Opus or Claude reviewer.
+   - Use only the roles the project allows. Where it names Codex as the judge, one fresh Judge session does the review. Don't run a second one to stand in for a barred Claude reviewer.
    - If the rules forbid a hand-off the user just asked for, show them the exact rule and ask.
    - Look for unfinished work: an open worktree, a run folder without a result, the project's status record. Check whether a run is still going before touching it. Resume only what the project's rules and current assignment allow. If the new task depends on it, hold the new task until that work has passed its gates.
-2. **Level:** how much care this task needs (below).
-3. **Budget mode:** what to spend (below). Big, risky and creative work is always Max quality.
-4. **Lead mode:** who leads (below). It overrides the budget table on who plans, builds and writes tests.
+2. **Plans:** which subscriptions the user has, and which Claude model this session runs on (below). The modes are chosen from them.
+3. **Level:** how much care this task needs (below).
+4. **Budget mode:** what to spend (below). Big, risky and creative work is always Max quality.
+5. **Lead mode:** who leads (below). It overrides the budget table on who plans, builds and writes tests.
 
 **Each planning, challenge and review step happens once.** When the project, a mode and the level all ask for the same step, do one run that satisfies the strictest of them.
 
-**When rules meet:**
+**Resolve the roles once,** before any run: who plans, who builds, who writes the tests, who reviews, who fixes. Put the result in the one-line summary. Apply these in order. A later line never undoes an earlier one.
 
-- **Today's words win over saved ones.** What the user says in this conversation beats a saved project default. Small work is Claude's in every mode, unless a project rule bars Claude from it.
-- **Project limits cover every row below,** including tests, fixes and fallbacks. If extra writers are barred, ask Codex for independent test cases in a `read` run where that is allowed, have the authorised builder add them, and let Claude try the result itself.
-- **Every Big decision is settled before building,** with a `GO` from both models on the final plan.
-- **If a project accepts work on an exact commit,** Claude commits first and the reviewer judges that commit. A real change afterwards needs a new verdict.
+1. **Project rules** decide who may hold each role. Project limits cover every row below, including tests, fixes and fallbacks. If extra writers are barred, ask Codex for independent test cases in a `read` run where that is allowed, have the authorised builder add them, and let Claude try the result itself.
+2. **Codex stopped.** While `cx.sh limits` says Codex is stopped, nothing below sends work to Codex ("Limit reached" in step 5).
+3. **Max quality's gates** for big, risky and creative work: both models' own views, a `GO` from both on the final plan of a Big decision before building, and both reviews. No mode, model or usage step removes them.
+4. **What the user said in this conversation** about modes or who does what. It beats a saved project default, and a project default beats the user's own `plans.md`.
+5. **This session's Claude model** ("Which Claude is running") decides which of Claude's roles the session does itself and which go to a subagent on `claude_model`.
+6. **The saved lead and budget modes** fill every role still open. The lead mode decides who plans, builds and writes tests. The budget mode decides the rest.
+7. **Codex's usage step** (step 1) then moves only roles the user did not name in this conversation. If it would change what they asked for today, ask.
+
+If a role is left with no one who is both allowed and able to do it, stop there and tell the user which role is blocked and by which rule. Don't fill it with the next best worker. Small work is Claude's in every mode, unless a project rule bars Claude from it.
+
+**If a project accepts work on an exact commit,** Claude commits first and the reviewer judges that commit. A real change afterwards needs a new verdict.
+
+### Plans first
+
+The modes spend two subscriptions, so they are chosen from what the user actually has. Run `bash "${CLAUDE_SKILL_DIR}/cx.sh" plans`. It needs neither Git nor Codex. In a cloud session, keep the same lines in the project's memory instead, and read and save them there.
+
+- **`plans: ok`:** it prints the user's plans and the modes they chose for them. Use those without asking again. If it also prints `Add this line now: codex_reports: ...`, add that line to `plans.md`, so that a later change of plan is noticed.
+- **`plans: not set`, `incomplete` or `changed`:** ask once, in one message, before the first job: which Claude plan they have, which ChatGPT plan (the script prints the name Codex reports), and which of the two usually runs out first. Take plan names from the user and the script. Never state a plan's allowance or price from memory: they change. Then show the row of the table below that fits, recommend its first entry and let them choose. Save the answers as `plans.md` in the codex-handoff folder, every line exactly once, and tell them they can change it any time by saying so ("Codex runs out first now", "I upgraded my Claude plan"):
+
+  ```
+  claude_plan: <the name the user gave>
+  claude_model: <the Claude model the user wants for reviews and big decisions; if they name none, the strongest the plan offers: the top of `/model` or of the subagent model list>
+  chatgpt_plan: <the name, or none>
+  codex_reports: <the plan name the script printed; if it printed none yet, leave the line out and add it when the script asks for it>
+  tighter: codex | claude | neither | unknown
+  budget: Codex-first | Claude-first | Best value | Max quality
+  lead: Auto | Supervisor | Lead
+  ```
+- **No one there to answer** (a scheduled or unattended run): use the project's saved default. Without one, use Codex-first with Auto, as versions before 1.4.0 did, and say in the report that the plans aren't set.
+
+| The user has | Recommend | Also fits |
+|---|---|---|
+| Both plans, and ChatGPT runs out first (`tighter: codex`) | Claude-first with Supervisor: Claude plans and builds, Codex reviews and gives its own proposal on Big choices | Max quality for everything, if the Claude plan rarely runs out |
+| Both plans, and Claude runs out first (`tighter: claude`) | Codex-first with Auto: Codex plans and builds, Claude briefs and verifies | Best value. Lead for a long project |
+| Both plans, and neither runs out (`neither`), or they can't say yet (`unknown`) | Codex-first with Auto. With `unknown`, look at `runs-log.csv` after a week of use and ask again | Max quality for everything |
+| A Claude plan only (`chatgpt_plan: none`) | "If Codex isn't available here" applies to every job | |
+
+`tighter` names the plan every mode protects. Step 1's ladder follows it. **When Codex is the tighter plan, Max quality runs as Supervisor,** unless the user named another lead mode for this work today: Claude plans and builds, and Codex keeps its own proposal, the plan check and the review, so its usage goes to the independent view and not to building. If the plans change, or the plan saved as the roomier one keeps running low, ask again and save the new answers.
+
+### Which Claude is running
+
+The split also follows the Claude model this session runs on, without being asked. Place the session by its model's class (its own system prompt names the model; if nothing does, ask, or in an unattended run treat it as mid-size), whatever the plan offers. Say the result in the one-line summary ("this session runs Sonnet, so Codex plans and a fresh Claude on Opus reviews"), and say nothing when this session runs Opus or stronger.
+
+| This session runs | Claude does itself | What moves elsewhere |
+|---|---|---|
+| Opus, or a stronger model | Everything the modes give it | Nothing. Fresh Claude reviewers still start on `claude_model`, if that is stronger than this session's |
+| A mid-size model (Sonnet) | Coordinates, builds to an agreed plan, runs the checks, tries the result | Plans, hard diagnosis and Claude's side of any Big, risky or creative decision. Its own read of a diff is not a review: every Standard task gets a fresh review, in Best value too |
+| A small model (Haiku) | Coordinates only: writes down the request, runs the script and the checks, reports | All planning, judging and building beyond Small. Before Big, risky or creative work, tell the user and recommend switching this session to the strongest model |
+
+- **Where the moved work goes:** to Codex, unless Codex is the tighter plan, the ladder (step 1) holds it back, or the step needs Claude's independent view. In those cases a subagent on `claude_model` does it. This session doesn't rewrite the content of that work. It still runs the checks, and sends what they find back to whoever did the work.
+- **On a mid-size or small model,** Claude's own view in "Decide together", Claude's options and judgement in "Options first" and step 6's diff read come from a subagent on `claude_model`. Every "fresh Claude" starts on `claude_model` whatever this session runs on.
+- **This session's own opinion never counts as one of the two views** on a Big decision while it runs a mid-size or small model, and it never overrules a review. Claude's view then comes from a fresh subagent on `claude_model`, and that view counts, also when the user chose a mid-size `claude_model`: name the model in the report ("Claude's view came from Sonnet"). A small `claude_model` gives no view that counts: stop and ask the user.
+- **"Claude plans" and "Claude builds"** in Supervisor and Claude-first mean a subagent on `claude_model` for the parts this table moves. If the project bars subagents, or `claude_model` can't be started, stop and ask.
+- **If `claude_model` is itself a mid-size model,** the table still applies: moved work goes to Codex where it may, Claude's side comes from a fresh subagent on `claude_model`, and the user is told once that no stronger Claude model is in use.
+- **If the session's model changes during the work** (the user switches it, or a limit moves it), apply this table again from that point and tell the user. Finished work and verdicts already given stand. Unfinished work stays where it is only if the new model may do it.
 
 ### Budget modes
 
@@ -49,25 +101,25 @@ Settle these in order, then do the work as **one** workflow. Tell the user the r
 - **Risky** means a mistake could do real harm to security, permissions, privacy, money, data or availability: auth, payments, personal data, data loss, migrations and deploy setup always count.
 - **Creative** means human taste decides how good it is, in anything people see, hear, read or experience, including the prompts and settings that shape it: portraits, character voices, dialogue, a new design, a brand, a story.
 
-For the rest, the user picks a mode with a line such as "use max quality" or "Claude-first for this project". It lasts for that conversation. If they say "always", save it as the project's default in that project's memory. With nothing named, use **Codex-first**.
+For the rest, the user picks a mode with a line such as "use max quality" or "Claude-first for this project". It lasts for that conversation. If they say "always", save it as the project's default in that project's memory; if they say "everywhere", save it in `plans.md`. With nothing named, use the project's default, then the modes in `plans.md`, then **Codex-first**.
 
-| | **Codex-first** (default) | **Claude-first** | **Best value** | **Max quality** (always for big, risky and creative) |
+| | **Codex-first** | **Claude-first** | **Best value** | **Max quality** (always for big, risky and creative) |
 |---|---|---|---|---|
 | For | Spending Codex usage, sparing Claude's | Spending Claude usage, sparing Codex's | The most result per unit of usage | The best result, whatever it uses |
 | Plans | Codex, as part of the build | Claude | Codex, as part of the build | Big: "Decide together". Otherwise Codex, with Claude's challenge |
-| Builds | Codex, including medium tasks | Claude | Codex | Codex |
+| Builds | Codex, including medium tasks | Claude | Codex | Codex. Claude when Codex is the tighter plan |
 | Research, diagnosis | Codex | Claude | Codex | Both when it matters |
-| Tests for new logic | A fresh Codex session | A fresh Opus subagent | The builder; Claude adds the missing edge cases | The model that didn't build it |
-| Independent review | Fresh Codex | Fresh Opus | None beyond Claude's own check | Fresh Opus and fresh Codex |
+| Tests for new logic | A fresh Codex session | A fresh Claude subagent | The builder; Claude adds the missing edge cases | The model that didn't build it |
+| Independent review | Fresh Codex | Fresh Claude | None beyond Claude's own check, when this session runs Opus or stronger | Fresh Claude and fresh Codex |
 | Creative options | | | | Both make them, both judge blind |
-| Fix rounds | Up to 3 | Up to 3 | 1, then step 7's limit rule | Up to 3 |
+| Fix rounds | Up to 3 | Up to 3 | 1 (`CX_ROUNDS=1`) | Up to 3 |
 | Codex's effort | Script defaults; `medium` for simple lookups | Script defaults; `medium` for simple lookups | `medium` | `xhigh`; `max` for the hardest decision |
 
-**In every budget mode:** safety and project rules hold, and Claude reads the diff and runs the checks itself (step 6). Risky changes always get an independent review. Choices that are hard to undo always need both models to agree, or the user's recorded decision.
+**In every budget mode:** safety and project rules hold, and Claude reads the diff and runs the checks itself (step 6). Risky changes always get an independent review. Choices that are hard to undo always need both models to agree, or the user's recorded decision. The fix-round limit is a hard stop (step 7).
 
 ### Lead modes
 
-Set the same way ("use lead mode for this project"). With none named, use **Auto**.
+Set the same way ("use lead mode for this project"). With none named, use the project's default, then `plans.md`, then **Auto**.
 
 | Mode | Claude | Codex |
 |---|---|---|
@@ -75,7 +127,7 @@ Set the same way ("use lead mode for this project"). With none named, use **Auto
 | **Supervisor** | Plans and builds everything itself, test files included | Reviews and can veto: the plan before any multi-file work, and every diff bigger than a small edit |
 | **Lead** | Checks the plan against the user's goal, verifies, tests, reports, commits | Plans the mission and builds most of it |
 
-**Supervisor:** before multi-file work, Claude writes a short plan to `$R/agreed-plan.md` and gets a `plan-check` verdict (below). For new logic, Codex supplies independent test cases in a `read` run and Claude writes them. On Big choices Codex still gives its own proposal first, as in "Decide together". After building, a fresh Codex review (step 6). A `STOP` or any blocking problem means Claude fixes it or takes it to the user with both views. Claude never overrides a veto on its own.
+**Supervisor:** before multi-file work, Claude writes a short plan to `$R/agreed-plan.md` and gets a `plan-check` verdict (below). For new logic, Codex supplies independent test cases in a `read` run and Claude writes them. On Big choices Codex still gives its own proposal first, as in "Decide together". After building, a fresh Codex review (step 6), and in Max quality a fresh Claude review too. A `STOP` or any blocking problem means Claude fixes it or takes it to the user with both views. Claude never overrides a veto on its own.
 
 **Lead:**
 1. Codex's mission plan is a `read` run named `plan`: batches of work, each with its acceptance checks. Its answer is saved as `$R/plan.md`. For a Big mission this is also Codex's half of "Decide together", so Claude writes its own view before opening it.
@@ -111,9 +163,9 @@ It ends with `ready` when Git and Codex start and Codex is signed in with ChatGP
 - **Cloud session:** use the fallback.
 
 1. **Say so first,** in one line: Codex can't take part here, and the work can move to a Claude Code session on the user's own computer.
-2. **Never stand in for Codex.** Don't write its plan, review or verdict, and don't report one that didn't happen.
-3. **Ordinary work:** Claude may build it where the project's rules and the selected lead mode allow. Keep all required independent tests and reviews, using fresh Opus where permitted. If a required step specifically needs Codex, stop before that step. The report says Codex didn't see the work.
-4. **Big, risky or creative work, and anything the project reserves for Codex:** prepare what doesn't need Codex (facts, the brief, Claude's own proposal or options), save it where a session on their computer can get it, and stop there. The user may explicitly override Max quality for that exact task; permission to work without Codex alone is not that override. Project rules, required decisions, independent reviews and safety gates still apply. If any can't be met, stop.
+2. **Never pass Claude's work off as Codex's.** Don't write a plan, review or verdict under its name, and don't report one that didn't happen.
+3. **Ordinary work:** Claude may build it where the project's rules and the selected lead mode allow. Keep all required independent tests and reviews, using fresh Claude where permitted. If a required step specifically needs Codex, stop before that step. The report says Codex didn't see the work.
+4. **Big, risky or creative work, and anything the project reserves for Codex:** prepare what doesn't need Codex (facts, the brief, Claude's own proposal or options), save it where a session on their computer can get it, and stop there. The user may explicitly override Max quality for that exact task; permission to work without Codex alone is not that override. With that override, "While Codex is stopped" in step 5 says what Claude may do. Project rules, required decisions, independent reviews and safety gates still apply. If any can't be met, stop.
 
 Never install Codex without the user's OK, sign in for them, or copy a Codex login from another machine. A limit or a failed run on a working setup is different: follow step 5.
 
@@ -154,11 +206,20 @@ General ways Claude and Codex work together in any project, coding or not. They 
 
 ## 1. Check limits
 
-Both the Claude plan and the ChatGPT plan have usage limits, and either can run out mid-task, sooner in Max quality and on smaller plans. Check before a Big task, a Lead batch or a long run.
+Both the Claude plan and the ChatGPT plan have usage limits, and either can run out mid-task, sooner in Max quality and on smaller plans.
 
-- **Codex:** in the newest `~/.codex/sessions/**/rollout-*.jsonl`, take the last `rate_limits` with `limit_id` `codex`. Read each window by its `window_minutes`: 300 is the 5-hour window, 10080 the week. Some plans report only one of them. Extract only that record; don't read the conversation. If its `resets_at` has passed, the window has reset and the old number no longer applies. If there is no record, usage is unknown: say so.
-- **Claude:** the app's usage view, if visible. It has a 5-hour window as well as a week.
-- **Over ~85% on either plan:** tell the user which window is low and when it resets, then wait for their answer before another run on that plan. For ordinary work, recommend Supervisor with Claude-first if Codex is the one running low, or Auto with Codex-first if Claude is, where the project allows it. If neither is allowed or practical, recommend pausing. For big, risky or creative work, recommend carrying on in Max quality if what's left is enough, or pausing until the reset. Never skip a required check, review or safety rule to save usage.
+- **Codex:** run `bash "${CLAUDE_SKILL_DIR}/cx.sh" limits` before the first Codex run of a task. The script also checks before every run and prints the step again after it, so follow the newest one. It reads only Codex's last saved usage record, never the conversation. The numbers are for the whole account, so Codex use in other projects counts. It prints each window the plan reports (the week, and 5 hours on some plans), how much of its time has gone, when it resets, whether extra credits are on, and a step:
+  - **Step 0, on pace:** use the roles that were chosen.
+  - **Step 1, ahead of pace** (usage 10 points or more ahead of the clock): Codex stops building ordinary work, in Lead too. Claude builds it and fixes it, and Codex gives one review of the result. Its part in Big decisions stays. Tell the user in one line.
+  - **Step 2, far ahead of pace** (20 points or more): Codex runs only for work in Max quality: Big decisions, risky changes and creative work. Claude plans, builds and fixes ordinary work, in Lead too and also where Codex built it earlier, and fresh Claude takes Codex's other reviews, tests and research. Tell the user.
+  - **Step 3, 85% or more used:** tell the user the number and the reset time, and wait for their answer before any Codex run. The script refuses the run until then. Once the user has said Codex may run for this task, put `CX_LOW_OK=<the task's run folder name>` in front of `bash`. Never set it without their answer.
+  - **Step 4, the limit is reached, the record shows 100%, or it says a limit or spend cap is reached:** the script stops Codex. Follow "Limit reached" in step 5. After the user's OK and `resume`, the script says that the last record still shows the limit but runs may start: go by that line.
+  - **Unknown:** there is no recent record, or its reset time has passed. A passed reset time doesn't prove the window was reset, and the old number no longer counts either. Say the usage is unknown, and ask before a Big task or a long run. A short ordinary run may go ahead; its own record gives the next reading.
+
+  Steps 1 and 2 follow "Resolve the roles once": they never remove a gate that Max quality or the project requires, and they move only roles the user didn't name today. They apply where the project lets Claude do the work and this session's model may do it. **When `plans.md` says Claude is the tighter plan,** the script's step says to ask instead: do that. The script can't see Claude's usage, so when Claude's own usage is low (next point), ask too before moving work to Claude. If extra credits are on, tell the user once that Codex can spend them past the plan's allowance.
+- **Claude:** the app's usage view, if visible. It has a 5-hour window as well as a week. Over ~85%, tell the user which window is low and when it resets, then wait for their answer before more heavy Claude work. For ordinary work, recommend Auto with Codex-first where the project allows it and Codex is at step 0.
+- **Both low, or one low and the other unknown:** recommend pausing until the nearer reset. For big, risky or creative work, carry on in Max quality only if what's left is clearly enough for the whole task, checks and fixes included. If that can't be told, pause and ask.
+- Never skip a required check, review or safety rule to save usage.
 - **Before any long run,** write the session ID, the state and the next step to `$R/next.md`, so a limit in the middle doesn't lose the work.
 
 ## 2. Prepare
@@ -207,7 +268,7 @@ Short and complete. Point to files; don't paste them. Never put secrets in it.
 
 ## 4. Run
 
-Always use the script next to this file, in Bash (Git Bash on Windows). It picks the model (`gpt-6.3-astra`; `CX_MODEL=<name>` changes it), reasoning effort (`xhigh` for `read`, `high` for `build` and `fix`; put `CX_EFFORT=medium`, `high`, `xhigh` or `max` in front of `bash` to match the budget mode or the difficulty; Max quality needs `CX_EFFORT=xhigh` on `build` and `fix`), sandbox and time limit (30, 90 and 60 minutes), writes only in a linked `cx/` worktree in the worktrees folder that has the same name as the run folder, refuses to read a main checkout that holds env files, resumes only a session that built in this worktree, and keeps each run's files apart.
+Always use the script next to this file, in Bash (Git Bash on Windows). It picks the model (`gpt-6.3-astra`; `CX_MODEL=<name>` changes it), reasoning effort (`xhigh` for `read`, `high` for `build` and `fix`; put `CX_EFFORT=medium`, `high`, `xhigh` or `max` in front of `bash` to match the budget mode or the difficulty; Max quality needs `CX_EFFORT=xhigh` on `build` and `fix`), sandbox and time limit (30, 90 and 60 minutes), writes only in a linked `cx/` worktree in the worktrees folder that has the same name as the run folder, refuses to read a main checkout that holds env files, resumes only a session that built in this worktree, and keeps each run's files apart. It also adds a line for every run to `runs-log.csv` in the codex-handoff folder (mode, effort, minutes, the result and the account's usage before and after), refuses fix runs and runs named `review...` past the round limit (step 7), and prints `CODEX IS STOPPED` when Codex's limit is reached, after which it refuses every run until the user's OK (step 5), unless it says the stop could not be saved. That run exits with 3, or with 0 if its own work finished: then its result is good and Codex is stopped all the same. When a task runs in other modes than `plans.md` names, put `CX_BUDGET="<mode>"` and `CX_LEAD=<mode>` in front, so the log shows the modes really used. Name every review run `review`, `review-2` and so on, so that the limit can count them.
 
 ```bash
 CX="${CLAUDE_SKILL_DIR}/cx.sh"; NAME="project-short-task-name"; H="${CODEX_HANDOFF_HOME:-$HOME/codex-handoff}"; R="$H/runs/$NAME"; W="${CODEX_HANDOFF_WORKTREES:-$H/worktrees}/$NAME"
@@ -230,7 +291,13 @@ Read that run's `<name>-exit.txt`, `<name>-stderr.txt` and the last events in `<
 - **Sign-in unclear, or a settings problem:** stop, tell the user what the script said and find the cause. Don't change their Codex settings without their OK.
 - **Signed in with an API key:** those runs are billed per use, not covered by the ChatGPT plan, so the script refuses. Tell the user and let them choose to sign in with ChatGPT. Never remove a login yourself.
 - **Model or effort refused:** tell the user the exact reason Codex gave (the plan, an outdated Codex, a wrong name). Change the model (`CX_MODEL`) or lower the effort only with their OK.
-- **Limit reached:** stop, report the reset time and follow step 1. Offer another worker only for ordinary work, and only where the project allows it.
+- **Limit reached** (`CODEX IS STOPPED`, with exit 3 unless that run's own work finished): the script has saved the stop in `codex-stopped.md` and refuses every Codex run until `cx.sh resume`. If it says the stop could not be saved, nothing blocks the next run: start none, and tell the user that the codex-handoff folder can't be written. Don't retry, not even to see whether it works again. Save the session ID, the state and the next step in `$R/next.md`, and keep what is finished. Tell the user what stopped, what is saved and the reset time the record gives. **The user decides:** wait for the reset, use something they have (a reset, credits, another plan), or let Claude carry on without Codex. Never assume a reset, even after the reset time has passed. Run `bash "$CX" resume` only when the user has said Codex may run again.
+
+  **While Codex is stopped,** no rule in this skill sends anything to Codex: not Supervisor's checks, not a Lead batch, not a fix by "whoever built it", not work moved from a smaller Claude model. If the user lets Claude carry on:
+  - **Ordinary work that is not in Max quality:** Claude takes Codex's roles where the project allows it. It plans, builds, and fixes what Codex built, and a fresh Claude reviews in place of fresh Codex. The report names the steps Codex did and the ones it missed.
+  - **Roles the project gives only to Codex:** blocked. Say which.
+  - **Big, risky or creative work, and any task the user put in Max quality:** Claude prepares what doesn't need Codex (facts, the brief, its own proposal or options). Where both models already gave their `GO`, Claude may also build, and a fresh Claude may review, labelled "Claude only: same model family, less independent". Every Codex step that was skipped is owed: list them in `next.md` and in the report. Nothing that needs one goes ahead until Codex has done it: no `GO` on a Big decision, no pick of a creative direction, no merge and no release. Only the user waiving Max quality for that exact task, naming the step, changes that.
+- **Failed with an error you don't know:** read `<name>.jsonl` before any retry. The script knows a reached limit from Codex's own messages and from how Codex classed the failed turn in its session file. If neither was there and the error still reads like a limit, a budget or a request for access, treat it as "Limit reached" and tell the user that the script did not save a stop.
 - **Timed out (exit 124 or 137) or hung:** find the hanging command before retrying. Never rerun blindly. Then clear stuck processes (below).
 - **Sandbox refused something:** `codex exec` rejects every approval request at once, since no one is there to answer. Tell the user what was refused. Don't widen permissions on your own.
 - **No `turn.completed` event, or an empty answer file:** treat the run as incomplete, whatever the summary says.
@@ -257,7 +324,7 @@ Codex's report is a claim, not evidence. Read full diffs and real output; for pa
 3. **Use it.** Run the changed thing the way a person would and walk through each acceptance check, plus the edge cases most likely to break: empty, very long, wrong, repeated, slow, offline. For UI, look at the rendered result at desktop and phone sizes. Say plainly which checks couldn't be run.
 4. **Test the tests.** For a bug fix, the new test must fail on the old code. For new logic, add independent tests (play 2).
 5. **Read the diff yourself** against the acceptance checks and the project's rules, before any reviewer's findings can steer you.
-6. **Fresh review,** by the reviewers the budget and lead modes name, limited to the roles the project allows. Opus means a subagent (`model: opus`) that hasn't seen this conversation. Fresh Codex means a new `read` run named `review`, never the builder's session. Give each one the goal, the acceptance checks, the project's rules, the worktree and the base commit, plus any evidence or Lead findings the project requires, but otherwise not Codex's report or Claude's opinion. It reads the diff, every new file (`git status --short --untracked-files=all` lists them, the diff doesn't show them) and the code around them, changes nothing, and returns numbered findings with file, line and a concrete way each one fails, then `VERDICT: GO` or `VERDICT: STOP`. Two reviewers don't see each other's findings. For risky work, ask them to try to break the change.
+6. **Fresh review,** by the reviewers the budget and lead modes name, limited to the roles the project allows. Fresh Claude is defined at the top. Fresh Codex means a new `read` run named `review`, never the builder's session. Give each one the goal, the acceptance checks, the project's rules, the worktree and the base commit, plus any evidence or Lead findings the project requires, but otherwise not Codex's report or Claude's opinion. It reads the diff, every new file (`git status --short --untracked-files=all` lists them, the diff doesn't show them) and the code around them, changes nothing, and returns numbered findings with file, line and a concrete way each one fails, then `VERDICT: GO` or `VERDICT: STOP`. Two reviewers don't see each other's findings. For risky work, ask them to try to break the change.
 7. **Weigh the findings.** Confirm each one in the code or by running it, then fix it or write down why it's wrong. A `STOP` blocks until it's fixed or the user decides.
 8. **Ask whether it's good,** not only whether it passes: does it do what the user wanted, and is there a clearly better or simpler version? If yes, that goes in the fix round.
 9. **Show the user Codex's full answer** (`<name>.md`), in the conversation the task came from, not only a summary. In a Claude project thread, post it in that thread. Runs started here don't appear in the Codex app.
@@ -266,7 +333,9 @@ Codex's report is a claim, not evidence. Read full diffs and real output; for pa
 
 Put every confirmed problem into one numbered list. **Whoever built it fixes it.** If Codex did, the list goes in `fix-brief.md` for a `fix` run (step 4) with the build's session ID, in the same worktree; show the user `fix.md` too. If Claude did, Claude fixes it. Then verify again as in step 6; a fresh session in the same reviewer role checks each blocking finding and its fix.
 
-The budget table sets the number of rounds. Keep going only while each one clearly makes progress. If the same problem survives two, the session is stuck: stop patching and use play 1 in a fresh Codex session, or rethink the approach. Past the limit, Claude may finish small leftovers only on ordinary work, where the project allows it. Take all other unresolved ordinary work to the user with the options. For big, risky or creative work, stay in Max quality and take what's unresolved to the user with the options.
+The budget table sets the number of rounds. Keep going only while each one clearly makes progress. If the same problem survives two, the session is stuck: stop patching and use play 1 in a fresh Codex session, or rethink the approach. When two rounds in a row patch the same rule in different places, the rule lives in the wrong place: move it rather than patch a third time.
+
+**The limit is a hard stop.** After the last round the table allows, no further fix or review starts, by Codex or by Claude, until the user answers. Tell them what is still open, what each round changed, and the options: rethink the approach, one more round, accept it with the open points, or drop it. Big, risky and creative work stays in Max quality. A leftover that fits the Small level isn't a round: on ordinary work Claude may finish it, where the project allows it. The script enforces the limit for Codex runs: it counts 3 rounds (`CX_ROUNDS=1` or `2` in front of `bash` for a mode with fewer), and allows one more only with `CX_EXTRA_ROUND=<that run's name>`, after the user's OK for that round.
 
 Whoever makes the last edit, rerun the full check on the exact version being committed. A change to logic after a `GO` needs a new look from a reviewer. Nothing with a failing required check gets merged.
 
@@ -279,7 +348,7 @@ Small work skips this section: commit it only as the project allows.
 1. **Commit.** Claude commits on `cx/<slug>`, because the Codex sandbox can't. Then merge or open a PR only as the project's rules and the user allow. First check whether a push, pull request or merge triggers a deploy: if it does, it counts as one. Never deploy without the user's OK.
 2. **Log.** Add one row to `$H/handoff-log.csv` (`~/codex-handoff/handoff-log.csv` unless `CODEX_HANDOFF_HOME` is set). Create the file with this header if it's missing:
    `date,project,task,codex_session,claude_before,claude_after,codex_5h_before,codex_5h_after,codex_week_before,codex_week_after,minutes,fix_rounds,result`
-   Use `n/a` for a window the plan doesn't report. In `result`, name the budget mode the work actually ran in and note what the second opinion, the options or the review changed, so steps that never help can be dropped.
+   Use `n/a` for a window the plan doesn't report. Take the Codex figures from this task's lines in `$H/runs-log.csv`, which the script writes for every run. They are readings of the whole account at that moment, so Codex use elsewhere in between is included. In `result`, name the budget mode the work actually ran in and note what the second opinion, the options or the review changed, so steps that never help can be dropped.
 3. **Clean up**, from the main checkout, only after the work is merged and `git -C "$W" status --short` is empty. Save any evidence the project requires first.
 
    ```bash
