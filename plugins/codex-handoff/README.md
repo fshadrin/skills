@@ -69,11 +69,20 @@ Use codex-handoff to make three directions for the home page.
 Have Codex argue against this plan. What breaks first?
 ```
 
+### Tell it your plans
+
+The first time, Claude asks which Claude and ChatGPT plans you have and which one usually runs out first. It then suggests the modes that fit and saves your choice. Change it any time: `Codex runs out first now`.
+
+- If ChatGPT runs out first, Claude builds, and Codex reviews and challenges.
+- If Claude runs out first, Codex builds, and Claude briefs and checks.
+- It adapts to the Claude model you're on. On a smaller model, planning and reviewing move to Codex and to a fresh Claude on your strongest model.
+- It watches Codex's usage. When you're using it faster than the week allows, building moves to Claude and Codex is kept for reviews and big decisions. If the limit is reached, it stops, saves the work and asks you.
+
 ### Choose what to spend
 
 | Say | What changes |
 |---|---|
-| `use Codex-first` | Codex plans and builds. The default, and the easiest on your Claude plan |
+| `use Codex-first` | Codex plans and builds. The easiest on your Claude plan |
 | `use Claude-first` | Claude plans and builds, which spares your ChatGPT plan |
 | `use best value` | Less effort, one round of fixes, no extra reviewer on ordinary work |
 | `use max quality` | The most thinking, and reviews from both models |

@@ -13,6 +13,7 @@ echo "$* key=$CODEX_API_KEY" >> "$A"
 [ "$1 $2" = "login status" ] && { echo "$LOGIN" >&2; [ "$LOGIN" != "Not logged in" ]; exit; }
 [ "$1" = --version ] && exit
 [ "$SID" = hang ] && { trap '' TERM; sleep 20; sleep 20; }
+[ -n "$LIMITHIT" ] && { echo '{"type":"error","message":"You have hit your usage limit. Try again later."}'; exit 1; }
 while [ $# -gt 0 ]; do [ "$1" = -o ] && [ -z "$NOANSWER" ] && echo answer > "$2"; shift; done
 echo "{\"type\":\"thread.started\",\"thread_id\":\"$SID\"}"; echo '{"type":"turn.completed"}'
 F
@@ -87,6 +88,38 @@ case "$(uname)" in MINGW*|MSYS*)  # a Windows path, as setx would store it
     git -C "$T/main" worktree remove --force "$J/worktrees/xself"; cmd //c rmdir "$(cygpath -w "$J")"; rm -rf "$JT"
   else echo "note: no second drive, skipped the junction-to-another-drive test"; fi ;; esac
 CODEX_HANDOFF_HOME="$AH" t no "run folder in the default home once moved" "must be under" bash "$CX" read "$R" j "$R"
+# Usage limits: the reading, the steps, the run log, the round limits and a reached limit
+lim() { desc=$1; want=$2; out=$(bash "$CX" limits 2>&1); n=$((n+1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: $desc -> $out"; fail=1; }; }
+rec() { echo "{\"timestamp\":\"$1\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"limit_id\":\"${5:-codex}\",\"primary\":{\"used_percent\":$2.0,\"window_minutes\":10080,\"resets_at\":$3},\"secondary\":null,\"credits\":{\"has_credits\":${4:-false},\"unlimited\":false},\"plan_type\":\"plus\",\"rate_limit_reached_type\":${6:-null}}}}"; }
+S="$HOME/.codex/sessions/2026/12/18"; now=$(date +%s); day=86400
+lim "limits with no record" "usage is unknown"
+mkdir -p "$S"; rec 2026-12-18T01:00:00Z 10 $((now + 6 * day)) > "$S/rollout-a.jsonl"
+lim "on pace" "step 0"; lim "names the week" "week: 10% used, 14% of the time gone"
+rec 2026-12-18T02:00:00Z 44 $((now + 6 * day)) >> "$S/rollout-a.jsonl"; lim "ahead of pace" "step 1"
+rec 2026-12-18T03:00:00Z 99 $((now + 6 * day)) false premium > "$S/rollout-b.jsonl"; lim "another limit's record is ignored" "week: 44% used"
+for b in q0 q1 q2 q3 q4 q5 review-1 review-2 review-3 review-4 review-5 review-6; do echo brief > "$R/$b-brief.md"; done
+t ok "build with a usage record" bash "$CX" build "$R" q0 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -qF ",q0,build,high,gpt-6.3-astra,0,0,yes,44%,44%,n/a,n/a,builder" || { echo "FAIL: run log -> $(cat "$H/runs-log.csv")"; fail=1; }
+rec 2026-12-18T04:00:00Z 60 $((now + 6 * day)) >> "$S/rollout-a.jsonl"; lim "far ahead of pace" "step 2"
+rec 2026-12-18T05:00:00Z 90 $((now + 6 * day)) true >> "$S/rollout-a.jsonl"; lim "nearly used up" "step 3"; lim "extra credits" "Extra credits are on"
+rec 2026-12-18T06:00:00Z 90 $((now - 60)) >> "$S/rollout-a.jsonl"; lim "reset time passed" "Don't assume the window has reset"; lim "reset time passed, step" "step unknown"
+rec 2026-12-18T07:00:00Z 100 $((now + day)) false codex '"primary"' >> "$S/rollout-a.jsonl"; lim "limit reached" "step 4"
+t ok "second fix round" bash "$CX" fix "$R" q1 "$W" builder; t ok "third fix round" bash "$CX" fix "$R" q2 "$W" builder
+t no "fourth fix round" "3 fix rounds already ran" bash "$CX" fix "$R" q3 "$W" builder
+t ok "fourth fix round with the user's OK" env CX_EXTRA_ROUND=1 bash "$CX" fix "$R" q3 "$W" builder
+for b in 1 2 3 4; do t ok "review $b" bash "$CX" read "$R" review-$b "$W"; done
+t no "fifth review" "4 reviews already ran" bash "$CX" read "$R" review-5 "$W"
+t ok "fifth review with the user's OK" env CX_EXTRA_ROUND=1 bash "$CX" read "$R" review-5 "$W"
+if [ "$2" = unix ]; then LIMITHIT=1 bash "$CX" read "$R" q4 "$W" > "$T/out" 2>&1; x=$?; n=$((n+1))
+  [ $x = 3 ] && grep -q "LIMIT REACHED" "$T/out" || { echo "FAIL: reached limit -> $x $(cat "$T/out")"; fail=1; }; fi
+pl() { desc=$1; want=$2; out=$(bash "$CX" plans 2>&1); n=$((n+1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: $desc -> $out"; fail=1; }; }
+pl "plans not saved" "plans not set"; pl "plan that Codex reports" "ChatGPT plan as: plus"
+printf 'claude_plan: big\r\nchatgpt_plan: plus\r\ntighter: codex\r\nbudget: claude-first\r\nlead: Supervisor\r\n' > "$H/plans.md"; pl "saved plans" "tighter: codex"
+out=$(bash "$CX" plans 2>&1); n=$((n+1)); grep -q "needs a line" <<< "$out" && { echo "FAIL: good plans refused -> $out"; fail=1; }
+printf 'tighter: maybe\nbudget: Max quality\n' > "$H/plans.md"; pl "bad tighter" "needs a line 'tighter:'"; pl "missing lead" "needs a line 'lead:'"
+out=$(bash "$CX" plans 2>&1); n=$((n+1)); grep -q "needs a line 'budget:'" <<< "$out" && { echo "FAIL: good budget refused -> $out"; fail=1; }
+out=$(bash "$CX" check 2>&1); n=$((n+1)); grep -q "budget: Max quality" <<< "$out" || { echo "FAIL: check shows the plans -> $out"; fail=1; }
+rm "$H/plans.md"
+rm -r "$HOME/.codex/sessions"
 if [ "$2" = unix ]; then sed 's/limit=1800/limit=2/' "$CX" > "$T/short.sh"; export SID=hang; s=$(date +%s); bash "$T/short.sh" read "$R" i "$R" >/dev/null; s=$(( $(date +%s)-s )); x=$(cat "$R/i-exit.txt"); n=$((n+1))
   { [ "$x" = 124 ] || [ "$x" = 137 ]; } && [ $s -lt 15 ] || { echo "FAIL: time limit: exit $x after ${s}s"; fail=1; }; fi
 git worktree remove --force "$W"; git worktree remove --force "$W2"; cd /; rm -rf "$T"; echo "$2 ${3:-timeout}: $n checks, fail=$fail"; exit $fail
