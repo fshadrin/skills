@@ -5,7 +5,7 @@ set -- "$(cd "$(dirname "$0")/.." && pwd)/skills/codex-handoff/cx.sh" "${1:-unix
 # Nothing of the user's own setup may leak in: with their codex-handoff folder set, the resume tests would clear a real stop.
 unset CODEX_HOME CODEX_HANDOFF_HOME CODEX_HANDOFF_WORKTREES CX_EFFORT CX_MODEL CX_ROUNDS CX_EXTRA_ROUND CX_LOW_OK CX_BUDGET CX_LEAD
 set -e; CX=$1; T=$(mktemp -d); gitdir=$(dirname "$(command -v git)"); export HOME="$T/home with space"; H="$HOME/codex-handoff"; R="$H/runs/self"; W="$H/worktrees/self"; W2=$W-b
-mkdir -p "$T/bin" "$T/noperl" "$T/plain" "$T/main" "$T/outside" "$R"
+mkdir -p "$T/bin" "$T/plain" "$T/main" "$T/outside" "$R"
 # Only system tools and the fake: the real Codex must never run from here.
 export PATH="$T/bin:$gitdir:/usr/bin:/bin:/c/Windows/System32"; export A="$T/args" LOGIN="Logged in using ChatGPT"
 [ "${3:-}" != perl ] || { printf '#!/bin/sh\nexit 1\n' > "$T/bin/timeout"; chmod +x "$T/bin/timeout"; }
@@ -214,7 +214,7 @@ echo brief > "$R/s12-brief.md"; out=$(LIMITHIT="You hit your spend cap set in yo
 # The hook that blocks Codex commands while Codex is stopped, and the line at session start.
 G="$(dirname "$CX")/../../hooks"; hk() { want=$1; tool=$2; out=$(perl -MJSON::PP -e 'print JSON::PP->new->encode({tool_name => $ARGV[0], tool_input => {command => $ARGV[1]}})' "$tool" "$3" | bash "$G/codex-guard.sh" 2>&1); got=$?; n=$((n+1)); [ $got = $want ] || { echo "FAIL: hook: [$tool] $3 -> $got $out"; fail=1; }; }
 cases() { while IFS='|' read -r want tool cmd; do hk "$want" "$tool" "$cmd"; done; }
-rm -f "$H/codex-stopped.md"; hk 0 Bash 'codex exec -m x "hi"'; hk 0 PowerShell '& codex.cmd exec hi'
+rm -f "$H/codex-stopped.md"; hk 0 PowerShell 'codex exec -m x "hi"'; hk 0 PowerShell '& codex.cmd exec hi'
 printf 'Codex stopped 2026-12-18T00:00Z\nWhy: a test\n' > "$H/codex-stopped.md"
 lim "a stop without carry-on only waits" "After their OK: cx.sh resume"; n=$((n+1)); bash "$CX" limits 2>&1 | grep -q "carries on" && { echo "FAIL: carry-on without the setting"; fail=1; }
 sl() { n=$((n+1)); out=$(echo '{}' | bash "$G/session-line.sh" 2>&1); grep -q -- "$2" <<< "$out" || { echo "FAIL: session line: $1 -> $out"; fail=1; }; }
@@ -229,101 +229,41 @@ rm "$H/plans.md"; n=$((n+1)); out=$(echo '{}' | bash "$G/session-line.sh" 2>&1);
 printf "${good}codex_reports: plus\r\ncodex_out: Carry-on\r\n" > "$H/plans.md"; pl "codex_out: carry-on" "plans: ok"; lim "a stop with carry-on says so" "so ordinary work carries on with Claude alone, marked as not reviewed by Codex. Big, risky and creative work, and any task in Max quality, waits for the user"
 sl "stopped, with carry-on" "^codex-handoff: CODEX IS STOPPED (Why: a test).*so ordinary work carries on with Claude alone.*any task in Max quality, waits"
 cases <<'CASES'
-2|Bash|codex exec -m gpt "hi"
-2|Bash|codex "exec" "Review this diff"
-2|Bash|codex exec<brief.md -
-2|Bash|codex
-2|Bash|codex review
-2|Bash|cd /x && codex.cmd -c a=b exec -
-2|Bash|"/c/Users/a b/npm/codex" exec x
-2|Bash|timeout 1800 codex exec x
-2|Bash|bash -c "codex exec hi"
-2|Bash|out=$(codex exec hi)
-2|Bash|echo "$(codex exec hi)"
-2|Bash|echo hi | codex exec -
-2|Bash|./cx.sh build r n w
-2|Bash|bash -x /tmp/old/cx.sh read r n w
-2|Bash|cx="$HOME/old/cx.sh"; bash "$cx" read r n w
-2|Bash|bash ~/.claude/skills/codex-handoff/cx.sh build "$R" a "$W"
-2|Bash|CX="$HOME/x/cx.sh"; R=1; CX_EFFORT=xhigh bash "$CX" read "$R" plan "$W"
-2|Bash|nohup env CX_EFFORT=xhigh bash "$CX" "${args[@]}" > out 2>&1 &
-2|Bash|bash "/c/a b/cx.sh" "$MODE" r n w
-2|Bash|bash "$CX" limits; bash "$CX" build r n w
 2|PowerShell|codex exec hello
 2|PowerShell|& Codex.cmd exec "Review this diff"
 2|PowerShell|codex.cmd 'exec' 'Review the diff'
-2|PowerShell|bash "$env:CX" build r n w
 2|PowerShell|C:\Users\me\AppData\Roaming\npm\codex.cmd exec hello
-2|PowerShell|powershell -Command "codex exec hi"
-0|Bash|git commit -m "document codex exec usage"
-0|Bash|grep -n "codex exec " README.md
-0|Bash|wc -l "$CX" README.md
-0|Bash|git diff -- "$CX" SKILL.md
-0|Bash|bash "$CX" "limits"
-0|Bash|bash "$CX" limits
-0|Bash|bash /x/cx.sh resume
-0|Bash|bash "$CX" limits; bash "/c/a b/cx.sh" plans
-0|Bash|ls ~/codex-handoff/runs && cat ~/.codex/config.toml
-0|Bash|npm exec codex-thing; echo codexexec
-0|Bash|codex --version
-0|Bash|codex login status
-0|Bash|wc -c SKILL.md cx.sh references/a.md; bash -n cx.sh && cat cx.sh | head
-0|Bash|CX="$HOME/x/cx.sh"; echo "$CX"
-0|PowerShell|Get-Content codex-notes.md | Select-String "codex exec"
-2|Bash|if [ -s brief.md ]; then codex exec - < brief.md; fi
-2|Bash|if [ -s "$R/review-brief.md" ]; then bash "$CX" read "$R" review "$W"; fi
-2|Bash|if command -v codex >/dev/null; then codex exec - < brief.md; fi
-2|Bash|for f in a b; do codex exec "$f"; done
-2|Bash|env -u OPENAI_API_KEY codex exec - < brief.md
-2|Bash|bash -o pipefail -c 'codex exec - < brief.md | tee answer.md'
-2|Bash|bash -euc 'codex exec x'
-2|Bash|npx @openai/codex exec 'Review this diff'
-2|Bash|export runner="$HOME/old/cx.sh"; bash "$runner" read "$R" review "$W"
-2|Bash|echo "codex exec hi" | bash
-2|Bash|bash <<< "codex exec hi"
-2|Bash|"$TOOL" exec "review with codex"
-2|Bash|sudo codex exec x
-2|Bash|find . -name brief.md -exec codex exec - \;
-2|Bash|echo 'codex exec x' | xargs -I{} sh -c {}
-2|Bash|git commit -m "$(codex exec summarize)"
-2|Bash|echo "unfinished codex
-2|PowerShell|$exe = 'codex.cmd'; & $exe exec "Review"
-2|PowerShell|$runner = 'C:\old\cx.sh'; bash $runner read $R review $W
-2|PowerShell|Start-Process -FilePath codex.cmd -ArgumentList 'exec','review' -Wait
-2|PowerShell|cmd /d /s /c "codex.cmd exec hi"
-2|PowerShell|"codex exec hi" | Invoke-Expression
-0|Bash|command -v codex
-0|Bash|command -v codex || echo 'not installed'
-0|Bash|bash -n "$CX" 2>&1
-0|Bash|bash -n "$CX" > /dev/null 2>&1 && echo ok
-0|Bash|git grep -F '$(codex exec hi)'
-0|Bash|timeout 30 grep -rn "codex exec" docs/ > out.txt 2>&1
-0|Bash|bash "$CX" limits 2>&1 | tail -3
-0|Bash|bash /tmp/tools/cx.sh plans > plans.txt
-0|Bash|which codex; type codex
-0|Bash|git log --oneline -5 -- plugins/codex-handoff # codex exec isn't run here
+2|PowerShell|if (Test-Path brief.md) { codex.cmd exec hi }
+2|PowerShell|cd C:\x; codex -c a=b exec -
+2|PowerShell|bash C:\old\cx.sh read r n w
+2|PowerShell|bash "C:\a b\cx.sh" build r n w
+0|PowerShell|codex --version
+0|PowerShell|codex login status
 0|PowerShell|Get-Command codex -ErrorAction SilentlyContinue
-0|PowerShell|Select-String -Path README.md -Pattern 'codex exec' | Out-File hits.txt
+0|PowerShell|Get-Content codex-notes.md | Select-String "codex exec"
+0|PowerShell|git commit -m "document codex exec usage"
+0|PowerShell|bash C:\x\cx.sh limits
+0|PowerShell|Get-ChildItem $HOME\.codex\sessions
+0|Bash|codex exec x
+0|Bash|git status
 CASES
-# Commands of several lines: a here-document that only writes text passes, one that feeds a shell does not.
-hk 0 Bash "$(printf "cat > brief.md <<'EOF'\nDon't run codex exec here.\nIt's only text.\nEOF\ngit add brief.md")"
-hk 2 Bash "$(printf "bash <<'EOF'\ncodex exec hi\nEOF")"
-hk 2 Bash "$(printf 'cat > brief.md <<EOF\nresult: $(codex exec hi)\nEOF')"
-hk 2 Bash "$(printf "cat <<'EOF' | bash\ncodex exec hi\nEOF")"
-hk 2 Bash "$(printf 'cat > a.md <<EOF\ncodex\n')"
-hk 2 PowerShell "$(printf '$p = @"\nReview it\n"@\ncodex.cmd exec $p')"
-hk 0 PowerShell "$(printf 'Set-Content notes.md @"\ncodex exec is not run here\n"@')"
-# Input that is valid JSON but not a plain command, or hides the name in an escape.
-gd() { want=$1; out=$(printf '%s' "$2" | bash "$G/codex-guard.sh" 2>&1); got=$?; n=$((n+1)); [ $got = $want ] || { echo "FAIL: hook: $2 -> $got $out"; fail=1; }; }
-gd 2 '{"tool_name":"Bash","tool_input":{"command":["codex","exec","hi"]}}'
-gd 2 '{"tool_name":"Bash","tool_input":{"command":"cod\u0065x exec hi"}}'
-gd 0 '{"tool_name":"Bash","tool_input":{"command":["git","status"]}}'
-gd 0 '{"tool_name":"Bash","tool_input":{"command":"git status"}}'
-n=$((n+1)); out=$(echo 'not json' | bash "$G/codex-guard.sh" 2>&1); [ $? = 0 ] || { echo "FAIL: hook: input that mentions no Codex must pass -> $out"; fail=1; }
-n=$((n+1)); out=$(echo 'not json, codex exec' | bash "$G/codex-guard.sh" 2>&1); [ $? = 2 ] && grep -q "could not tell that it is harmless" <<< "$out" || { echo "FAIL: hook: unreadable input that mentions Codex must be refused -> $out"; fail=1; }
-for t in cat grep sed tr; do printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v $t)" > "$T/noperl/$t"; chmod +x "$T/noperl/$t"; done
-n=$((n+1)); out=$(echo '{"tool_name":"Bash","tool_input":{"command":"codex exec x"}}' | PATH="$T/noperl" /bin/bash "$G/codex-guard.sh" 2>&1); [ $? = 2 ] && grep -q "perl is missing" <<< "$out" || { echo "FAIL: hook: without perl a Codex command must be refused -> $out"; fail=1; }
-n=$((n+1)); out=$(echo '{"tool_name":"Bash","tool_input":{"command":"codex exec x"}}' | bash "$G/codex-guard.sh" 2>&1); [ $? = 2 ] && grep -q "Codex is stopped (Why: a test)" <<< "$out" || { echo "FAIL: hook: message -> $out"; fail=1; }
+n=$((n+1)); out=$(echo 'not json, codex exec' | bash "$G/codex-guard.sh" 2>&1); [ $? = 0 ] || { echo "FAIL: hook: input it can't read is left alone -> $out"; fail=1; }
+n=$((n+1)); out=$(echo '{"tool_name":"PowerShell","tool_input":{"command":"codex exec x"}}' | bash "$G/codex-guard.sh" 2>&1); [ $? = 2 ] && grep -q "Codex is stopped (Why: a test)" <<< "$out" || { echo "FAIL: hook: message -> $out"; fail=1; }
+# The stand-in codex that the session-start hook puts first on PATH: it refuses a run while Codex is stopped, lets
+# harmless subcommands through, and otherwise hands over to the real codex without changing anything.
+mkdir -p "$T/real"; printf '#!/bin/sh\necho "REAL $*"; exit 7\n' > "$T/real/codex"; chmod +x "$T/real/codex"
+E="$T/env file"; rm -f "$E"; echo '{}' | CLAUDE_ENV_FILE="$E" bash "$G/session-line.sh" > /dev/null; echo '{}' | CLAUDE_ENV_FILE="$E" bash "$G/session-line.sh" > /dev/null
+n=$((n+1)); [ "$(grep -c 'hooks/bin' "$E")" = 1 ] && grep -q '^export PATH=.*:"\$PATH"$' "$E" || { echo "FAIL: the session start writes the PATH line once -> $(cat "$E")"; fail=1; }
+sd() { want=$1; why=$2; shift 2; out=$(PATH="$T/real:$PATH"; . "$E"; codex "$@" 2>&1); got=$?; n=$((n+1)); [ $got = $want ] && grep -qF -- "$why" <<< "$out" || { echo "FAIL: stand-in codex $* -> $got $out"; fail=1; }; }
+sd 3 "Codex is stopped (Why: a test), so this Codex run was not started" exec hi
+sd 3 "Codex is stopped" -c model=x exec -
+sd 3 "Codex is stopped"
+sd 3 "Codex is stopped" review
+sd 7 "REAL --version" --version
+sd 7 "REAL login status" login status
+n=$((n+1)); out=$(PATH="$T/real:$PATH"; . "$E"; bash -c 'if true; then codex exec "from a nested shell"; fi' 2>&1); [ $? = 3 ] || { echo "FAIL: the stand-in also answers inside a nested shell -> $out"; fail=1; }
+mv "$H/codex-stopped.md" "$T/stop.md"; sd 7 "REAL exec a b c" exec "a b" c; mv "$T/stop.md" "$H/codex-stopped.md"
+n=$((n+1)); out=$(PATH="$(dirname "$(command -v bash)"):$(dirname "$(command -v sed)")"; . "$E"; mv "$H/codex-stopped.md" "$T/stop.md"; codex exec x 2>&1; echo "rc=$?"; mv "$T/stop.md" "$H/codex-stopped.md"); grep -q "was not found on PATH" <<< "$out" && grep -q "rc=127" <<< "$out" || { echo "FAIL: stand-in without a real codex -> $out"; fail=1; }
 rm "$H/codex-stopped.md"; rm -f "$H"/codex-resumed.txt
 printf 'date,task\n2026-12-18T07:36Z,t,r,read,xhigh,m,9,0,yes,ok,17%%,19%%,n/a,n/a,codex,b,l,s\n' > "$H/runs-log.csv"; sl "the week after the last run" "Codex's week was at 19% used after the last logged run (2026-12-18T07:36Z)"
 printf 'date,task\n2026-12-18T07:36Z,t,r,read,xhigh,m,9,0,yes,ok,n/a,n/a,40%%,44%%,codex,b,l,s\n' > "$H/runs-log.csv"; sl "the 5-hour window when there is no week" "5-hour window was at 44% used"

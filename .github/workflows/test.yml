@@ -1,6 +1,8 @@
 name: test
+# Once per commit: on pull requests, and on main after a merge.
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -10,7 +12,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest, ubuntu-latest]
+        # Windows runs the script tests several times slower, so its two kinds of fake Codex run side by side.
+        include:
+          - { os: macos-15, codex: unix }
+          - { os: ubuntu-latest, codex: unix }
+          - { os: windows-latest, codex: unix }
+          - { os: windows-latest, codex: cmd }
+    name: test (${{ matrix.os }}, ${{ matrix.codex }})
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -20,24 +28,23 @@ jobs:
       - uses: actions/checkout@v7
       - name: Versions
         run: uname -a; git --version; /bin/bash --version | head -1
-      - name: Script tests with a fake Codex
-        run: /bin/bash tests/cx-test.sh unix && /bin/bash tests/cx-test.sh unix perl
-      - name: Script tests with a Windows codex.cmd
-        if: runner.os == 'Windows'
-        run: bash tests/cx-test.sh cmd && bash tests/cx-test.sh cmd perl
+      - name: Script tests with a fake Codex (${{ matrix.codex }})
+        run: /bin/bash tests/cx-test.sh ${{ matrix.codex }} && /bin/bash tests/cx-test.sh ${{ matrix.codex }} perl
       # From here: the steps in SETUP.md on a computer without Codex, up to the sign-in.
       - name: The check says Codex is missing
+        if: matrix.codex == 'unix'
         run: |
           out=$(/bin/bash skills/codex-handoff/cx.sh check 2>&1) && exit 1
           echo "$out"; grep -q 'Codex is not installed' <<< "$out"
       - name: Install Codex (Mac and Linux)
-        if: runner.os != 'Windows'
+        if: matrix.codex == 'unix' && runner.os != 'Windows'
         run: curl -fsSL https://chatgpt.com/codex/install.sh | sh
       - name: Install Codex (Windows)
-        if: runner.os == 'Windows'
+        if: matrix.codex == 'unix' && runner.os == 'Windows'
         shell: powershell
         run: irm https://chatgpt.com/codex/install.ps1 | iex
       - name: Install the plugin
+        if: matrix.codex == 'unix'
         run: |
           npm install -g @anthropic-ai/claude-code
           claude plugin validate ../..
@@ -45,22 +52,28 @@ jobs:
           claude plugin marketplace add ../..
           claude plugin install codex-handoff@fshadrin-skills
       - name: The installed check finds Codex and asks for the sign-in
+        if: matrix.codex == 'unix'
         run: |
           cx=$(find ~/.claude/plugins/cache -name cx.sh | head -1)
           out=$(/bin/bash "$cx" check 2>&1) && exit 1
           echo "$out"; grep -q 'Codex is not signed in' <<< "$out"
       - name: The installed plugin has its reference files, hooks and commands
+        if: matrix.codex == 'unix'
         run: |
           root=$(dirname "$(dirname "$(dirname "$(find ~/.claude/plugins/cache -name cx.sh | head -1)")")")
           for f in choosing-plans smaller-claude lead-mode no-codex big-decisions creative pairing-plays no-git-yet failures; do ls "$root/skills/codex-handoff/references/$f.md"; done
-          ls "$root/hooks/hooks.json" "$root/hooks/codex-guard.sh" "$root/hooks/codex-guard.pl" "$root/hooks/session-line.sh" "$root/commands/limits.md" "$root/commands/plans.md" "$root/commands/mode.md"
+          ls "$root/hooks/hooks.json" "$root/hooks/codex-guard.sh" "$root/hooks/bin/codex" "$root/hooks/session-line.sh" "$root/commands/limits.md" "$root/commands/plans.md" "$root/commands/mode.md"
           export CODEX_HANDOFF_HOME="$RUNNER_TEMP/guard-home"; mkdir -p "$CODEX_HANDOFF_HOME"
-          run='{"tool_name":"Bash","tool_input":{"command":"codex exec x"}}'
-          echo "$run" | /bin/bash "$root/hooks/codex-guard.sh"
+          ps='{"tool_name":"PowerShell","tool_input":{"command":"& codex.cmd exec x"}}'
+          echo "$ps" | /bin/bash "$root/hooks/codex-guard.sh"
+          # The stand-in on PATH, as the session start sets it up: the real codex answers while Codex is not stopped.
+          export CLAUDE_ENV_FILE="$RUNNER_TEMP/session-env"; echo '{}' | /bin/bash "$root/hooks/session-line.sh"
+          . "$CLAUDE_ENV_FILE"; command -v codex | grep -q 'hooks/bin/codex'; codex --version
           printf 'Codex stopped\nWhy: a test\n' > "$CODEX_HANDOFF_HOME/codex-stopped.md"
-          rc=0; echo "$run" | /bin/bash "$root/hooks/codex-guard.sh" || rc=$?
-          [ "$rc" = 2 ] || { echo "the installed guard answered $rc to a Codex run while stopped, not 2"; exit 1; }
-          rc=0; echo '{"tool_name":"PowerShell","tool_input":{"command":"& codex.cmd exec x"}}' | /bin/bash "$root/hooks/codex-guard.sh" || rc=$?
-          [ "$rc" = 2 ] || { echo "the installed guard answered $rc to a PowerShell Codex run while stopped, not 2"; exit 1; }
-          echo '{"tool_name":"Bash","tool_input":{"command":"git status"}}' | /bin/bash "$root/hooks/codex-guard.sh"
+          rc=0; codex exec x || rc=$?
+          [ "$rc" = 3 ] || { echo "the installed stand-in answered $rc to a Codex run while stopped, not 3"; exit 1; }
+          codex --version
+          rc=0; echo "$ps" | /bin/bash "$root/hooks/codex-guard.sh" || rc=$?
+          [ "$rc" = 2 ] || { echo "the installed PowerShell hook answered $rc to a Codex run while stopped, not 2"; exit 1; }
+          echo '{"tool_name":"PowerShell","tool_input":{"command":"git status"}}' | /bin/bash "$root/hooks/codex-guard.sh"
           echo '{}' | /bin/bash "$root/hooks/session-line.sh" | grep -q 'CODEX IS STOPPED'
