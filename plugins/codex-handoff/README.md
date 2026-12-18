@@ -99,7 +99,7 @@ Big, risky and creative work always gets max quality, unless you turn it off for
 
 ### Commands and the stop guard
 
-In Claude Code the plugin adds three commands: `/codex-handoff:limits` shows Codex's usage and whether it is stopped, `/codex-handoff:plans` shows or changes your saved plans, and `/codex-handoff:mode` shows or switches the modes.
+In Claude Code the plugin adds four commands: `/codex-handoff:limits` shows Codex's usage and whether it is stopped, `/codex-handoff:plans` shows or changes your saved plans, `/codex-handoff:mode` shows or switches the modes, and `/codex-handoff:restart-check` says whether a Codex run is in progress, so that restarting the computer or Claude would cut it off, and which tasks to pick up again afterwards. That check covers Codex runs only: it cannot see what a Claude session is in the middle of.
 
 While Codex is stopped at its limit, a plain `codex` command from Claude's shell is refused until you say it may run again. This is a reminder for a session that forgot, not a lock: a call by full path gets past it, and the script's own stop check still applies. When there is something to say, a session also opens with one line: that Codex is stopped, or how much of its limit was used after the last logged run. These need the plugin: a copied skill folder has neither the commands nor the reminders.
 
