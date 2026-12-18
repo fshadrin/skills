@@ -111,6 +111,15 @@ echo '{"timestamp":"2026-12-18T03:30:00Z","type":"response_item","payload":{"tex
 mkdir -p "$S/../../../2020/01/01"; O="$S/../../../2020/01/01/rollout-old.jsonl"; rec 2026-12-18T03:40:00Z "$(win 33.0 $soon)" > "$O"; lim "a resumed older session counts" "week: 33% used"
 touch -t 202001010000 "$O"; lim "a file untouched for months does not" "week: 32% used"; rm "$O"
 t ok "build with a usage record" bash "$CX" build "$R" q0 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -qF ",q0,build,high,gpt-6.3-astra,0,0,yes,ok,32%,32%,n/a,n/a,,,,builder" || { echo "FAIL: run log -> $(cat "$H/runs-log.csv")"; fail=1; }
+# Tokens per run: the session's running total at the end of the run less the total before it began.
+tok() { echo "{\"timestamp\":\"$1\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":1,\"total_tokens\":$2},\"last_token_usage\":{\"total_tokens\":5}},\"rate_limits\":null}}"; }
+K="$S/rollout-2026-12-18T00-00-00-tokrun.jsonl"; { tok 2020-01-01T00:00:00Z 1000; tok 2020-01-01T00:01:00Z 4000; tok 2099-01-01T00:00:00Z 4500; tok 2099-01-01T00:01:00Z 9000; } > "$K"
+echo brief > "$R/q10-brief.md"; echo brief > "$R/q11-brief.md"; SID=tokrun t ok "a run whose session has token counts" bash "$CX" read "$R" q10 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",tokrun,5000$" || { echo "FAIL: tokens in the log -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
+n=$((n+1)); head -1 "$H/runs-log.csv" | grep -q ",session,tokens$" && sed -n 2p "$H/runs-log.csv" | grep -q ",n/a$" || { echo "FAIL: a run without token counts says n/a -> $(head -2 "$H/runs-log.csv")"; fail=1; }
+rm "$K"
+# A log written before the tokens column is kept and gets the column.
+printf 'date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session\r\n2026-12-17T00:00Z,old,r,read,xhigh,m,1,0,yes,ok,1%%,2%%,n/a,n/a,codex,b,l,s\r\n' > "$H/runs-log.csv"
+t ok "a log from before the tokens column" bash "$CX" read "$R" q11 "$W"; n=$((n+1)); [ "$(wc -l < "$H/runs-log.csv" | tr -d ' ')" = 3 ] && sed -n 2p "$H/runs-log.csv" | grep -q "^2026-12-17T00:00Z,old,.*,l,s,n/a$" && ! ls "$H"/runs-log-before-*.csv >/dev/null 2>&1 || { echo "FAIL: old log not upgraded -> $(cat "$H/runs-log.csv")"; fail=1; }
 echo "old,header" > "$H/runs-log.csv"; t ok "a log with another header is set aside" bash "$CX" read "$R" q9 "$W"; n=$((n+1)); ls "$H"/runs-log-before-*.csv >/dev/null 2>&1 && head -1 "$H/runs-log.csv" | grep -q '^date,task' || { echo "FAIL: log header"; fail=1; }
 echo 'tighter: claude' > "$H/plans.md"; lim "Claude is the tighter plan" "Ask the user before moving work to Claude"; rm "$H/plans.md"
 rec 2026-12-18T04:00:00Z "$(win 44.0 $soon)" >> "$F"; lim "far ahead of pace" "step 2"; lim "step 2 keeps tasks the user put in Max quality" "creative work, and tasks the user put in Max quality"

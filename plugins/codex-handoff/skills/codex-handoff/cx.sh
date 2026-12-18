@@ -9,7 +9,8 @@
 # Run folders live in ~/codex-handoff/runs and worktrees in ~/codex-handoff/worktrees.
 # CODEX_HANDOFF_HOME moves the whole folder; CODEX_HANDOFF_WORKTREES moves only the worktrees. Both must be full paths.
 # Reads <run-folder>/<name>-brief.md. Writes <name>-run.txt (mode and work folder), <name>.md (the answer), <name>.jsonl, <name>-stderr.txt, <name>-exit.txt.
-# Adds one line per run to runs-log.csv in the codex-handoff folder.
+# Adds one line per run to runs-log.csv in the codex-handoff folder, with the tokens the run used where Codex's
+# session file gives them.
 # Exit 3 means this run did not succeed and Codex is stopped: its usage limit was reached, and codex-stopped.md blocks
 # every run until "cx.sh resume" (if that file can't be written, the script says so and nothing blocks the next run). A run that finished its work as the limit was reached exits 0 and prints CODEX IS STOPPED.
 # CX_LOW_OK: at 85% or more used, a run starts only with the user's OK for that task. CX_BUDGET and CX_LEAD name the
@@ -156,6 +157,25 @@ js() { perl -MJSON::PP -e '
         print "$i\n" if $i =~ /^(usage_limit_exceeded|(api_key|project|organization|gateway)_spend_limit_exceeded)$/;
       }
     }
+  } elsif ($cmd eq "tokens") {
+    # The tokens a run used, from its session files named on standard input: Codex writes a running total for the
+    # session with every usage record, so a run is the total at its end less the total before it began (a fix run
+    # resumes the session of its build). Input and output tokens together, cached input included.
+    my @t = gmtime(shift); my $since = sprintf("%04d-%02d-%02dT%02d:%02d:%02d", $t[5] + 1900, $t[4] + 1, @t[3, 2, 1, 0]);
+    my ($before, $end) = (0, undef);
+    while (my $f = <STDIN>) {
+      chomp $f; open(my $h, "<", $f) or next; binmode $h;
+      while (my $l = <$h>) {
+        next unless index($l, "total_token_usage") >= 0;
+        my $d = eval { $js->decode($l) }; next unless ref $d eq "HASH" && !ref $d->{type} && ($d->{type} // "") eq "event_msg";
+        my $p = $d->{payload}; next unless ref $p eq "HASH" && !ref $p->{type} && ($p->{type} // "") eq "token_count" && ref $p->{info} eq "HASH";
+        my $u = $p->{info}{total_token_usage}; next unless ref $u eq "HASH";
+        my $n = $u->{total_tokens}; next unless defined $n && !ref $n && $n =~ /^[0-9]+$/;
+        my $t = $d->{timestamp}; next unless defined $t && !ref $t;
+        if ($t lt $since) { $before = $n if $n > $before; } else { $end = $n if !defined $end || $n > $end; }
+      }
+    }
+    print $end - $before, "\n" if defined $end && $end >= $before;
   } elsif ($cmd eq "events") {
     open(my $h, "<", $ARGV[0]) or exit 3; binmode $h;
     while (my $l = <$h>) {
@@ -413,11 +433,16 @@ class=; [ "$done" = yes ] || [ -z "$sid" ] || class=$(find "$sessions/" "${sessi
 if [ "$done" = no ] && { [ -n "$class" ] || grep -qE "^error .*(You.{1,3}ve hit your usage limit|Your workspace is out of credits\.|You hit your spend cap |Quota exceeded\. Check your plan and billing details\.|Your API .* has reached its spend limit\.|You.{1,3}ve reached your spend limit\.)" <<< "$ev"; }; then
   result=limit; stop_codex "the run '$name' hit Codex's limit" "$after"
 elif [ "$step" = 4 ] && [ "$after" != "$before" ]; then stop_codex "the usage record showed the limit after the run '$name'" "$after"; fi
-log="$home/runs-log.csv"; head="date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session"
+log="$home/runs-log.csv"; head="date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session,tokens"
+# A log from before the tokens column gets it now, with n/a for the runs already there.
+if [ -s "$log" ] && [ "$(head -n 1 "$log" | tr -d '\r'),tokens" = "$head" ]; then
+  { tr -d '\r' < "$log" | sed '1s/$/,tokens/; 2,$s/$/,n\/a/' > "$log.new" && mv "$log.new" "$log"; } 2>/dev/null || rm -f "$log.new"
+fi
+tokens=; [ -z "$sid" ] || [ "$parser" != yes ] || tokens=$(find "$sessions/" "${sessions%/sessions}/archived_sessions/" -name "rollout-*$sid*.jsonl" 2>/dev/null | js tokens "$started" | head -n 1)
 if [ -s "$log" ] && [ "$(head -n 1 "$log" | tr -d '\r')" != "$head" ]; then mv "$log" "$home/runs-log-before-$(date -u +%Y%m%dT%H%M%S).csv"; fi
 [ -s "$log" ] || echo "$head" > "$log"
 flat() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
-echo "$(date -u +%Y-%m-%dT%H:%MZ),$(flat "$(basename "$run")"),$name,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid" >> "$log" ||
+echo "$(date -u +%Y-%m-%dT%H:%MZ),$(flat "$(basename "$run")"),$name,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid,${tokens:-n/a}" >> "$log" ||
   echo "cx: could not write $log" >&2
 echo "exit=$rc finished=$done effort=$effort session=$sid week=$week_before->$(used "$after" 10080)"
 # Once Codex is stopped, only the stop is said: the usage step's advice would contradict it.
