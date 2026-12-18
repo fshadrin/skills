@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
-# SessionStart hook. Prints one line about Codex's limit, which Claude Code adds to the session's context.
-# It reads two small files and starts nothing else, so that a session never waits for it: the stop file, and the last
-# line of the run log. Silent unless this user has set up codex-handoff (plans.md) or Codex is stopped.
+# SessionStart hook. Prints one line about Codex's limit, which Claude Code adds to the session's context: that Codex is
+# stopped, or how much was used after the last logged run. It is not the current step: cx.sh limits gives that.
+# It reads two small files and starts nothing else, so that a session never waits for it. Silent unless this user has
+# set up codex-handoff (plans.md) or Codex is stopped.
 home="${CODEX_HANDOFF_HOME:-$HOME/codex-handoff}"
 cat > /dev/null 2>&1
+plans=; [ ! -f "$home/plans.md" ] || plans=$(tr -d '\r' < "$home/plans.md" 2> /dev/null)
 if [ -e "$home/codex-stopped.md" ]; then
   why=$(sed -n 2p "$home/codex-stopped.md" 2> /dev/null | tr -d '\r')
-  carry=; tr -d '\r' < "$home/plans.md" 2> /dev/null | grep -qiE '^codex_out: *carry-on *$' && carry=" plans.md says codex_out: carry-on, so ordinary work that is not in Max quality carries on with Claude alone, marked as not reviewed by Codex."
-  echo "codex-handoff: CODEX IS STOPPED${why:+ ($why)}. Start no Codex run until the user says Codex may run again.$carry Big, risky and creative work waits for the user."
-elif [ -s "$home/plans.md" ] && [ -s "$home/runs-log.csv" ]; then
-  last=$(tail -n 1 "$home/runs-log.csv" | tr -d '\r'); IFS=, read -r date _ _ _ _ _ _ _ _ _ _ week _ <<< "$last"
-  case "$week" in *%) echo "codex-handoff: Codex's week was at $week used after the last logged run ($date). cx.sh limits gives the current step before any Codex run." ;; esac
+  # As in cx.sh: carry-on counts only when the line is there exactly once.
+  carry=; if [ "$(grep -c '^codex_out:' <<< "$plans")" = 1 ] && grep -qiE '^codex_out: *carry-on *$' <<< "$plans"; then
+    carry=" plans.md says codex_out: carry-on, so ordinary work carries on with Claude alone, marked as not reviewed by Codex."; fi
+  echo "codex-handoff: CODEX IS STOPPED${why:+ ($why)}. Start no Codex run until the user says Codex may run again.$carry Big, risky and creative work, and any task in Max quality, waits for the user."
+elif [ -n "$plans" ] && [ -s "$home/runs-log.csv" ]; then
+  IFS=, read -r date _ _ _ _ _ _ _ _ _ _ week _ five _ <<< "$(tail -n 1 "$home/runs-log.csv" | tr -d '\r')"
+  case "$week,$five" in
+    *%,*) echo "codex-handoff: Codex's week was at $week used after the last logged run ($date). cx.sh limits gives the current step before any Codex run." ;;
+    *,*%) echo "codex-handoff: Codex's 5-hour window was at $five used after the last logged run ($date). cx.sh limits gives the current step before any Codex run." ;;
+  esac
 fi
 exit 0

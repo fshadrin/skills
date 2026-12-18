@@ -91,10 +91,19 @@ js() { perl -MJSON::PP -e '
       # The end of the file first. Only if it holds no usage record, the whole file: a long tool output can fill the end.
       for my $from ($size > 400000 ? ($size - 400000, 0) : (0)) {
         seek($h, $from, 0); <$h> if $from;  # the first line of a cut is not whole
-        # Codex appends to a session file, so its last valid record is its newest: decode from the end and stop there.
-        # Decoding every record took many seconds with hundreds of long sessions.
-        my @c; while (my $l = <$h>) { push @c, $l if index($l, "token_count") >= 0; }
-        for my $l (reverse @c) {
+        # Decoding every record took many seconds with hundreds of long sessions, and only the newest is used. So each
+        # line first gets the latest time written anywhere in it, which its own time cannot exceed, and lines are
+        # decoded newest first. A line is skipped only when that time is a whole second older than the best record
+        # found so far, so the result is the same as decoding them all, whatever order the file is in.
+        my @c; my $at = 0;
+        while (my $l = <$h>) {
+          next unless index($l, "token_count") >= 0;
+          my $top = ""; while ($l =~ /"timestamp"\s*:\s*"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+)/g) { $top = $1 if $1 gt $top; }
+          push @c, [$top eq "" ? "9" : substr($top, 0, 19), $at++, $l];
+        }
+        for my $e (sort { $b->[0] cmp $a->[0] || $a->[1] <=> $b->[1] } @c) {
+          if ($bt ne "" && $e->[0] lt substr($bt, 0, 19)) { $found = 1; last; }
+          my $l = $e->[2];
           my $d = eval { $js->decode($l) }; next unless ref $d eq "HASH" && !ref $d->{type} && ($d->{type} // "") eq "event_msg";
           my $p = $d->{payload}; next unless ref $p eq "HASH" && !ref $p->{type} && ($p->{type} // "") eq "token_count";
           my $r = $p->{rate_limits}; next unless ref $r eq "HASH";
@@ -103,11 +112,10 @@ js() { perl -MJSON::PP -e '
           my $own = !defined $r->{limit_id} || $r->{limit_id} eq "codex";
           next unless $own || defined $r->{rate_limit_reached_type} || $r->{spend_control_reached};
           my $t = $d->{timestamp}; next unless defined $t && !ref $t && $t =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z?$/;
-          $found = 1; (my $k = $t) =~ s/Z$//; last if $k lt $bt;
+          $found = 1; (my $k = $t) =~ s/Z$//; next if $k lt $bt;
           my $c = ref $r->{credits} eq "HASH" ? $r->{credits} : {};
           $bt = $k; $shown = $t; $best = sprintf(q("rate_limits":{"primary":%s,"secondary":%s,"credits":{"has_credits":%s,"unlimited":%s},"plan_type":%s,"rate_limit_reached_type":%s,"spend_control_reached":%s}),
             $own ? win($r->{primary}) : "null", $own ? win($r->{secondary}) : "null", bool($c->{has_credits}), bool($c->{unlimited}), str($r->{plan_type}), str($r->{rate_limit_reached_type}), bool($r->{spend_control_reached}));
-          last;
         }
         last if $found;
       }
@@ -204,11 +212,11 @@ advice() {
     unknown) echo "step unknown: say that Codex's usage is unknown, and ask before a Big task or a long run" ;;
     0) echo "step 0: on pace. Use the roles that were chosen" ;;
     1) if [ "$tighter" = claude ]; then echo "step 1: Codex is ahead of pace, but Claude is the tighter plan. Ask the user before moving work to Claude"
-       elif [ "$(tr 'A-Z' 'a-z' <<< "${CX_LEAD:-$(plan lead)}")" = planner ]; then echo "step 1: ahead of pace. Codex stops planning ordinary work: Claude plans it. Its reviews and its part in Big decisions stay"
-       else echo "step 1: ahead of pace. Codex stops building ordinary work. Its reviews and its part in Big decisions stay"; fi ;;
+       elif [ "$(tr 'A-Z' 'a-z' <<< "${CX_LEAD:-$(plan lead)}")" = planner ]; then echo "step 1: ahead of pace. Codex stops planning work that is not in Max quality: Claude plans it. Its reviews and its part in Big decisions stay"
+       else echo "step 1: ahead of pace. Codex stops building work that is not in Max quality. Its reviews and its part in Big decisions stay"; fi ;;
     2) if [ "$tighter" = claude ]; then echo "step 2: Codex is far ahead of pace, but Claude is the tighter plan. Ask the user before moving work to Claude"
        else echo "step 2: far ahead of pace. Codex only for work in Max quality: Big decisions, risky changes and creative work"; fi ;;
-    3) echo "step 3: 85% or more used. Tell the user the number and the reset time, and wait for their answer before any Codex run.$([ "$tighter" = claude ] || echo " Ordinary work goes on without Codex as in step 2.") The script refuses a run without CX_LOW_OK=<the task's run folder name>, which is only for after their OK" ;;
+    3) echo "step 3: 85% or more used. Tell the user the number and the reset time, and wait for their answer before any Codex run.$([ "$tighter" = claude ] || echo " Work that is not in Max quality goes on without Codex as in step 2.") The script refuses a run without CX_LOW_OK=<the task's run folder name>, which is only for after their OK" ;;
     4) if [ "${2:-}" = "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ] && [ -n "${2:-}" ]; then echo "step 4 in the last record, but the user let Codex run again after it (cx.sh resume). Runs may start. Codex stops again if a run hits the limit or a new record shows it"
        else echo "step 4: the limit is reached, or the record shows 100% used. Codex is stopped until the user decides$(carry)"; fi ;;
   esac
@@ -223,7 +231,8 @@ stop_codex() {
     return 1
   fi
 }
-carry() { [ "$(plan codex_out | tr 'A-Z' 'a-z')" != carry-on ] || echo ". plans.md says codex_out: carry-on, so ordinary work that is not in Max quality carries on with Claude alone, marked as not reviewed by Codex. Big, risky and creative work waits for the user"; }
+# carry-on counts only when plans.md has that one line once: a doubled or empty line means the user must be asked.
+carry() { [ -f "$home/plans.md" ] && [ "$(tr -d '\r' < "$home/plans.md" | grep -c '^codex_out:')" = 1 ] && [ "$(plan codex_out | tr 'A-Z' 'a-z')" = carry-on ] || return 0; echo ". plans.md says codex_out: carry-on, so ordinary work carries on with Claude alone, marked as not reviewed by Codex. Big, risky and creative work, and any task in Max quality, waits for the user"; }
 stopped() { echo "cx: CODEX IS STOPPED. $(sed -n 2p "$stopfile"). Start no Codex run, not even a retry. Save progress and report to the user, who decides. Never assume a reset. After their OK: cx.sh resume$(carry)"; }
 # The user's subscriptions and the modes they chose for them, saved once in plans.md.
 plans() {
@@ -384,7 +393,8 @@ flat() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
 echo "$(date -u +%Y-%m-%dT%H:%MZ),$(flat "$(basename "$run")"),$name,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid" >> "$log" ||
   echo "cx: could not write $log" >&2
 echo "exit=$rc finished=$done effort=$effort session=$sid week=$week_before->$(used "$after" 10080)"
-echo "cx: $(advice "$step" "$after")"
+# Once Codex is stopped, only the stop is said: the usage step's advice would contradict it.
+[ -n "$unsaved" ] || [ -e "$stopfile" ] || echo "cx: $(advice "$step" "$after")"
 # A run that finished its work keeps its good result, also when Codex is stopped or the stop could not be saved.
 if [ -n "$unsaved" ]; then echo "$unsaved" >&2; [ "$result" = ok ] || exit 3
 elif [ -e "$stopfile" ]; then stopped >&2; [ "$result" = ok ] || exit 3; fi

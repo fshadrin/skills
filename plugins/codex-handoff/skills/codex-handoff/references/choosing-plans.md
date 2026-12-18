@@ -15,7 +15,7 @@ Part of the codex-handoff skill. `SKILL.md` in the folder above says when to rea
   codex_out: ask | carry-on
   ```
 
-  `codex_out` is optional and says what happens to ordinary work when Codex's limit is reached. With `ask`, or without the line, everything waits for the user. With `carry-on`, ordinary work that is not in Max quality goes on with Claude alone and is marked "Not reviewed by Codex"; Big, risky and creative work still waits. Save `carry-on` only when the user chose it in their own words.
+  `codex_out` is optional and says what happens to ordinary work when Codex's limit is reached. With `ask`, or without the line, everything waits for the user. With `carry-on`, ordinary work that is not in Max quality goes on with Claude alone and is marked "Not reviewed by Codex"; Big, risky and creative work, and any task in Max quality, still waits. The line counts only when it is there exactly once. Save `carry-on` only when the user chose it in their own words.
 
 | The user has | Recommend | Also fits |
 |---|---|---|
