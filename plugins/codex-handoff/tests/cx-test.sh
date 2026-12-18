@@ -104,16 +104,26 @@ for b in q0 q1 q2 q3 q4 q5 q6 q7 q8 q9 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 review
 lim "limits with no record" "step unknown"
 mkdir -p "$S"; rec 2026-12-18T01:00:00Z "$(win 10.0 $soon)" > "$F"; lim "on pace" "step 0"; lim "names the week" "week: 10% used, 14% of the time gone"
 rec 2026-12-18T01:30:00Z "$(win 24.0 $soon)" >> "$F"; lim "ahead of pace" "step 1: ahead of pace"
+lim "step 1 without Planner" "Codex stops building work that is not in Max quality"; CX_LEAD=Planner lim "step 1 in Planner" "Codex stops planning work that is not in Max quality"
 rec 2026-12-18T02:00:00Z "$(win 31.5 $soon)" >> "$F"; lim "rounds up" "week: 32% used"
 rec 2026-12-18T03:00:00Z "$(win 99.0 $soon)" null false premium > "$S/rollout-b.jsonl"; lim "another limit's record is ignored" "week: 32% used"
 echo '{"timestamp":"2026-12-18T03:30:00Z","type":"response_item","payload":{"text":"\"rate_limits\":{\"primary\":{\"used_percent\":99.0}}"}}' >> "$F"; lim "a conversation line is ignored" "week: 32% used"
 mkdir -p "$S/../../../2020/01/01"; O="$S/../../../2020/01/01/rollout-old.jsonl"; rec 2026-12-18T03:40:00Z "$(win 33.0 $soon)" > "$O"; lim "a resumed older session counts" "week: 33% used"
 touch -t 202001010000 "$O"; lim "a file untouched for months does not" "week: 32% used"; rm "$O"
 t ok "build with a usage record" bash "$CX" build "$R" q0 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -qF ",q0,build,high,gpt-6.3-astra,0,0,yes,ok,32%,32%,n/a,n/a,,,,builder" || { echo "FAIL: run log -> $(cat "$H/runs-log.csv")"; fail=1; }
+# Tokens per run: the session's running total at the end of the run less the total before it began.
+tok() { echo "{\"timestamp\":\"$1\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":1,\"total_tokens\":$2},\"last_token_usage\":{\"total_tokens\":5}},\"rate_limits\":null}}"; }
+K="$S/rollout-2026-12-18T00-00-00-tokrun.jsonl"; { tok 2020-01-01T00:00:00Z 1000; tok 2020-01-01T00:01:00Z 4000; tok 2099-01-01T00:00:00Z 4500; tok 2099-01-01T00:01:00Z 9000; } > "$K"
+echo brief > "$R/q10-brief.md"; echo brief > "$R/q11-brief.md"; SID=tokrun t ok "a run whose session has token counts" bash "$CX" read "$R" q10 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",tokrun,5000$" || { echo "FAIL: tokens in the log -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
+n=$((n+1)); head -1 "$H/runs-log.csv" | grep -q ",session,tokens$" && sed -n 2p "$H/runs-log.csv" | grep -q ",n/a$" || { echo "FAIL: a run without token counts says n/a -> $(head -2 "$H/runs-log.csv")"; fail=1; }
+rm "$K"
+# A log written before the tokens column is kept and gets the column.
+printf 'date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session\r\n2026-12-17T00:00Z,old,r,read,xhigh,m,1,0,yes,ok,1%%,2%%,n/a,n/a,codex,b,l,s\r\n' > "$H/runs-log.csv"
+t ok "a log from before the tokens column" bash "$CX" read "$R" q11 "$W"; n=$((n+1)); [ "$(wc -l < "$H/runs-log.csv" | tr -d ' ')" = 3 ] && sed -n 2p "$H/runs-log.csv" | grep -q "^2026-12-17T00:00Z,old,.*,l,s,n/a$" && ! ls "$H"/runs-log-before-*.csv >/dev/null 2>&1 || { echo "FAIL: old log not upgraded -> $(cat "$H/runs-log.csv")"; fail=1; }
 echo "old,header" > "$H/runs-log.csv"; t ok "a log with another header is set aside" bash "$CX" read "$R" q9 "$W"; n=$((n+1)); ls "$H"/runs-log-before-*.csv >/dev/null 2>&1 && head -1 "$H/runs-log.csv" | grep -q '^date,task' || { echo "FAIL: log header"; fail=1; }
 echo 'tighter: claude' > "$H/plans.md"; lim "Claude is the tighter plan" "Ask the user before moving work to Claude"; rm "$H/plans.md"
-rec 2026-12-18T04:00:00Z "$(win 44.0 $soon)" >> "$F"; lim "far ahead of pace" "step 2"
-rec 2026-12-18T05:00:00Z "$(win 90.0 $soon)" null true >> "$F"; lim "nearly used up" "step 3"; lim "extra credits" "Extra credits are on"
+rec 2026-12-18T04:00:00Z "$(win 44.0 $soon)" >> "$F"; lim "far ahead of pace" "step 2"; lim "step 2 keeps tasks the user put in Max quality" "creative work, and tasks the user put in Max quality"
+rec 2026-12-18T05:00:00Z "$(win 90.0 $soon)" null true >> "$F"; lim "nearly used up" "step 3"; lim "step 3 lets only work outside Max quality go on" "Work that is not in Max quality goes on without Codex"; lim "extra credits" "Extra credits are on"
 t no "a run at 85% used waits for the user" "CX_LOW_OK=self" bash "$CX" read "$R" s1 "$W"; t no "an OK for another task" "CX_LOW_OK=self" env CX_LOW_OK=other bash "$CX" read "$R" s1 "$W"
 t ok "a run at 85% used with the user's OK for the task" env CX_LOW_OK=self CX_BUDGET="max quality" CX_LEAD=supervisor bash "$CX" read "$R" s1 "$W"
 n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",s1,read,.*,max quality,supervisor," || { echo "FAIL: the task's own modes in the log -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
@@ -169,7 +179,7 @@ lim "a record whose first byte is cut off still counts" "CODEX IS STOPPED"; bash
 rec 2026-12-18T09:55:00Z "$(win 100.0 $soon)" > "$S/rollout-d.jsonl"; perl -e 'utime(time - 2 * 86400, time - 2 * 86400, $ARGV[0])' "$S/rollout-d.jsonl"
 lim "a newer record in a file not touched today" "CODEX IS STOPPED"; bash "$CX" resume >/dev/null; rec 2026-12-18T09:59:00Z "$(win 20.0 $soon)" >> "$F"
 rec 2026-12-18T10:10:00Z null null false codex_other '"workspace_member_usage_limit_reached"' >> "$F"; lim "a workspace limit reported with another bucket" "CODEX IS STOPPED"; bash "$CX" resume >/dev/null
-rec 2026-12-18T10:20:00Z "$(win 99.1 $soon 300)" >> "$F"; lim "99.1% shows as 100%" "5 hours: 100% used"; lim "but is step 3, not the limit" "step 3"
+rec 2026-12-18T10:20:00Z "$(win 99.1 $soon 300)" >> "$F"; lim "99.1% is not shown as 100%" "5 hours: 99% used"; lim "and is step 3, not the limit" "step 3"
 t ok "and a run may start with the user's OK" env CX_LOW_OK=self bash "$CX" read "$R" s11 "$W"
 A="$HOME/.codex/archived_sessions"; mkdir -p "$A"; rec 2026-12-18T10:30:00Z "$(win 100.0 $soon)" > "$A/rollout-e.jsonl"; lim "a record in an archived session" "CODEX IS STOPPED"; bash "$CX" resume >/dev/null
 rec 2026-12-18T10:40:00Z "$(win 20.0 $soon)" >> "$F"
@@ -202,7 +212,104 @@ printf "${good}codex_reports: pro\r\n" > "$H/plans.md"; pl "the ChatGPT plan cha
 printf "${good}tighter: claude\r\n" > "$H/plans.md"; pl "two answers for one line" "'tighter:' must be there once, with a value (found 2)"
 printf 'claude_plan: big\nchatgpt_plan: plus\ntighter: maybe\nbudget: Max quality\nlead: Auto\n' > "$H/plans.md"; pl "bad tighter" "'tighter:' must be one of"; pl "missing model" "'claude_model:' must be there once"
 out=$(bash "$CX" plans 2>&1); n=$((n+1)); grep -q "'budget:'\|'lead:'" <<< "$out" && { echo "FAIL: good lines refused -> $out"; fail=1; }
-rm -r "$HOME/.codex/sessions" "$HOME/.codex/archived_sessions" "$H/plans.md"; rm -f "$H"/codex-resumed.txt
+printf "${good}codex_reports: plus\r\n" | sed 's/Supervisor/Planner/' > "$H/plans.md"; pl "Planner is a lead mode" "plans: ok"
+printf "${good}codex_reports: plus\r\ncodex_out: maybe\r\n" > "$H/plans.md"; pl "bad codex_out" "'codex_out:' must be one of: ask|carry-on"
+printf "${good}codex_reports: plus\r\ncodex_out: ask\r\n" > "$H/plans.md"; pl "codex_out: ask" "plans: ok"
+# Every reference file the skill names exists, and every one that exists is named.
+SK="$(dirname "$CX")"; for f in $(grep -o 'references/[a-z-]*\.md' "$SK/SKILL.md" | sort -u); do n=$((n+1)); [ -f "$SK/$f" ] || { echo "FAIL: SKILL.md names $f, which is missing"; fail=1; }; done
+for f in "$SK"/references/*.md; do n=$((n+1)); grep -q "references/$(basename "$f")" "$SK/SKILL.md" || { echo "FAIL: SKILL.md never names $(basename "$f")"; fail=1; }; done
+# A run that reaches a limit says only that Codex is stopped: no usage-step advice beside it.
+echo brief > "$R/s12-brief.md"; out=$(LIMITHIT="You hit your spend cap set in your workspace." bash "$CX" read "$R" s12 "$W" 2>&1); rc=$?; n=$((n+1)); [ $rc = 3 ] && grep -q "CODEX IS STOPPED" <<< "$out" && ! grep -q "cx: step " <<< "$out" || { echo "FAIL: advice beside a stop -> $out"; fail=1; }
+# The hook that blocks Codex commands while Codex is stopped, and the line at session start.
+G="$(dirname "$CX")/../../hooks"; hk() { want=$1; tool=$2; out=$(perl -MJSON::PP -e 'print JSON::PP->new->encode({tool_name => $ARGV[0], tool_input => {command => $ARGV[1]}})' "$tool" "$3" | bash "$G/codex-guard.sh" 2>&1); got=$?; n=$((n+1)); [ $got = $want ] || { echo "FAIL: hook: [$tool] $3 -> $got $out"; fail=1; }; }
+cases() { while IFS='|' read -r want tool cmd; do hk "$want" "$tool" "$cmd"; done; }
+rm -f "$H/codex-stopped.md"; hk 0 PowerShell 'codex exec -m x "hi"'; hk 0 PowerShell '& codex.cmd exec hi'
+printf 'Codex stopped 2026-12-18T00:00Z\nWhy: a test\n' > "$H/codex-stopped.md"
+lim "a stop without carry-on only waits" "After their OK: cx.sh resume"; n=$((n+1)); bash "$CX" limits 2>&1 | grep -q "carries on" && { echo "FAIL: carry-on without the setting"; fail=1; }
+sl() { n=$((n+1)); out=$(echo '{}' | bash "$G/session-line.sh" 2>&1); grep -q -- "$2" <<< "$out" || { echo "FAIL: session line: $1 -> $out"; fail=1; }; }
+nocarry() { n=$((n+1)); out=$(bash "$CX" limits 2>&1) && out2=$(echo '{}' | bash "$G/session-line.sh" 2>&1) && grep -q "CODEX IS STOPPED" <<< "$out" && grep -q "CODEX IS STOPPED" <<< "$out2" && ! grep -q "carries on" <<< "$out$out2" || { echo "FAIL: carry-on granted, or no answer: $1 -> $out $out2"; fail=1; }; }
+notok() { n=$((n+1)); out=$(bash "$CX" plans 2>&1); grep -q "plans: incomplete" <<< "$out" || { echo "FAIL: plans accepted: $1 -> $out"; fail=1; }; }
+printf "${good}codex_reports: plus\r\ncodex_out: carry-on\r\ncodex_out: ask\r\n" > "$H/plans.md"; nocarry "two lines that disagree"; notok "two lines that disagree"
+printf "${good}codex_reports: plus\r\ncodex_out: carry-on\r\ncodex_out:\r\n" > "$H/plans.md"; nocarry "a second, empty line"
+printf "${good}codex_reports: plus\r\nCODEX_OUT: carry-on\r\n" > "$H/plans.md"; nocarry "a key in capitals"
+printf "${good}codex_reports: plus\r\ncodex_out: ask\r\n" > "$H/plans.md"; nocarry "ask"
+printf "${good}codex_reports: plus\r\ncodex_out: ask\r\nCODEX_OUT: carry-on\r\n" > "$H/plans.md"; nocarry "ask, then carry-on in capitals"; notok "ask, then carry-on in capitals"
+printf "${good}codex_reports: plus\r\nCodex_Out: ask\r\ncodex_out: carry-on\r\n" > "$H/plans.md"; nocarry "ask in mixed case, then carry-on"; notok "ask in mixed case, then carry-on"
+printf "${good}codex_reports: plus\r\ncodex_out: carry-on\r\n\tcodex_out: ask\r\n" > "$H/plans.md"; nocarry "a second line after a tab"; notok "a second line after a tab"
+printf "${good}codex_reports: plus\r\ncodex_out: carry-on\r\ncodex_out\t: ask\r\n" > "$H/plans.md"; nocarry "a second line with a tab before the colon"; notok "a second line with a tab before the colon"
+rm "$H/plans.md"; n=$((n+1)); out=$(echo '{}' | bash "$G/session-line.sh" 2>&1); [ "$out" = "codex-handoff: CODEX IS STOPPED (Why: a test). Start no Codex run until the user says Codex may run again. Big, risky and creative work, and any task in Max quality, waits for the user." ] || { echo "FAIL: session line, stopped without plans -> $out"; fail=1; }
+printf "${good}codex_reports: plus\r\ncodex_out: Carry-on\r\n" > "$H/plans.md"; pl "codex_out: carry-on" "plans: ok"; lim "a stop with carry-on says so" "so ordinary work carries on with Claude alone, marked as not reviewed by Codex. Big, risky and creative work, and any task in Max quality, waits for the user"
+sl "stopped, with carry-on" "^codex-handoff: CODEX IS STOPPED (Why: a test).*so ordinary work carries on with Claude alone.*any task in Max quality, waits"
+cases <<'CASES'
+2|PowerShell|codex exec hello
+2|PowerShell|& Codex.cmd exec "Review this diff"
+2|PowerShell|codex.cmd 'exec' 'Review the diff'
+2|PowerShell|C:\Users\me\AppData\Roaming\npm\codex.cmd exec hello
+2|PowerShell|if (Test-Path brief.md) { codex.cmd exec hi }
+2|PowerShell|cd C:\x; codex -c a=b exec -
+2|PowerShell|bash C:\old\cx.sh read r n w
+2|PowerShell|bash "C:\a b\cx.sh" build r n w
+0|PowerShell|codex --version
+0|PowerShell|codex login status
+0|PowerShell|Get-Command codex -ErrorAction SilentlyContinue
+0|PowerShell|Get-Content codex-notes.md | Select-String "codex exec"
+0|PowerShell|git commit -m "document codex exec usage"
+0|PowerShell|bash C:\x\cx.sh limits
+0|PowerShell|Get-ChildItem $HOME\.codex\sessions
+0|Bash|codex exec x
+0|Bash|git status
+CASES
+n=$((n+1)); out=$(echo 'not json, codex exec' | bash "$G/codex-guard.sh" 2>&1); [ $? = 0 ] || { echo "FAIL: hook: input it can't read is left alone -> $out"; fail=1; }
+n=$((n+1)); out=$(echo '{"tool_name":"PowerShell","tool_input":{"command":"codex exec x"}}' | bash "$G/codex-guard.sh" 2>&1); [ $? = 2 ] && grep -q "Codex is stopped (Why: a test)" <<< "$out" || { echo "FAIL: hook: message -> $out"; fail=1; }
+# The hook file registers both scripts, for the events and tools they are written for.
+n=$((n+1)); perl -MJSON::PP -e 'local $/; my $h = JSON::PP->new->decode(<STDIN>)->{hooks}; my ($p, $s) = ($h->{PreToolUse}[0], $h->{SessionStart}[0]);
+  exit 1 unless $p->{matcher} eq "PowerShell" && $p->{hooks}[0]{command} =~ m{hooks/codex-guard\.sh$} && $s->{matcher} =~ /startup/ && $s->{hooks}[0]{command} =~ m{hooks/session-line\.sh$} && $s->{hooks}[0]{command} =~ /CLAUDE_PLUGIN_ROOT/;' < "$G/hooks.json" || { echo "FAIL: hooks.json does not register the two hooks as expected"; fail=1; }
+# The stand-in codex that the session-start hook puts first on PATH: it refuses a run while Codex is stopped, lets
+# harmless subcommands through, and otherwise hands over to the real codex without changing anything.
+mkdir -p "$T/real"; printf '#!/bin/sh\necho "REAL $*"; exit 7\n' > "$T/real/codex"; chmod +x "$T/real/codex"
+E="$T/env file"; rm -f "$E"; echo '{}' | CLAUDE_ENV_FILE="$E" bash "$G/session-line.sh" > /dev/null; echo '{}' | CLAUDE_ENV_FILE="$E" bash "$G/session-line.sh" > /dev/null
+n=$((n+1)); [ "$(grep -c 'hooks/bin' "$E")" = 1 ] && grep -q '^export PATH=.*:"\$PATH"$' "$E" || { echo "FAIL: the session start writes the PATH line once -> $(cat "$E")"; fail=1; }
+sd() { want=$1; why=$2; shift 2; out=$(PATH="$T/real:$PATH"; . "$E"; codex "$@" 2>&1); got=$?; n=$((n+1)); [ $got = $want ] && grep -qF -- "$why" <<< "$out" || { echo "FAIL: stand-in codex $* -> $got $out"; fail=1; }; }
+sd 3 "Codex is stopped (Why: a test), so this Codex run was not started" exec hi
+sd 3 "Codex is stopped" -c model=x exec -
+sd 3 "Codex is stopped"
+sd 3 "Codex is stopped" review
+sd 7 "REAL --version" --version
+sd 7 "REAL login status" login status
+n=$((n+1)); out=$(PATH="$T/real:$PATH"; . "$E"; bash -c 'if true; then codex exec "from a nested shell"; fi' 2>&1); [ $? = 3 ] || { echo "FAIL: the stand-in also answers inside a nested shell -> $out"; fail=1; }
+mv "$H/codex-stopped.md" "$T/stop.md"; sd 7 "REAL exec a b c" exec "a b" c; mv "$T/stop.md" "$H/codex-stopped.md"
+n=$((n+1)); out=$(PATH="$(dirname "$(command -v bash)"):$(dirname "$(command -v sed)")"; . "$E"; mv "$H/codex-stopped.md" "$T/stop.md"; codex exec x 2>&1; echo "rc=$?"; mv "$T/stop.md" "$H/codex-stopped.md"); grep -q "was not found on PATH" <<< "$out" && grep -q "rc=127" <<< "$out" || { echo "FAIL: stand-in without a real codex -> $out"; fail=1; }
+rm "$H/codex-stopped.md"; rm -f "$H"/codex-resumed.txt
+printf 'date,task\n2026-12-18T07:36Z,t,r,read,xhigh,m,9,0,yes,ok,17%%,19%%,n/a,n/a,codex,b,l,s\n' > "$H/runs-log.csv"; sl "the week after the last run" "Codex's week was at 19% used after the last logged run (2026-12-18T07:36Z)"
+printf 'date,task\n2026-12-18T07:36Z,t,r,read,xhigh,m,9,0,yes,ok,n/a,n/a,40%%,44%%,codex,b,l,s\n' > "$H/runs-log.csv"; sl "the 5-hour window when there is no week" "5-hour window was at 44% used"
+rm "$H/plans.md"; n=$((n+1)); out=$(echo '{}' | bash "$G/session-line.sh" 2>&1); [ -z "$out" ] || { echo "FAIL: session line without plans must be silent -> $out"; fail=1; }
+rm "$H/runs-log.csv"
+# Two records in one file with the newer time first: the newer one counts, as when every record was decoded.
+{ rec 2026-12-18T23:00:02.000Z "$(win 100 $soon)"; rec 2026-12-18T23:00:01.000Z "$(win 99 $soon)"; } > "$S/rollout-order.jsonl"; lim "the newest record wins whatever the order in the file" "week: 100% used"
+# The same with a long tool output between them, and with a second file whose record lies between the two in time, in
+# both orders of the files: the reached limit must still be found.
+big() { perl -e 'print q({"timestamp":"2026-12-18T22:00:00.000Z","type":"response_item","payload":{"text":") . ("x" x 401000) . qq("}}\n)'; }
+rm "$H/codex-stopped.md"; { rec 2026-12-18T23:00:02.000Z "$(win 100 $soon)"; big; rec 2026-12-18T23:00:01.000Z "$(win 99 $soon)"; } > "$S/rollout-order.jsonl"; lim "a long output after the newest record" "week: 100% used"
+for other in rollout-0.jsonl rollout-z.jsonl; do
+  rm "$H/codex-stopped.md"; rec 2026-12-18T23:00:01.500Z "$(win 42 $soon)" > "$S/$other"
+  { rec 2026-12-18T23:00:02.000Z "$(win 100 $soon)"; big; rec 2026-12-18T23:00:00.100Z "$(win 7 $soon)" null false other; } > "$S/rollout-order.jsonl"
+  lim "a second file ($other) does not hide the reached limit" "week: 100% used"; rm "$S/$other"
+done
+rm "$S/rollout-order.jsonl" "$H/codex-stopped.md"; { rec 2026-12-18T23:00:01.500Z "$(win 41 $soon)"; rec 2026-12-18T23:00:01.900Z "$(win 42 $soon)"; rec 2026-12-18T23:00:01.200Z "$(win 43 $soon)"; } > "$S/rollout-order.jsonl"; lim "also within one second" "week: 42% used"; rm "$S/rollout-order.jsonl"
+# Two records with the same time: the reached limit wins, in either order, and so does a spend cap.
+O="$S/rollout-order.jsonl"
+{ rec 2026-12-18T23:10:00.000Z "$(win 100 $soon)"; rec 2026-12-18T23:10:00.000Z "$(win 42 $soon)"; } > "$O"; lim "same time, the limit first" "week: 100% used"; rm "$H/codex-stopped.md"
+{ rec 2026-12-18T23:10:00.000Z "$(win 42 $soon)"; rec 2026-12-18T23:10:00.000Z "$(win 100 $soon)"; } > "$O"; lim "same time, the limit last" "week: 100% used"; rm "$H/codex-stopped.md"
+{ rec 2026-12-18T23:10:00.000Z "$(win 42 $soon)" null false codex '"workspace"'; rec 2026-12-18T23:10:00.000Z "$(win 42 $soon)"; } > "$O"; lim "same time, a reached limit named first" "The record says a limit or spend cap is reached"; rm "$H/codex-stopped.md"
+# A record whose keys are written with \u escapes is still found, also when another file holds an older record.
+rec 2026-12-18T23:10:01.500Z "$(win 42 $soon)" > "$S/rollout-0.jsonl"
+echo '{"time\u0073tamp":"2026-12-18T23:10:02.000Z","meta":{"timestamp":"2026-12-18T23:10:00Z"},"type":"event_msg","payload":{"type":"token\u005fcount","rate_limits":{"limit_id":"codex","primary":'"$(win 100 $soon)"',"secondary":null}}}' > "$O"
+lim "a record written with escapes" "week: 100% used"; rm "$H/codex-stopped.md" "$S/rollout-0.jsonl"
+# A compressed file that can't be unpacked and is newer than the best record: the step is unknown, not the older one.
+rec 2026-12-18T23:10:03.000Z "$(win 20 $soon)" > "$O"; echo "not zstd data" > "$S/rollout-bad.jsonl.zst"; touch -t 203001010000 "$S/rollout-bad.jsonl.zst"
+lim "an unreadable newer file is named" "1 newer session file(s) could not be read to the end"; lim "and makes the step unknown" "step unknown"
+rm "$S/rollout-bad.jsonl.zst" "$O"
+rm -r "$HOME/.codex/sessions" "$HOME/.codex/archived_sessions"; rm -f "$H"/codex-resumed.txt
 if [ "$2" = unix ]; then sed 's/limit=1800/limit=2/' "$CX" > "$T/short.sh"; export SID=hang; s=$(date +%s); bash "$T/short.sh" read "$R" i "$R" >/dev/null; s=$(( $(date +%s)-s )); x=$(cat "$R/i-exit.txt"); n=$((n+1))
   { [ "$x" = 124 ] || [ "$x" = 137 ]; } && [ $s -lt 15 ] || { echo "FAIL: time limit: exit $x after ${s}s"; fail=1; }; fi
 git worktree remove --force "$W"; git worktree remove --force "$W2"; cd /; rm -rf "$T"; echo "$2 ${3:-timeout}: $n checks, fail=$fail"; exit $fail

@@ -9,7 +9,8 @@
 # Run folders live in ~/codex-handoff/runs and worktrees in ~/codex-handoff/worktrees.
 # CODEX_HANDOFF_HOME moves the whole folder; CODEX_HANDOFF_WORKTREES moves only the worktrees. Both must be full paths.
 # Reads <run-folder>/<name>-brief.md. Writes <name>-run.txt (mode and work folder), <name>.md (the answer), <name>.jsonl, <name>-stderr.txt, <name>-exit.txt.
-# Adds one line per run to runs-log.csv in the codex-handoff folder.
+# Adds one line per run to runs-log.csv in the codex-handoff folder, with the tokens the run used where Codex's
+# session file gives them.
 # Exit 3 means this run did not succeed and Codex is stopped: its usage limit was reached, and codex-stopped.md blocks
 # every run until "cx.sh resume" (if that file can't be written, the script says so and nothing blocks the next run). A run that finished its work as the limit was reached exits 0 and prints CODEX IS STOPPED.
 # CX_LOW_OK: at 85% or more used, a run starts only with the user's OK for that task. CX_BUDGET and CX_LEAD name the
@@ -82,33 +83,65 @@ js() { perl -MJSON::PP -e '
   sub win { my $w = shift; return "null" unless ref $w eq "HASH";
     return sprintf(q({"used_percent":%s,"window_minutes":%s,"resets_at":%s}), num($w->{used_percent}), num($w->{window_minutes}), num($w->{resets_at})); }
   if ($cmd eq "reading") {
-    my ($bt, $best, $shown) = ("", "", "");
+    my ($bt, $best, $shown, $worst, @unread) = ("", "", "", -1);
+    # One line of a session file: if it is a usage record at least as new as the best so far, it becomes the best.
+    my $take = sub {
+      my $d = eval { $js->decode($_[0]) }; return unless ref $d eq "HASH" && !ref $d->{type} && ($d->{type} // "") eq "event_msg";
+      my $p = $d->{payload}; return unless ref $p eq "HASH" && !ref $p->{type} && ($p->{type} // "") eq "token_count";
+      my $r = $p->{rate_limits}; return unless ref $r eq "HASH";
+      # The bucket of Codex itself is named codex or has no name. Another bucket counts only for what it says about
+      # the whole workspace: a reached limit or spend cap. Its own percentages are not those of Codex.
+      my $own = !defined $r->{limit_id} || $r->{limit_id} eq "codex";
+      return unless $own || defined $r->{rate_limit_reached_type} || $r->{spend_control_reached};
+      my $t = $d->{timestamp}; return unless defined $t && !ref $t && $t =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z?$/;
+      (my $k = $t) =~ s/Z$//; return if $k lt $bt;
+      # Two records with the same time: the one that says more is used wins, and a reached limit or spend cap above
+      # all, so the answer does not depend on the order of files and lines.
+      my $bad = (defined $r->{rate_limit_reached_type} || $r->{spend_control_reached}) ? 1000 : -1;
+      if ($own) { for my $w ($r->{primary}, $r->{secondary}) { my $u = ref $w eq "HASH" ? num($w->{used_percent}) : "null"; $bad = $u if $u ne "null" && $u > $bad; } }
+      return if $k eq $bt && $bad <= $worst;
+      my $c = ref $r->{credits} eq "HASH" ? $r->{credits} : {};
+      $bt = $k; $shown = $t; $worst = $bad; $best = sprintf(q("rate_limits":{"primary":%s,"secondary":%s,"credits":{"has_credits":%s,"unlimited":%s},"plan_type":%s,"rate_limit_reached_type":%s,"spend_control_reached":%s}),
+        $own ? win($r->{primary}) : "null", $own ? win($r->{secondary}) : "null", bool($c->{has_credits}), bool($c->{unlimited}), str($r->{plan_type}), str($r->{rate_limit_reached_type}), bool($r->{spend_control_reached}));
+    };
     while (my $f = <STDIN>) {
-      chomp $f; my ($h, $size);
-      if ($f =~ /\.zst$/) { open($h, "-|", "zstd", "-dcq", $f) or next; $size = 0; }  # an older file that Codex compressed
-      else { open($h, "<", $f) or next; $size = -s $h; }
-      binmode $h; my $found = 0;
-      # The end of the file first. Only if it holds no usage record, the whole file: a long tool output can fill the end.
-      for my $from ($size > 400000 ? ($size - 400000, 0) : (0)) {
-        seek($h, $from, 0); <$h> if $from;  # the first line of a cut is not whole
-        while (my $l = <$h>) {
-          next unless index($l, "token_count") >= 0;
-          my $d = eval { $js->decode($l) }; next unless ref $d eq "HASH" && !ref $d->{type} && ($d->{type} // "") eq "event_msg";
-          my $p = $d->{payload}; next unless ref $p eq "HASH" && !ref $p->{type} && ($p->{type} // "") eq "token_count";
-          my $r = $p->{rate_limits}; next unless ref $r eq "HASH";
-          # The bucket of Codex itself is named codex or has no name. Another bucket counts only for what it says about
-          # the whole workspace: a reached limit or spend cap. Its own percentages are not those of Codex.
-          my $own = !defined $r->{limit_id} || $r->{limit_id} eq "codex";
-          next unless $own || defined $r->{rate_limit_reached_type} || $r->{spend_control_reached};
-          my $t = $d->{timestamp}; next unless defined $t && !ref $t && $t =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z?$/;
-          $found = 1; (my $k = $t) =~ s/Z$//; next if $k lt $bt;
-          my $c = ref $r->{credits} eq "HASH" ? $r->{credits} : {};
-          $bt = $k; $shown = $t; $best = sprintf(q("rate_limits":{"primary":%s,"secondary":%s,"credits":{"has_credits":%s,"unlimited":%s},"plan_type":%s,"rate_limit_reached_type":%s,"spend_control_reached":%s}),
-            $own ? win($r->{primary}) : "null", $own ? win($r->{secondary}) : "null", bool($c->{has_credits}), bool($c->{unlimited}), str($r->{plan_type}), str($r->{rate_limit_reached_type}), bool($r->{spend_control_reached}));
-        }
-        last if $found;
+      chomp $f; my $h; my $zst = $f =~ /\.zst$/;  # an older file that Codex compressed
+      my $mtime = (stat $f)[9];
+      unless ($zst ? open($h, "-|", "zstd", "-dcq", $f) : open($h, "<", $f)) { push @unread, $mtime; next; }
+      binmode $h;
+      # The whole file is read, because a long tool output can push the newest record far from the end. Decoding every
+      # record took many seconds with hundreds of long sessions, and only the newest is used. So each line that can be
+      # a usage record first gets the latest time written anywhere in it, which its own time cannot exceed, and lines
+      # are decoded newest first. A line is skipped only when that time is a whole second older than the best record
+      # found so far, in this file or an earlier one, so the result is the same as decoding every line. A line that
+      # writes plain letters as \u escapes could hide its name or its time from this first look, so the first look
+      # is taken at a copy with those escapes turned back into letters. A very long line is decoded at once instead of being kept, so memory stays small.
+      my @c; my $at = 0;
+      while (my $l = <$h>) {
+        my $odd = $l =~ /\\u00[2-7]/i;
+        my $s = $l; $s =~ s/\\u00([2-7][0-9a-f])/chr(hex($1))/gie if $odd;
+        next unless index($s, "token_count") >= 0;
+        my $top = ""; while ($s =~ /"timestamp"\s*:\s*"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+)/g) { $top = $1 if $1 gt $top; }
+        $top = $top eq "" ? "9" : substr($top, 0, 19);
+        if (length($l) > 65536) { $take->($l) unless $bt ne "" && $top lt substr($bt, 0, 19); next; }
+        push @c, [$top, $at++, $l];
+      }
+      # A compressed file that could not be unpacked to its end may hold a newer record than the ones seen.
+      push @unread, $mtime if !close($h) && $zst;
+      for my $e (sort { $b->[0] cmp $a->[0] || $a->[1] <=> $b->[1] } @c) {
+        last if $bt ne "" && $e->[0] lt substr($bt, 0, 19);
+        $take->($e->[2]);
       }
     }
+    # A file that could not be read matters only if it changed after the best record was written.
+    my $missed = 0;
+    if (@unread) {
+      my $limit = 0;
+      if ($bt =~ /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})/) { require Time::Local; $limit = eval { Time::Local::timegm($6, $5, $4, $3, $2 - 1, $1) } // 0; }
+      $missed = grep { !defined $_ || $_ + 120 >= $limit } @unread;
+    }
+    if ($best) { $best .= qq(,"unread":$missed) if $missed; }
+    elsif ($missed) { print qq(unread "unread":$missed\n); }
     print "$shown $best\n" if $best;
   } elsif ($cmd eq "stopinfo") {
     # How Codex itself classed a failed turn, from the session files named on standard input: only limit classes, and
@@ -125,6 +158,25 @@ js() { perl -MJSON::PP -e '
         print "$i\n" if $i =~ /^(usage_limit_exceeded|(api_key|project|organization|gateway)_spend_limit_exceeded)$/;
       }
     }
+  } elsif ($cmd eq "tokens") {
+    # The tokens a run used, from its session files named on standard input: Codex writes a running total for the
+    # session with every usage record, so a run is the total at its end less the total before it began (a fix run
+    # resumes the session of its build). Input and output tokens together, cached input included.
+    my @t = gmtime(shift); my $since = sprintf("%04d-%02d-%02dT%02d:%02d:%02d", $t[5] + 1900, $t[4] + 1, @t[3, 2, 1, 0]);
+    my ($before, $end) = (0, undef);
+    while (my $f = <STDIN>) {
+      chomp $f; open(my $h, "<", $f) or next; binmode $h;
+      while (my $l = <$h>) {
+        next unless index($l, "total_token_usage") >= 0;
+        my $d = eval { $js->decode($l) }; next unless ref $d eq "HASH" && !ref $d->{type} && ($d->{type} // "") eq "event_msg";
+        my $p = $d->{payload}; next unless ref $p eq "HASH" && !ref $p->{type} && ($p->{type} // "") eq "token_count" && ref $p->{info} eq "HASH";
+        my $u = $p->{info}{total_token_usage}; next unless ref $u eq "HASH";
+        my $n = $u->{total_tokens}; next unless defined $n && !ref $n && $n =~ /^[0-9]+$/;
+        my $t = $d->{timestamp}; next unless defined $t && !ref $t;
+        if ($t lt $since) { $before = $n if $n > $before; } else { $end = $n if !defined $end || $n > $end; }
+      }
+    }
+    print $end - $before, "\n" if defined $end && $end >= $before;
   } elsif ($cmd eq "events") {
     open(my $h, "<", $ARGV[0]) or exit 3; binmode $h;
     while (my $l = <$h>) {
@@ -139,17 +191,18 @@ js() { perl -MJSON::PP -e '
   }' "$@"; }
 parser=yes; perl -MJSON::PP -e 1 2>/dev/null || parser=no
 # The newest usage record Codex saved, among the files that changed in the last 8 days, so a resumed session counts and
-# an old record in a file touched today can't hide a newer one elsewhere. Only that record is kept, never the conversation.
+# an old record in a file touched today can't hide a newer one elsewhere. The files are scanned whole, on this computer;
+# only that record's numbers are kept and printed, never the conversation.
 reading() {
   [ "$parser" = yes ] || return 0
   # The trailing slash makes find follow a sessions folder that is itself a link. Archived sessions count too.
   for d in "$sessions" "${sessions%/sessions}/archived_sessions"; do
     [ ! -d "$d" ] || find "$d/" \( -name 'rollout-*.jsonl' -o -name 'rollout-*.jsonl.zst' \) -mtime -8 2>/dev/null
-  done | js reading
+  done | sort -r | js reading  # newest names first, so older lines are skipped sooner; the result does not depend on the order
 }
 windows() { grep -oE '"(primary|secondary)":\{[^}]*\}' <<< "$1"; }
 field() { sed -n "s/.*\"$1\":\([0-9][0-9.]*\).*/\1/p" <<< "$2"; }
-ceil() { i=${1%%.*}; case "$1" in *.*[1-9]*) i=$((i + 1)) ;; esac; echo "$i"; }  # 31.5% used counts as 32
+ceil() { i=${1%%.*}; case "$1" in *.*[1-9]*) [ "$i" -ge 99 ] || i=$((i + 1)) ;; esac; echo "$i"; }  # 31.5% used counts as 32, but only a full 100 is shown as 100
 epoch() { t=${1%%.*}; t=${t%Z}; date -u -d "${t}Z" +%s 2>/dev/null || date -j -u -f '%Y-%m-%dT%H:%M:%S' "$t" +%s 2>/dev/null; }
 when() { date -u -d "@$1" '+%Y-%m-%d %H:%M UTC' 2>/dev/null || date -u -r "$1" '+%Y-%m-%d %H:%M UTC'; }
 # used <reading> <minutes>: percent used in the window of that length, or n/a when it isn't reported or its reset time has passed.
@@ -162,6 +215,7 @@ assess() {
   step=0; report=; live=0; stale=0; tighter=$(plan tighter | tr 'A-Z' 'a-z')
   [ "$parser" = yes ] || { step=unknown; report="  Codex's usage can't be read: perl with its JSON::PP module is not installed$nl"; return 0; }
   [ -n "$1" ] || { step=unknown; report="  No usage record from the last 8 days in $sessions$nl"; return 0; }
+  case "$1" in unread*) step=unknown; report="  Codex's session files could not all be read (a compressed file needs the zstd program), and no usage record was found in the rest$nl"; return 0 ;; esac
   while IFS= read -r w; do
     u=$(field used_percent "$w"); m=$(field window_minutes "$w"); r=$(field resets_at "$w")
     [ -n "$u" ] || continue
@@ -182,7 +236,7 @@ assess() {
     if [ "$m" -ge 1440 ]; then  # pace only means something for a window of a day or more
       [ $((u - gone)) -lt 10 ] || s=1; [ $((u - gone)) -lt 20 ] || s=2
     fi
-    [ "$u" -lt 85 ] || s=3; [ "$full" -lt 100 ] || s=4  # shown rounded up, but only a full 100 is the limit
+    [ "$u" -lt 85 ] || s=3; [ "$full" -lt 100 ] || s=4  # only a full 100 is the limit, and only that is shown as 100
     [ "$s" -le "$step" ] || step=$s
   done < <(windows "$1")
   # Codex can say outright that a limit or a spend cap is reached, with or without a live window. That always stops.
@@ -190,6 +244,11 @@ assess() {
     step=4; report="$report  The record says a limit or spend cap is reached$nl"
   elif [ "$live" -eq 0 ]; then step=unknown; [ "$stale" -gt 0 ] || report="  The last record names no usage window$nl"
   elif [ "$step" = 0 ] && [ "$stale" -gt 0 ]; then step=unknown; fi
+  # A session file newer than this record could not be read, so a newer record may exist. A stop still stands.
+  if grep -qE '"unread":[1-9]' <<< "$1"; then
+    report="$report  $(field unread "$1") newer session file(s) could not be read to the end (a compressed file needs the zstd program), so this may not be the newest record$nl"
+    case "$step" in 0|1|2) step=unknown ;; esac
+  fi
   if grep -qE '"(has_credits|unlimited)":true' <<< "$1"; then
     report="$report  Extra credits are on: Codex can keep running past the plan's allowance and spend them. Tell the user$nl"
   fi
@@ -201,12 +260,13 @@ advice() {
     unknown) echo "step unknown: say that Codex's usage is unknown, and ask before a Big task or a long run" ;;
     0) echo "step 0: on pace. Use the roles that were chosen" ;;
     1) if [ "$tighter" = claude ]; then echo "step 1: Codex is ahead of pace, but Claude is the tighter plan. Ask the user before moving work to Claude"
-       else echo "step 1: ahead of pace. Codex stops building ordinary work. Its reviews and its part in Big decisions stay"; fi ;;
+       elif [ "$(tr 'A-Z' 'a-z' <<< "${CX_LEAD:-$(plan lead)}")" = planner ]; then echo "step 1: ahead of pace. Codex stops planning work that is not in Max quality: Claude plans it. Its reviews and its part in Big decisions stay"
+       else echo "step 1: ahead of pace. Codex stops building work that is not in Max quality. Its reviews and its part in Big decisions stay"; fi ;;
     2) if [ "$tighter" = claude ]; then echo "step 2: Codex is far ahead of pace, but Claude is the tighter plan. Ask the user before moving work to Claude"
-       else echo "step 2: far ahead of pace. Codex only for work in Max quality: Big decisions, risky changes and creative work"; fi ;;
-    3) echo "step 3: 85% or more used. Tell the user the number and the reset time, and wait for their answer. The script refuses a run without CX_LOW_OK=<the task's run folder name>, which is only for after their OK" ;;
+       else echo "step 2: far ahead of pace. Codex only for work in Max quality: Big decisions, risky changes, creative work, and tasks the user put in Max quality"; fi ;;
+    3) echo "step 3: 85% or more used. Tell the user the number and the reset time, and wait for their answer before any Codex run.$([ "$tighter" = claude ] || echo " Work that is not in Max quality goes on without Codex as in step 2.") The script refuses a run without CX_LOW_OK=<the task's run folder name>, which is only for after their OK" ;;
     4) if [ "${2:-}" = "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ] && [ -n "${2:-}" ]; then echo "step 4 in the last record, but the user let Codex run again after it (cx.sh resume). Runs may start. Codex stops again if a run hits the limit or a new record shows it"
-       else echo "step 4: the limit is reached, or the record shows 100% used. Codex is stopped until the user decides"; fi ;;
+       else echo "step 4: the limit is reached, or the record shows 100% used. Codex is stopped until the user decides$(carry)"; fi ;;
   esac
 }
 # A reached limit is saved, so that no later run starts until the user has decided. A passed reset time never clears it.
@@ -219,7 +279,9 @@ stop_codex() {
     return 1
   fi
 }
-stopped() { echo "cx: CODEX IS STOPPED. $(sed -n 2p "$stopfile"). Start no Codex run, not even a retry. Save progress and report to the user, who decides. Never assume a reset. After their OK: cx.sh resume"; }
+# carry-on counts only when plans.md has that one line once: a doubled or empty line means the user must be asked.
+carry() { [ -f "$home/plans.md" ] && [ "$(tr -d '\r' < "$home/plans.md" | grep -ciE '^[[:space:]]*codex_out[[:space:]]*:')" = 1 ] && [ "$(plan codex_out | tr 'A-Z' 'a-z')" = carry-on ] || return 0; echo ". plans.md says codex_out: carry-on, so ordinary work carries on with Claude alone, marked as not reviewed by Codex. Big, risky and creative work, and any task in Max quality, waits for the user"; }
+stopped() { echo "cx: CODEX IS STOPPED. $(sed -n 2p "$stopfile"). Start no Codex run, not even a retry. Save progress and report to the user, who decides. Never assume a reset. After their OK: cx.sh resume$(carry)"; }
 # The user's subscriptions and the modes they chose for them, saved once in plans.md.
 plans() {
   p=$(sed -n 's/.*"plan_type":"\([^"]*\)".*/\1/p' <<< "$(reading)"); [ -z "$p" ] || echo "cx: Codex reports the ChatGPT plan as: $p"
@@ -227,9 +289,11 @@ plans() {
     echo "cx: plans: not set. Ask the user which Claude and ChatGPT plans they have and which runs out first, let them choose the modes, then save $home/plans.md"; return 0
   fi
   bad=
-  for want in 'claude_plan:' 'claude_model:' 'chatgpt_plan:' 'tighter:codex|claude|neither|unknown' 'budget:codex-first|claude-first|best value|max quality' 'lead:auto|supervisor|lead'; do
-    key=${want%%:*}; values=${want#*:}; count=$(tr -d '\r' < "$home/plans.md" | grep -c "^$key:"); value=$(plan "$key" | tr 'A-Z' 'a-z')
-    if [ "$count" -ne 1 ] || [ -z "$value" ]; then bad="$bad  '$key:' must be there once, with a value (found $count)$nl"
+  for want in 'claude_plan:' 'claude_model:' 'chatgpt_plan:' 'tighter:codex|claude|neither|unknown' 'budget:codex-first|claude-first|best value|max quality' 'lead:auto|supervisor|planner|lead' '?codex_out:ask|carry-on'; do
+    optional=; case "$want" in '?'*) optional=1; want=${want#?} ;; esac
+    key=${want%%:*}; values=${want#*:}; count=$(tr -d '\r' < "$home/plans.md" | grep -ciE "^[[:space:]]*$key[[:space:]]*:"); value=$(plan "$key" | tr 'A-Z' 'a-z')
+    if [ -n "$optional" ] && [ "$count" -eq 0 ]; then continue
+    elif [ "$count" -ne 1 ] || [ -z "$value" ]; then bad="$bad  '$key:' must be there once, with a value (found $count)$nl"
     elif [ -n "$values" ] && ! grep -qxE "($values)" <<< "$value"; then bad="$bad  '$key:' must be one of: $values$nl"; fi
   done
   saw=$(plan codex_reports)
@@ -370,14 +434,20 @@ class=; [ "$done" = yes ] || [ -z "$sid" ] || class=$(find "$sessions/" "${sessi
 if [ "$done" = no ] && { [ -n "$class" ] || grep -qE "^error .*(You.{1,3}ve hit your usage limit|Your workspace is out of credits\.|You hit your spend cap |Quota exceeded\. Check your plan and billing details\.|Your API .* has reached its spend limit\.|You.{1,3}ve reached your spend limit\.)" <<< "$ev"; }; then
   result=limit; stop_codex "the run '$name' hit Codex's limit" "$after"
 elif [ "$step" = 4 ] && [ "$after" != "$before" ]; then stop_codex "the usage record showed the limit after the run '$name'" "$after"; fi
-log="$home/runs-log.csv"; head="date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session"
+log="$home/runs-log.csv"; head="date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session,tokens"
+# A log from before the tokens column gets it now, with n/a for the runs already there.
+if [ -s "$log" ] && [ "$(head -n 1 "$log" | tr -d '\r'),tokens" = "$head" ]; then
+  { tr -d '\r' < "$log" | sed '1s/$/,tokens/; 2,$s/$/,n\/a/' > "$log.new" && mv "$log.new" "$log"; } 2>/dev/null || rm -f "$log.new"
+fi
+tokens=; [ -z "$sid" ] || [ "$parser" != yes ] || tokens=$(find "$sessions/" "${sessions%/sessions}/archived_sessions/" -name "rollout-*$sid*.jsonl" 2>/dev/null | js tokens "$started" | head -n 1)
 if [ -s "$log" ] && [ "$(head -n 1 "$log" | tr -d '\r')" != "$head" ]; then mv "$log" "$home/runs-log-before-$(date -u +%Y%m%dT%H%M%S).csv"; fi
 [ -s "$log" ] || echo "$head" > "$log"
 flat() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
-echo "$(date -u +%Y-%m-%dT%H:%MZ),$(flat "$(basename "$run")"),$name,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid" >> "$log" ||
+echo "$(date -u +%Y-%m-%dT%H:%MZ),$(flat "$(basename "$run")"),$name,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid,${tokens:-n/a}" >> "$log" ||
   echo "cx: could not write $log" >&2
 echo "exit=$rc finished=$done effort=$effort session=$sid week=$week_before->$(used "$after" 10080)"
-echo "cx: $(advice "$step" "$after")"
+# Once Codex is stopped, only the stop is said: the usage step's advice would contradict it.
+[ -n "$unsaved" ] || [ -e "$stopfile" ] || echo "cx: $(advice "$step" "$after")"
 # A run that finished its work keeps its good result, also when Codex is stopped or the stop could not be saved.
 if [ -n "$unsaved" ]; then echo "$unsaved" >&2; [ "$result" = ok ] || exit 3
 elif [ -e "$stopfile" ]; then stopped >&2; [ "$result" = ok ] || exit 3; fi

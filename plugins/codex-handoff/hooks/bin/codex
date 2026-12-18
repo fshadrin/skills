@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# A stand-in for the codex program. The session-start hook of the codex-handoff plugin puts this folder first on PATH
+# for the Bash commands of a Claude Code session, so a plain "codex ..." comes here first.
+# While Codex is stopped (codex-stopped.md exists in the codex-handoff folder) it refuses to start a Codex run, and
+# says why. Otherwise, and for harmless subcommands, it hands over to the real codex and changes nothing.
+# It is a reminder for a session that forgot Codex is stopped, not a lock: a call by full path, or codex.cmd or
+# codex.exe by name, does not come through here. cx.sh has its own stop check.
+stop="${CODEX_HANDOFF_HOME:-$HOME/codex-handoff}/codex-stopped.md"
+if [ -e "$stop" ]; then
+  harmless=no
+  for a in "$@"; do
+    case "$a" in
+      login|logout|help|mcp|completion|features|--version|-V|--help|-h) harmless=yes; break ;;
+      -*) ;;          # an option before the subcommand
+      *) break ;;     # the subcommand or a prompt: a run
+    esac
+  done
+  if [ "$harmless" = no ]; then
+    why=$(sed -n 2p "$stop" 2> /dev/null | tr -d '\r')
+    echo "codex-handoff: Codex is stopped${why:+ ($why)}, so this Codex run was not started. Start no Codex run, not even a retry. Save progress and report to the user, who decides. After their OK: cx.sh resume." >&2
+    exit 3
+  fi
+fi
+# The real codex: the first one on PATH outside this folder.
+self=$(cd "${BASH_SOURCE[0]%/*}" 2> /dev/null && pwd -P)
+IFS=:; for d in $PATH; do
+  [ -n "$d" ] || continue
+  [ "$(cd "$d" 2> /dev/null && pwd -P)" != "$self" ] || continue
+  for f in codex.exe codex.cmd codex; do
+    if [ -f "$d/$f" ] && [ -x "$d/$f" ]; then unset IFS; exec "$d/$f" "$@"; fi
+  done
+done
+unset IFS
+echo "codex-handoff: the codex program was not found on PATH." >&2
+exit 127

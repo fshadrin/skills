@@ -1,6 +1,6 @@
 {
   "name": "codex-handoff",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Claude and OpenAI's Codex work as a team on your computer: Claude briefs and checks, Codex builds, and both weigh in on big decisions.",
   "author": {
     "name": "fshadrin",

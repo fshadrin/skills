@@ -1,0 +1,17 @@
+# Creative work: options first, images and video
+
+Part of the codex-handoff skill. `SKILL.md` in the folder above says when to read this. Names such as "step 6" and `$R` are the ones defined there.
+
+## Options first
+
+1. **Set the target.** Who it's for, what they should feel or do, the project's visual direction or voice, real references, clichés to avoid, and 3 to 5 judging criteria, fixed before anyone makes anything. Let the makers challenge the brief.
+2. **Make at least three directions in total,** some from each model, without seeing each other's. Where only Codex can make the thing itself (painted or photo-like images), Claude writes its own directions as full image briefs and a separate Codex session renders them as written. Each is a different idea that fits in one sentence, not the same idea in another colour or tone, and at least one is bold enough to fail. If something exists already, it competes too. Make them real enough to judge: a rendered screen, an actual image, the opening paragraph.
+3. **Judge blind.** Shuffle them, label them A, B, C, and strip names and hints. Judges start fresh, rank them all against the criteria, name the one thing worth stealing from each loser, and may reject every one. Each model tends to favour work from its own family, so never use a single judge from the family that made an option. When both families made options, use one judge from each. If the project bars one, use objective checks or the user's eye, and say so.
+4. **Pick.** For anything that sets a brand, a look or a public voice, show the user the best two or three side by side with a recommendation: their taste decides. Otherwise take the winner and tell them. If the judges disagree, settle it with a practical test against the criteria, such as whether a person can do the task on that screen.
+5. **Refine** while you can name a specific improvement, looking at the rendered result each time. If every option is dull, go back to step 2 with a new angle rather than polishing a weak one.
+
+## Images and video
+
+- **Images:** Codex has built-in image generation (its `imagegen` skill), and it works from `codex exec`. Use it for icons, illustrations, mock photos, textures and sprites. It writes files, so use a `build` run. The brief names the idea, size, style, background (transparent or not) and the exact path to save to, and asks for the directions assigned in "Options first" and no extra ones. Codex keeps its own copy in `~/.codex/generated_images/<session-id>/`. Claude looks at every image at full size before using it, and sends weak ones back with the exact fault.
+- **Video from code:** Codex has no video model. Motion graphics, app demos, explainers, animated charts and title cards are rendered from code. The project rules, lead mode and budget mode choose the builder, whatever the length; creative videos run in Max quality. The builder writes and renders the project (Remotion, ffmpeg or a video skill the user has installed). When setting or changing direction, choose between still key frames of several directions before rendering one in full. Otherwise keep the agreed direction. Claude watches the finished video from start to end, checking timing, transitions and sound as far as its tools allow, and says what it couldn't check (for example, sound).
+- **Realistic footage** (filmed-looking people or scenes) needs a real video model. That usually costs money: ask the user first.
