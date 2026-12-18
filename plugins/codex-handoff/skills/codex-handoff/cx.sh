@@ -73,7 +73,9 @@ plan() { [ -f "$home/plans.md" ] && tr -d '\r' < "$home/plans.md" | sed -n "s/^$
 # The newest usage record Codex saved in the last day, or else in the last 8 days, as "<time> <the rate_limits record>".
 # Files are picked by when they changed, so a resumed session counts. Only token-count events are matched and only
 # that record is kept, never the conversation.
-last_record() { awk '/^\{"timestamp":"/ && /"payload":\{"type":"token_count"/ && /"rate_limits":\{/ && (/"limit_id":"codex"/ || !/"limit_id"/) { l = $0 } END { if (l) print l }'; }
+# Quotes inside a JSON string are escaped, so these never match text that a conversation or a tool only quotes.
+# Codex's own bucket is named codex, or has no name at all.
+last_record() { awk '/"type":"token_count"/ && /"rate_limits":\{/ && (/"limit_id":"codex"/ || /"limit_id":null/ || !/"limit_id"/) { l = $0 } END { if (l) print l }'; }
 reading() {
   [ -d "$sessions" ] || return 0
   for days in -1 -8; do
@@ -141,11 +143,13 @@ advice() {
   esac
 }
 # A reached limit is saved, so that no later run starts until the user has decided. A passed reset time never clears it.
+unsaved=
 stop_codex() {
   [ -s "$stopfile" ] || printf 'Codex stopped %s\nWhy: %s\nUsage record: %s\nOnly the user restarts it. After their OK: cx.sh resume\n' "$(date -u +%Y-%m-%dT%H:%MZ)" "$1" "${2:-none}" 2>/dev/null > "$stopfile"
   rm -f "$home/codex-resumed.txt" 2>/dev/null
   if [ ! -s "$stopfile" ] || [ -e "$home/codex-resumed.txt" ]; then
-    echo "cx: CODEX IS STOPPED ($1), but the stop could not be saved in $home. Start no Codex run. Tell the user that the folder can't be written and that nothing will block the next run" >&2; exit 3
+    unsaved="cx: CODEX IS STOPPED ($1), but the stop could not be saved in $home. Start no Codex run. Tell the user that the folder can't be written and that nothing will block the next run"
+    echo "$unsaved" >&2; return 1
   fi
 }
 stopped() { echo "cx: CODEX IS STOPPED. $(sed -n 2p "$stopfile"). Start no Codex run, not even a retry. Save progress and report to the user, who decides. Never assume a reset. After their OK: cx.sh resume"; }
@@ -172,7 +176,8 @@ plans() {
 if [ "${1:-}" = plans ]; then plans; exit 0; fi
 if [ "${1:-}" = resume ]; then
   [ -e "$stopfile" ] || { echo "cx: Codex was not stopped"; exit 0; }
-  { reading > "$home/codex-resumed.txt" && mv "$stopfile" "$home/codex-stopped-$(date -u +%Y%m%dT%H%M%S).md"; } 2>/dev/null
+  rd=$(reading)
+  { printf '%s\n' "$rd" > "$home/codex-resumed.txt" && [ "$(cat "$home/codex-resumed.txt")" = "$rd" ] && mv "$stopfile" "$home/codex-stopped-$(date -u +%Y%m%dT%H%M%S).md"; } 2>/dev/null
   [ ! -e "$stopfile" ] || { echo "cx: could not resume: $home can't be written. Codex is still stopped" >&2; exit 3; }
   echo "cx: Codex may run again. This is only right if the user said so after the stop"; exit 0
 fi
@@ -180,7 +185,7 @@ if [ "${1:-}" = limits ]; then
   rd=$(reading); assess "$rd"
   [ -z "$rd" ] || echo "cx: Codex usage, last recorded ${rd%% *} (UTC)"
   printf '%s' "$report"
-  if [ "$step" = 4 ] && [ "$rd" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ]; then stop_codex "the usage record shows the limit" "$rd"; fi
+  if [ "$step" = 4 ] && [ "$rd" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ]; then stop_codex "the usage record shows the limit" "$rd" || exit 3; fi
   if [ -e "$stopfile" ]; then stopped; else echo "cx: $(advice "$step" "$rd")"; fi
   exit 0
 fi
@@ -228,8 +233,8 @@ if [ "$mode" != read ]; then
   [ -z "$(git rev-parse --show-prefix)" ] || die "not a worktree root: $work"
 fi
 if [ -e "$stopfile" ]; then stopped >&2; exit 3; fi
-# Rounds in which Codex began a turn for this task. A start that failed before that doesn't count, whatever it logged.
-rounds() { c=0; for f in "$run"/$1-run.txt; do grep -qsE '^\{"type":"turn\.(started|completed|failed)"' "${f%-run.txt}.jsonl" && grep -q "^$2 " "$f" && c=$((c + 1)); done; echo "$c"; }
+# Rounds in which Codex began or finished a turn for this task. A start that failed before that doesn't count, whatever it logged.
+rounds() { c=0; for f in "$run"/$1-run.txt; do grep -qsE '"type":"turn\.(started|completed)"' "${f%-run.txt}.jsonl" && grep -q "^$2 " "$f" && c=$((c + 1)); done; echo "$c"; }
 allowed=${CX_ROUNDS:-3}; case "$allowed" in 1|2|3) ;; *) die "CX_ROUNDS is the budget mode's number of fix rounds: 1, 2 or 3" ;; esac
 over() { [ "${CX_EXTRA_ROUND:-}" = "$name" ] || die "$1 already ran for this task, which is the limit: stop and take what is unresolved to the user. With their OK, put CX_EXTRA_ROUND=$name in front for this one run"; }
 case "$mode" in
@@ -256,10 +261,10 @@ case "$mode" in
   fix)   set -- "$@" -s workspace-write resume "$session" ;;
 esac
 if [ -e "$stopfile" ]; then stopped >&2; exit 3; fi
-probe="$home/.cx-write-test"; { : > "$probe" && rm -f "$probe"; } 2>/dev/null || die "cannot write in $home, so a reached limit could not be saved: fix that before any Codex run"
+probe=$(mktemp "$home/.cx-write.XXXXXX" 2>/dev/null) && rm -f "$probe" || die "cannot write in $home, so a reached limit could not be saved: fix that before any Codex run"
 before=$(reading); assess "$before"
 if [ "$step" = 4 ] && [ "$before" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ]; then
-  stop_codex "the usage record showed the limit before the run '$name'" "$before"; stopped >&2; exit 3
+  stop_codex "the usage record showed the limit before the run '$name'" "$before" && stopped >&2; exit 3
 fi
 if [ "$step" = 3 ] && [ "${CX_LOW_OK:-}" != "$(basename "$run")" ]; then
   printf '%s' "$report" >&2
@@ -278,9 +283,10 @@ sid=$(grep -o '"thread_id":"[^"]*"' "$run/$name.jsonl" | head -n 1 | cut -d'"' -
 now=$(date +%s); after=$(reading); assess "$after"
 result=failed; [ "$rc" -eq 0 ] && [ "$done" = yes ] && result=ok
 # Only this run's own error events count, and only Codex's real limit messages: its answer may talk about limits too.
-# Only top-level events: a warning inside an item, or another error that mentions a quota, is not a limit.
-if [ "$done" = no ] && grep -aE '^\{"type":"(error|turn\.failed)"' "$run/$name.jsonl" |
-    grep -qE '"message":"[^"]*(hit your usage limit|out of credits|hit your spend cap|Quota exceeded\. Check your plan|reached its spend limit)'; then
+# Only the run's own error events, not a warning inside an item, and only Codex's own limit messages: another error
+# may mention a quota or credits too.
+if [ "$done" = no ] && grep -aE '"type":"(error|turn\.failed)"' "$run/$name.jsonl" | grep -av '"type":"item\.' |
+    grep -qE 've hit your usage limit|Your workspace is out of credits|You hit your spend cap|Quota exceeded\. Check your plan|has reached its spend limit|ve reached your spend limit'; then
   result=limit; stop_codex "the run '$name' hit Codex's limit" "$after"
 elif [ "$step" = 4 ] && [ "$after" != "$before" ]; then stop_codex "the usage record showed the limit after the run '$name'" "$after"; fi
 log="$home/runs-log.csv"; head="date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session"
@@ -291,5 +297,7 @@ echo "$(date -u +%Y-%m-%dT%H:%MZ),$(flat "$(basename "$run")"),$name,$mode,$effo
   echo "cx: could not write $log" >&2
 echo "exit=$rc finished=$done effort=$effort session=$sid week=$week_before->$(used "$after" 10080)"
 echo "cx: $(advice "$step" "$after")"
-if [ -e "$stopfile" ]; then stopped >&2; [ "$result" = ok ] || exit 3; fi
+# A run that finished its work keeps its good result, also when Codex is stopped or the stop could not be saved.
+if [ -n "$unsaved" ]; then echo "$unsaved" >&2; [ "$result" = ok ] || exit 3
+elif [ -e "$stopfile" ]; then stopped >&2; [ "$result" = ok ] || exit 3; fi
 [ "$result" = ok ]

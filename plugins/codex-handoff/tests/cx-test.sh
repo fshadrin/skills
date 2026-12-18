@@ -100,7 +100,7 @@ pl() { x 0 "$1" "$2" bash "$CX" plans; }
 win() { echo "{\"used_percent\":$1,\"window_minutes\":${3:-10080},\"resets_at\":$2}"; }
 rec() { echo "{\"timestamp\":\"$1\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"limit_id\":\"${5:-codex}\",\"primary\":$2,\"secondary\":${3:-null},\"credits\":{\"has_credits\":${4:-false},\"unlimited\":false},\"plan_type\":\"plus\",\"rate_limit_reached_type\":${6:-null}}}}"; }
 S="$HOME/.codex/sessions/2026/12/18"; now=$(date +%s); day=86400; soon=$((now + 6 * day)); F="$S/rollout-a.jsonl"
-for b in q0 q1 q2 q3 q4 q5 q6 q7 q8 q9 s1 s2 s3 s4 review-1 review-2 review-3 review-4 review-5; do echo brief > "$R/$b-brief.md"; done
+for b in q0 q1 q2 q3 q4 q5 q6 q7 q8 q9 s1 s2 s3 s4 s5 s6 review-1 review-2 review-3 review-4 review-5; do echo brief > "$R/$b-brief.md"; done
 lim "limits with no record" "step unknown"
 mkdir -p "$S"; rec 2026-12-18T01:00:00Z "$(win 10.0 $soon)" > "$F"; lim "on pace" "step 0"; lim "names the week" "week: 10% used, 14% of the time gone"
 rec 2026-12-18T01:30:00Z "$(win 24.0 $soon)" >> "$F"; lim "ahead of pace" "step 1: ahead of pace"
@@ -137,6 +137,11 @@ LIMITHIT="You hit your spend cap set in your workspace." x 3 "a spend cap stops 
 n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",q7,read,xhigh,gpt-6.3-astra,0,1,no,limit," || { echo "FAIL: limit in the log -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
 x 3 "the run after a reached limit is refused" "Never assume a reset" bash "$CX" build "$R" q8 "$W"; x 0 "resume a third time" "may run again" bash "$CX" resume; x 0 "resume when not stopped" "was not stopped" bash "$CX" resume
 LIMITHIT="Disk quota exceeded" x 1 "another error that mentions a quota is not a reached limit" "finished=no" bash "$CX" read "$R" s2 "$W"; n=$((n+1)); [ ! -e "$H/codex-stopped.md" ] || { echo "FAIL: stopped by a disk quota"; fail=1; }
+LIMITHIT="Image service out of credits" x 1 "another service's credits are not a reached limit" "finished=no" bash "$CX" read "$R" s4 "$W"; n=$((n+1)); [ ! -e "$H/codex-stopped.md" ] || { echo "FAIL: stopped by another service"; fail=1; }
+LIMITHIT="You've reached your spend limit. Contact your administrator for more access." x 3 "the gateway's spend limit stops Codex" "CODEX IS STOPPED" bash "$CX" read "$R" s5 "$W"; bash "$CX" resume >/dev/null
+echo keep > "$H/.cx-write-test"; t ok "a run leaves other files in the folder alone" bash "$CX" read "$R" s6 "$W"; n=$((n+1)); [ "$(cat "$H/.cx-write-test")" = keep ] && [ -z "$(ls "$H"/.cx-write.* 2>/dev/null)" ] || { echo "FAIL: write check left or lost a file"; fail=1; }
+rm "$F"; rec 2026-12-18T08:05:00Z "$(win 20.0 $((now - 60)))" null false codex '"workspace_owner_credits_depleted"' | sed 's/"limit_id":"codex"/"limit_id":null/' > "$F"; lim "a record whose limit has no name" "CODEX IS STOPPED"; bash "$CX" resume >/dev/null
+rec 2026-12-18T08:06:00Z "$(win 20.0 $soon)" > "$F"
 # What Codex says outright stops it, with or without a live window; a long tool output after the record doesn't hide it
 rec 2026-12-18T08:00:00Z "$(win 20.0 $((now - 60)))" null false codex '"workspace_owner_credits_depleted"' >> "$F"; lim "a marker with no live window" "CODEX IS STOPPED"; bash "$CX" resume >/dev/null
 rec 2026-12-18T08:10:00Z "$(win 10.0 $soon)" | sed 's/"plan_type"/"spend_control_reached":true,"plan_type"/' >> "$F"; lim "a reached spend cap at 10% used" "CODEX IS STOPPED"
@@ -153,7 +158,7 @@ t no "Best value's single round" "1 fix rounds already ran" env CX_ROUNDS=1 bash
 t no "more rounds than any mode has" "CX_ROUNDS" env CX_ROUNDS=9 bash "$CX" fix "$R" q8 "$W" builder
 echo stopped > "$H/codex-stopped.md"; x 3 "a stop comes before the round limit" "CODEX IS STOPPED" bash "$CX" fix "$R" q8 "$W" builder; rm "$H/codex-stopped.md"
 R2="$H/runs/self-b"; mkdir -p "$R2"; for b in b0 f1 f2 f3 f4; do echo brief > "$R2/$b-brief.md"; done
-SID=builder2 bash "$CX" build "$R2" b0 "$W2" >/dev/null 2>&1; for b in e1 e2 e3; do echo "fix $W2" > "$R2/$b-run.txt"; : > "$R2/$b.jsonl"; done; echo '{"type":"error","message":"could not start"}' > "$R2/e1.jsonl"
+SID=builder2 bash "$CX" build "$R2" b0 "$W2" >/dev/null 2>&1; for b in e1 e2 e3; do echo "fix $W2" > "$R2/$b-run.txt"; : > "$R2/$b.jsonl"; done; echo '{"type":"error","message":"could not start"}' > "$R2/e1.jsonl"; echo '{"type":"turn.failed","error":{"message":"could not start"}}' > "$R2/e2.jsonl"
 for b in f1 f2 f3; do SID=builder2 t ok "fix round $b after starts that never reached Codex" bash "$CX" fix "$R2" $b "$W2" builder2; done
 SID=builder2 t no "fourth real fix round" "3 fix rounds already ran" bash "$CX" fix "$R2" f4 "$W2" builder2
 for b in 1 2 3 4; do t ok "review $b" bash "$CX" read "$R" review-$b "$W"; done
