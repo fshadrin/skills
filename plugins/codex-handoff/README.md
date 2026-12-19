@@ -119,4 +119,4 @@ Runs count toward both plans' limits. Briefs, answers and worktrees are kept in 
 
 In the desktop app, paste the setup line again.
 
-<sub>[MIT](LICENSE) · [Changes](CHANGELOG.md). A personal project, not made or endorsed by Anthropic or OpenAI.</sub>
+<sub>[MIT](../../LICENSE) · [Changes](CHANGELOG.md). A personal project, not made or endorsed by Anthropic or OpenAI.</sub>

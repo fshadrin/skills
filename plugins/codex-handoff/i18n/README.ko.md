@@ -119,4 +119,4 @@ Codex가 한도에 도달해 정지된 동안에는, 사용자가 다시 실행�
 /plugin marketplace update fshadrin-skills
 ```
 
-<sub>[MIT](../LICENSE) 라이선스 · [변경 내역](../CHANGELOG.md)(영어). 개인 프로젝트이며 Anthropic이나 OpenAI가 만들거나 보증하지 않습니다.</sub>
+<sub>[MIT](../../../LICENSE) 라이선스 · [변경 내역](../CHANGELOG.md)(영어). 개인 프로젝트이며 Anthropic이나 OpenAI가 만들거나 보증하지 않습니다.</sub>
