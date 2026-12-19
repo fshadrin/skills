@@ -45,6 +45,12 @@ jobs:
       - name: The restart check stays fast with 200 old runs
         if: matrix.codex == 'unix'
         run: /bin/bash tests/speed-test.sh 200 15
+      - name: TEMPORARY, the same test on the 1.6.0 script
+        if: matrix.codex == 'unix'
+        run: |
+          git fetch -q --depth=1 origin de7b1e4c || git fetch -q --unshallow origin
+          git show de7b1e4:plugins/codex-handoff/skills/codex-handoff/cx.sh > "$RUNNER_TEMP/cx160.sh"
+          CX="$RUNNER_TEMP/cx160.sh" /bin/bash tests/speed-test.sh 200 15 || echo "1.6.0 fails the limit, as it should"
       # From here: the steps in SETUP.md on a computer without Codex, up to the sign-in.
       - name: The check says Codex is missing
         if: matrix.codex == 'unix'
