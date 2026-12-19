@@ -20,7 +20,7 @@ You are Claude, and a user has asked you to set up codex-handoff on their comput
 
    Then install it, or update it if it is already there (ask before replacing a copied folder):
    - If the `claude` command works: `claude plugin marketplace add fshadrin/skills`, then `claude plugin install codex-handoff@fshadrin-skills`. To update: `claude plugin marketplace update fshadrin-skills`, then `claude plugin update codex-handoff@fshadrin-skills`.
-   - Otherwise: `git clone -c core.autocrlf=false https://github.com/fshadrin/skills` into a temporary folder, and copy its `plugins/codex-handoff/skills/codex-handoff` folder to `~/.claude/skills/codex-handoff`. Tell the user that this copy has the skill and its script, but not the plugin's three commands, its stop reminders or its session-start line.
+   - Otherwise: `git clone -c core.autocrlf=false https://github.com/fshadrin/skills` into a temporary folder, and copy its `plugins/codex-handoff/skills/codex-handoff` folder to `~/.claude/skills/codex-handoff`. Tell the user that this copy has the skill and its script, but not the plugin's four commands, its stop reminders or its session-start line.
 
 4. **Check.** If the check says perl or its JSON::PP module is missing, the script can't read Codex's files. Git for Windows and macOS bring both. On Linux, offer to install the distribution's perl package (on Debian and Ubuntu, `perl`), then check again. Run `bash <skill folder>/cx.sh check`, on Windows with the Git Bash from step 1. Use this instead of `codex login status`, which can print part of an API key. It ends with `ready` when Git, Codex and the sign-in work, or says what is wrong. Fix that with the user and run it again. The first real run shows whether their plan includes the model.
 

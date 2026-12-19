@@ -109,7 +109,7 @@ While Codex is stopped at its limit, a plain `codex` command from Claude's shell
 - Codex doesn't get your uncommitted `.env` files. The work also stops if it finds some common key file names among your committed files. It doesn't look inside files.
 - Codex runs only through your ChatGPT sign-in. The script refuses API keys, which are billed per use. If you bought extra credits or turned on automatic top-up in ChatGPT, those can be spent without asking once your plan's allowance runs out.
 
-Runs count toward both plans' limits. Briefs, answers and worktrees are kept in `codex-handoff` in your home folder. To keep them elsewhere, set the environment variable `CODEX_HANDOFF_HOME` to a full path, and `CODEX_HANDOFF_WORKTREES` too if the worktrees should go somewhere else again.
+Runs count toward both plans' limits. Briefs, answers and worktrees are kept in `codex-handoff` in your home folder. So are a log of every run, what each review found, and a short list of lessons for each project, which goes into later briefs so the same mistake isn't built twice. To keep them elsewhere, set the environment variable `CODEX_HANDOFF_HOME` to a full path, and `CODEX_HANDOFF_WORKTREES` too if the worktrees should go somewhere else again.
 
 ## Update
 
@@ -119,4 +119,4 @@ Runs count toward both plans' limits. Briefs, answers and worktrees are kept in 
 
 In the desktop app, paste the setup line again.
 
-<sub>[MIT](LICENSE). A personal project, not made or endorsed by Anthropic or OpenAI.</sub>
+<sub>[MIT](../../LICENSE) · [Changes](CHANGELOG.md). A personal project, not made or endorsed by Anthropic or OpenAI.</sub>
