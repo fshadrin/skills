@@ -5,6 +5,7 @@
 #        cx.sh plans    (the subscriptions and modes the user saved in plans.md; needs neither Git nor Codex)
 #        cx.sh limits   (how much of the ChatGPT plan Codex has used, and how careful to be with it)
 #        cx.sh resume   (lets Codex run again after a reached limit; only after the user's OK)
+#        cx.sh findings <run-folder> <review run's name> <findings made> <findings confirmed>   (what a review was worth, kept in review-results.csv)
 #        cx.sh restart-check [hours]   (is a Codex run in progress, so that restarting the computer or Claude would cut it off? Starts nothing)
 #        [CX_EFFORT=medium|high|xhigh|max] [CX_MODEL=name] [CX_ROUNDS=1|2|3] [CX_EXTRA_ROUND=<this run's name>] [CX_LOW_OK=<the task's run folder name>] [CX_BUDGET=<mode>] [CX_LEAD=<mode>] cx.sh build|read|fix <run-folder> <name> <work-folder> [session-id, for fix]
 # Run folders live in ~/codex-handoff/runs and worktrees in ~/codex-handoff/worktrees.
@@ -35,7 +36,7 @@ under() { case "$(norm <<< "$1")" in "$(norm <<< "$2")"/*) return 0 ;; esac; ret
 # Apps started from the desktop often miss these folders, where the Codex installers put it.
 PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/AppData/Local/Programs/OpenAI/Codex/bin:$HOME/AppData/Roaming/npm"
 # A new Mac has a git command that only offers to install the real one, so run it.
-case "${1:-}" in plans|limits|resume|restart-check) ;; *)
+case "${1:-}" in plans|limits|resume|restart-check|findings) ;; *)
   git --version >/dev/null 2>&1 || die "Git is not installed, or its installation is not finished"
   codex=$(command -v codex.exe || command -v codex.cmd || command -v codex) || die "Codex is not installed" ;;
 esac
@@ -306,6 +307,23 @@ plans() {
   echo "cx: saved in $home/plans.md:"; cat "$home/plans.md"
 }
 if [ "${1:-}" = plans ]; then plans; exit 0; fi
+# What a review was worth: how many findings it made and how many held up when Claude checked them. One line per review
+# run in review-results.csv, with the effort and tokens runs-log.csv has for that run, so that reviews that never find
+# anything real can be seen and dropped.
+if [ "${1:-}" = findings ]; then
+  [ $# -eq 5 ] || die "usage: cx.sh findings <run-folder> <review run's name> <findings made> <findings confirmed>"
+  frun=$(cd "$2" 2>/dev/null && here) || die "no such run folder: $2"; fname=$3; task=$(basename "$frun")
+  case "$fname" in ''|[.-]*|*[!A-Za-z0-9._-]*) die "not a run name: $fname" ;; esac
+  grep -q '^read ' "$frun/$fname-run.txt" 2>/dev/null || die "'$fname' is not a read run in $frun"
+  for v in "$4" "$5"; do case "$v" in ''|*[!0-9]*) die "the two counts must be whole numbers: findings made, then findings confirmed" ;; esac; done
+  [ "$5" -le "$4" ] || die "more findings confirmed ($5) than made ($4)"
+  res="$home/review-results.csv"
+  [ -s "$res" ] || echo "date,task,run,effort,tokens,found,confirmed" > "$res" || die "cannot write $res"
+  if tr -d '\r' < "$res" | awk -F, -v t="$task" -v r="$fname" '$2 == t && $3 == r { hit = 1 } END { exit !hit }'; then die "the findings of '$fname' are already recorded in $res"; fi
+  was=$(tr -d '\r' < "$home/runs-log.csv" 2>/dev/null | awk -F, -v t="$task" -v r="$fname" '$2 == t && $3 == r { e = $5; k = $19 } END { print (e == "" ? "n/a" : e) "," (k == "" ? "n/a" : k) }')
+  echo "$(date -u +%Y-%m-%dT%H:%MZ),$task,$fname,${was:-n/a,n/a},$4,$5" >> "$res" || die "cannot write $res"
+  echo "cx: recorded in $res: $fname made $4 findings, $5 confirmed"; exit 0
+fi
 if [ "${1:-}" = resume ]; then
   [ -e "$stopfile" ] || { echo "cx: Codex was not stopped"; exit 0; }
   [ "$parser" = yes ] || die "perl with its JSON::PP module is needed to read Codex's files, and is not installed"
@@ -402,7 +420,7 @@ if [ "${1:-}" = check ]; then
   echo "cx: ready. Codex is $codex, signed in with ChatGPT. Files go in $home, worktrees in $wthome"; exit 0
 fi
 [ "$parser" = yes ] || die "perl with its JSON::PP module is needed to read Codex's files, and is not installed"
-[ $# -ge 4 ] || die "usage: cx.sh check, cx.sh plans, cx.sh limits, cx.sh resume, cx.sh restart-check, or cx.sh build|read|fix <run-folder> <name> <work-folder> [session-id]"
+[ $# -ge 4 ] || die "usage: cx.sh check, cx.sh plans, cx.sh limits, cx.sh resume, cx.sh restart-check, cx.sh findings, or cx.sh build|read|fix <run-folder> <name> <work-folder> [session-id]"
 mode=$1 run=$2 name=$3 work=$4 session=${5:-}
 case "$name" in ''|[.-]*|*[!A-Za-z0-9._-]*) die "run name may only use letters, digits, dot, dash and underscore, and starts with a letter or digit: $name" ;; esac
 run=$(cd "$run" 2>/dev/null && here) || die "no such run folder: $2"
@@ -454,6 +472,8 @@ over() { [ "${CX_EXTRA_ROUND:-}" = "$name" ] || die "$1 already ran for this tas
 case "$mode" in
   build) limit=5400 effort=${CX_EFFORT:-high} ;;
   read)  limit=1800 effort=${CX_EFFORT:-xhigh}
+         # A follow-up review checks one fix round against the earlier findings, not the whole change again.
+         case "$name" in review-[2-9]|review-[2-9][!0-9]*|review-[1-9][0-9]*) effort=${CX_EFFORT:-high} ;; esac
          case "$name" in review*) [ "$(rounds 'review*' read)" -le "$allowed" ] || over "$((allowed + 1)) reviews" ;; esac ;;
   fix)   limit=3600 effort=${CX_EFFORT:-high}
          [ -n "$session" ] || die "fix needs the build's session id"
@@ -507,18 +527,19 @@ class=; [ "$done" = yes ] || [ -z "$sid" ] || class=$(find "$sessions/" "${sessi
 if [ "$done" = no ] && { [ -n "$class" ] || grep -qE "^error .*(You.{1,3}ve hit your usage limit|Your workspace is out of credits\.|You hit your spend cap |Quota exceeded\. Check your plan and billing details\.|Your API .* has reached its spend limit\.|You.{1,3}ve reached your spend limit\.)" <<< "$ev"; }; then
   result=limit; stop_codex "the run '$name' hit Codex's limit" "$after"
 elif [ "$step" = 4 ] && [ "$after" != "$before" ]; then stop_codex "the usage record showed the limit after the run '$name'" "$after"; fi
-log="$home/runs-log.csv"; head="date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session,tokens"
-# A log from before the tokens column gets it now, with n/a for the runs already there.
-if [ -s "$log" ] && [ "$(head -n 1 "$log" | tr -d '\r'),tokens" = "$head" ]; then
-  { tr -d '\r' < "$log" | sed '1s/$/,tokens/; 2,$s/$/,n\/a/' > "$log.new" && mv "$log.new" "$log"; } 2>/dev/null || rm -f "$log.new"
-fi
+log="$home/runs-log.csv"; head="date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session,tokens,claude"
+# A log from before the tokens or the claude column gets it now, with n/a for the runs already there.
+for col in tokens claude; do
+  [ -s "$log" ] || break; was=$(head -n 1 "$log" | tr -d '\r')
+  case "$head" in "$was,$col"|"$was,$col,"*) { tr -d '\r' < "$log" | sed "1s/\$/,$col/; 2,\$s/\$/,n\\/a/" > "$log.new" && mv "$log.new" "$log"; } 2>/dev/null || rm -f "$log.new" ;; esac
+done
 tokens=; [ -z "$sid" ] || [ "$parser" != yes ] || tokens=$(find "$sessions/" "${sessions%/sessions}/archived_sessions/" -name "rollout-*$sid*.jsonl" 2>/dev/null | js tokens "$started" | head -n 1)
 if [ -s "$log" ] && [ "$(head -n 1 "$log" | tr -d '\r')" != "$head" ]; then mv "$log" "$home/runs-log-before-$(date -u +%Y%m%dT%H%M%S).csv"; fi
 [ -s "$log" ] || echo "$head" > "$log"
 flat() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
-echo "$(date -u +%Y-%m-%dT%H:%MZ),$(flat "$(basename "$run")"),$name,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid,${tokens:-n/a}" >> "$log" ||
+echo "$(date -u +%Y-%m-%dT%H:%MZ),$(flat "$(basename "$run")"),$name,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid,${tokens:-n/a},$(flat "${CX_CLAUDE:-n/a}")" >> "$log" ||
   echo "cx: could not write $log" >&2
-echo "exit=$rc finished=$done effort=$effort session=$sid week=$week_before->$(used "$after" 10080)"
+echo "exit=$rc finished=$done effort=$effort session=$sid week=$week_before->$(used "$after" 10080) tokens=${tokens:-n/a}"
 # Once Codex is stopped, only the stop is said: the usage step's advice would contradict it.
 [ -n "$unsaved" ] || [ -e "$stopfile" ] || echo "cx: $(advice "$step" "$after")"
 # A run that finished its work keeps its good result, also when Codex is stopped or the stop could not be saved.

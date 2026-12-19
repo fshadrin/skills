@@ -3,7 +3,7 @@
 # Run: bash tests/cx-test.sh [unix|cmd] [perl]   (cmd: a Windows codex.cmd; perl: pretend there is no timeout command)
 set -- "$(cd "$(dirname "$0")/.." && pwd)/skills/codex-handoff/cx.sh" "${1:-unix}" "${2:-}"
 # Nothing of the user's own setup may leak in: with their codex-handoff folder set, the resume tests would clear a real stop.
-unset CODEX_HOME CODEX_HANDOFF_HOME CODEX_HANDOFF_WORKTREES CX_EFFORT CX_MODEL CX_ROUNDS CX_EXTRA_ROUND CX_LOW_OK CX_BUDGET CX_LEAD
+unset CODEX_HOME CODEX_HANDOFF_HOME CODEX_HANDOFF_WORKTREES CX_EFFORT CX_MODEL CX_ROUNDS CX_EXTRA_ROUND CX_LOW_OK CX_BUDGET CX_LEAD CX_CLAUDE
 set -e; CX=$1; T=$(mktemp -d); gitdir=$(dirname "$(command -v git)"); export HOME="$T/home with space"; H="$HOME/codex-handoff"; R="$H/runs/self"; W="$H/worktrees/self"; W2=$W-b
 mkdir -p "$T/bin" "$T/plain" "$T/main" "$T/outside" "$R"
 # Only system tools and the fake: the real Codex must never run from here.
@@ -114,12 +114,15 @@ t ok "build with a usage record" bash "$CX" build "$R" q0 "$W"; n=$((n+1)); tail
 # Tokens per run: the session's running total at the end of the run less the total before it began.
 tok() { echo "{\"timestamp\":\"$1\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":1,\"total_tokens\":$2},\"last_token_usage\":{\"total_tokens\":5}},\"rate_limits\":null}}"; }
 K="$S/rollout-2026-12-18T00-00-00-tokrun.jsonl"; { tok 2020-01-01T00:00:00Z 1000; tok 2020-01-01T00:01:00Z 4000; tok 2099-01-01T00:00:00Z 4500; tok 2099-01-01T00:01:00Z 9000; } > "$K"
-echo brief > "$R/q10-brief.md"; echo brief > "$R/q11-brief.md"; SID=tokrun t ok "a run whose session has token counts" bash "$CX" read "$R" q10 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",tokrun,5000$" || { echo "FAIL: tokens in the log -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
-n=$((n+1)); head -1 "$H/runs-log.csv" | grep -q ",session,tokens$" && sed -n 2p "$H/runs-log.csv" | grep -q ",n/a$" || { echo "FAIL: a run without token counts says n/a -> $(head -2 "$H/runs-log.csv")"; fail=1; }
+echo brief > "$R/q10-brief.md"; echo brief > "$R/q11-brief.md"; SID=tokrun t ok "a run whose session has token counts" bash "$CX" read "$R" q10 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",tokrun,5000,n/a$" || { echo "FAIL: tokens in the log -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
+n=$((n+1)); head -1 "$H/runs-log.csv" | grep -q ",session,tokens,claude$" && sed -n 2p "$H/runs-log.csv" | grep -q ",n/a$" || { echo "FAIL: a run without token counts says n/a -> $(head -2 "$H/runs-log.csv")"; fail=1; }
 rm "$K"
 # A log written before the tokens column is kept and gets the column.
 printf 'date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session\r\n2026-12-17T00:00Z,old,r,read,xhigh,m,1,0,yes,ok,1%%,2%%,n/a,n/a,codex,b,l,s\r\n' > "$H/runs-log.csv"
-t ok "a log from before the tokens column" bash "$CX" read "$R" q11 "$W"; n=$((n+1)); [ "$(wc -l < "$H/runs-log.csv" | tr -d ' ')" = 3 ] && sed -n 2p "$H/runs-log.csv" | grep -q "^2026-12-17T00:00Z,old,.*,l,s,n/a$" && ! ls "$H"/runs-log-before-*.csv >/dev/null 2>&1 || { echo "FAIL: old log not upgraded -> $(cat "$H/runs-log.csv")"; fail=1; }
+t ok "a log from before the tokens column" bash "$CX" read "$R" q11 "$W"; n=$((n+1)); [ "$(wc -l < "$H/runs-log.csv" | tr -d ' ')" = 3 ] && sed -n 2p "$H/runs-log.csv" | grep -q "^2026-12-17T00:00Z,old,.*,l,s,n/a,n/a$" && ! ls "$H"/runs-log-before-*.csv >/dev/null 2>&1 || { echo "FAIL: old log not upgraded -> $(cat "$H/runs-log.csv")"; fail=1; }
+# A log written before the claude column gets it too, and CX_CLAUDE names the session's Claude model in the new line.
+printf 'date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session,tokens\n2026-12-18T00:00Z,old,r,read,xhigh,m,1,0,yes,ok,1%%,2%%,n/a,n/a,codex,b,l,s,77\n' > "$H/runs-log.csv"
+echo brief > "$R/q12-brief.md"; CX_CLAUDE="Fable 5.2, test" t ok "a log from before the claude column" bash "$CX" read "$R" q12 "$W"; n=$((n+1)); [ "$(wc -l < "$H/runs-log.csv" | tr -d ' ')" = 3 ] && head -1 "$H/runs-log.csv" | grep -q ",session,tokens,claude$" && sed -n 2p "$H/runs-log.csv" | grep -q ",l,s,77,n/a$" && tail -1 "$H/runs-log.csv" | grep -q ",n/a,Fable 5.2  test$" && ! ls "$H"/runs-log-before-*.csv >/dev/null 2>&1 || { echo "FAIL: claude column -> $(cat "$H/runs-log.csv")"; fail=1; }
 echo "old,header" > "$H/runs-log.csv"; t ok "a log with another header is set aside" bash "$CX" read "$R" q9 "$W"; n=$((n+1)); ls "$H"/runs-log-before-*.csv >/dev/null 2>&1 && head -1 "$H/runs-log.csv" | grep -q '^date,task' || { echo "FAIL: log header"; fail=1; }
 echo 'tighter: claude' > "$H/plans.md"; lim "Claude is the tighter plan" "Ask the user before moving work to Claude"; rm "$H/plans.md"
 rec 2026-12-18T04:00:00Z "$(win 44.0 $soon)" >> "$F"; lim "far ahead of pace" "step 2"; lim "step 2 keeps tasks the user put in Max quality" "creative work, and tasks the user put in Max quality"
@@ -198,6 +201,13 @@ SID=builder2 t no "fourth real fix round" "3 fix rounds already ran" bash "$CX" 
 echo '{"type":"item.completed","item":{"type":"mcp_tool_call","result":{"thread_id":"judge"}}}' >> "$R2/b0.jsonl"
 SID=judge t no "a session id that only appears in a build's output" "did not build in this worktree" env CX_EXTRA_ROUND=f5 bash "$CX" fix "$R2" f5 "$W2" judge
 for b in 1 2 3 4; do t ok "review $b" bash "$CX" read "$R" review-$b "$W"; done
+n=$((n+1)); grep -q ",review-1,read,xhigh," "$H/runs-log.csv" && grep -q ",review-2,read,high," "$H/runs-log.csv" && grep -q ",review-4,read,high," "$H/runs-log.csv" || { echo "FAIL: review efforts -> $(grep ,review- "$H/runs-log.csv")"; fail=1; }
+t ok "the findings of a review" bash "$CX" findings "$R" review-2 5 3; n=$((n+1)); [ "$(head -1 "$H/review-results.csv")" = "date,task,run,effort,tokens,found,confirmed" ] && tail -1 "$H/review-results.csv" | grep -q ",self,review-2,high,n/a,5,3$" || { echo "FAIL: review results -> $(cat "$H/review-results.csv")"; fail=1; }
+t no "the same review's findings twice" "already recorded" bash "$CX" findings "$R" review-2 5 3
+t no "more confirmed than made" "more findings confirmed" bash "$CX" findings "$R" review-3 2 3
+t no "a count that is not a number" "whole numbers" bash "$CX" findings "$R" review-3 two 1
+t no "findings for a run that is not a read run" "is not a read run" bash "$CX" findings "$R" a 1 1
+t no "findings for a run that never ran" "is not a read run" bash "$CX" findings "$R" nosuch 1 1
 t no "fifth review" "4 reviews already ran" bash "$CX" read "$R" review-5 "$W"
 t ok "fifth review with the user's OK" env CX_EXTRA_ROUND=review-5 bash "$CX" read "$R" review-5 "$W"
 # Plans

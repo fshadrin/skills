@@ -2,11 +2,13 @@
 
 Part of the codex-handoff skill. `SKILL.md` in the folder above says when to read this. Names such as "step 6" and `$R` are the ones defined there.
 
-The split also follows the Claude model this session runs on, without being asked. Place the session by its model's class (its own system prompt names the model; if nothing does, ask, or in an unattended run treat it as mid-size), whatever the plan offers. Say the result in the one-line summary ("this session runs Sonnet, so Codex plans and a fresh Claude on Opus reviews"), and say nothing when this session runs Opus or stronger.
+The split also follows the Claude model this session runs on, without being asked. Place the session by its model's class (its own system prompt names the model; if nothing does, ask, or in an unattended run treat it as mid-size), whatever the plan offers. Always name this session's model in the one-line summary, with what follows from it ("this session runs Sonnet, so Codex plans and a fresh Claude on Opus reviews"; "this session runs Fable, fresh Claude reviews on Opus").
+
+"Opus or stronger" below means Opus and every model Anthropic places above it: Fable and Mythos, the tier above Opus, when this was written. A model this file doesn't name counts as Opus or stronger only where this session's own system prompt or the user places it there. Never guess a model's class from its name.
 
 | This session runs | Claude does itself | What moves elsewhere |
 |---|---|---|
-| Opus, or a stronger model | Everything the modes give it | Nothing. Fresh Claude reviewers still start on `claude_model`, if that is stronger than this session's |
+| Opus, or a stronger model (Fable, Mythos) | Everything the modes give it | Nothing. Fresh Claude still starts on `claude_model`; if this session's model is stronger, say so in the summary |
 | A mid-size model (Sonnet) | Coordinates, builds to an agreed plan, runs the checks, tries the result | Plans, hard diagnosis and Claude's side of any Big, risky or creative decision. Its own read of a diff is not a review: every Standard task gets a fresh review, in Best value too |
 | A small model (Haiku) | Coordinates only: writes down the request, runs the script and the checks, reports | All planning, judging and building beyond Small. Before Big, risky or creative work, tell the user and recommend switching this session to the strongest model |
 
