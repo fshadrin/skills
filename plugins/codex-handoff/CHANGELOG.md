@@ -1,0 +1,50 @@
+# Changes
+
+What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
+
+## 1.7.0 (2026-12-19)
+
+- The models Anthropic places above Opus (Fable and Mythos) are named as part of "Opus or stronger".
+- A fresh Claude reviewer always starts on the model saved as `claude_model`, also when the session runs a stronger one.
+- The one-line summary always names the session's Claude model.
+- `runs-log.csv` has a `claude` column, filled from `CX_CLAUDE`.
+- Follow-up reviews check the fix and not the whole change again, and run at `high` effort unless `CX_EFFORT` is set. The first review stays at `xhigh`.
+- A lessons file per project, `lessons/<project>.md` in the codex-handoff folder, holds confirmed review findings that could come back. Its lines go into every brief.
+- `cx.sh findings` records what each review found and how much was confirmed, in `review-results.csv`.
+- The script's last line shows the tokens a run used.
+
+## 1.6.1 (2026-12-19)
+
+- `cx.sh restart-check` reads all run folders in one pass. With about 200 runs on Windows it took 39.7 seconds in 1.6.0.
+
+## 1.6.0 (2026-12-18)
+
+- New: `cx.sh restart-check [hours]` and the command `/codex-handoff:restart-check`. They say whether a Codex run is in progress, so that restarting the computer or Claude would cut it off, and which tasks to pick up afterwards. The check covers Codex runs only and changes nothing.
+
+## 1.5.0 (2026-12-18)
+
+- New lead mode, Planner: Codex plans what isn't obvious and reviews, Claude builds and tests.
+- Optional `codex_out: carry-on` in `plans.md`: when Codex's limit is reached, ordinary work continues with Claude alone and is marked as not reviewed by Codex. Big, risky and creative work still waits for the user.
+- `SKILL.md` is shorter. Nine reference files hold the cases that don't come up in every job.
+- While Codex is stopped, a plain `codex` command from Claude's shell is refused. This is a reminder, not a lock.
+- A session opens with one line when Codex is stopped or its usage is worth knowing.
+- New commands: `/codex-handoff:limits`, `/codex-handoff:plans`, `/codex-handoff:mode`.
+- `runs-log.csv` has a `tokens` column.
+
+## 1.4.0 (2026-12-18)
+
+- On first use Claude asks which Claude and ChatGPT plans the user has and which runs out first, suggests modes that fit, and saves the answer in `plans.md`. `cx.sh plans` prints and checks it.
+- The split follows the Claude model the session runs on.
+- `cx.sh limits` shows Codex's usage and a step that says how careful to be with it.
+- A reached limit is saved: `codex-stopped.md` blocks every run until `cx.sh resume`, which is only for after the user's OK. A reset time that has passed counts as unknown, never as a reset.
+- The script refuses fix and review runs past the mode's number of rounds unless the user allows one more.
+- `runs-log.csv`: one line per run.
+
+## 1.3.2 (2026-12-17)
+
+- Optional settings: `CODEX_HANDOFF_HOME` moves runs, worktrees and the log, and `CODEX_HANDOFF_WORKTREES` moves only the worktrees.
+- Run and worktree folders reached through a link or a Windows junction work, including one to another drive.
+
+## 1.2.0 (2026-12-17)
+
+- codex-handoff moved to `fshadrin/skills`. Installs from `fshadrin/codex-handoff` keep working and updating. See [MOVED.md](MOVED.md).
