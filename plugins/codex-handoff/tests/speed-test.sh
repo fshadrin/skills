@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Times cx.sh restart-check with many old runs on disk, as on a computer that has used the skill for months.
 # Version 1.6.0 took 39.7 seconds with about 200 runs on Windows, and that was only found after the merge.
-# Run: bash tests/speed-test.sh [runs] [seconds]   (200 runs and a limit of 15 seconds if left out)
+# On the Windows test machine this test took 17.0 seconds with the 1.6.0 script and 1.4 with 1.6.1 (first try 9.4: the
+# process list is slow the first time, so the faster of two tries counts).
+# Run: bash tests/speed-test.sh [runs] [seconds]   (200 runs and a limit of 8 seconds if left out)
 # It uses the real list of processes, starts no Codex and writes only in a throwaway folder. CX: another cx.sh to time.
 set -u
-cx=${CX:-$(cd "$(dirname "$0")/.." && pwd)/skills/codex-handoff/cx.sh}; runs=${1:-200}; limit=${2:-15}
+cx=${CX:-$(cd "$(dirname "$0")/.." && pwd)/skills/codex-handoff/cx.sh}; runs=${1:-200}; limit=${2:-8}
 T=$(mktemp -d); export CODEX_HANDOFF_HOME="$T/home"; unset CODEX_HANDOFF_WORKTREES
 # 20 tasks. Every run has the files a real one leaves. One run in ten ended inside the last 12 hours, and one in fifty was cut off.
 perl -e 'my ($home, $runs) = @ARGV; my $now = time;
