@@ -1,0 +1,19 @@
+name: release
+# When a plugin's version changes on main, tag it and publish a release with that version's change notes.
+on:
+  push:
+    branches: [main]
+    paths: ['plugins/*/.claude-plugin/plugin.json']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: release
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag and release the versions that have no tag yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/release.sh
