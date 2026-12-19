@@ -11,7 +11,9 @@ Catalog of reusable skills for Claude Code and Codex.
 - `description`: at most 1024 characters, says when to use the skill.
 - Skills are general: no personal names, hostnames, absolute paths, logs or private project details.
 - Bump `version` in plugin.json for every release, or installed users won't get the change.
-- Run `claude plugin validate .` and the plugin's tests before a PR.
+- Every version has a section in the plugin's `CHANGELOG.md`, newest first (`## 1.2.3 (date)`). A change to what a plugin ships (skills, commands, hooks, plugin.json) adds a line there.
+- Run `claude plugin validate .`, the plugin's tests and `bash .github/scripts/docs-check.sh origin/main` before a PR. CI runs the same docs check on every PR.
+- Don't tag or release by hand. When a version change reaches `main`, `.github/workflows/release.yml` creates the tag `<plugin>-v<version>` and a release with that version's change notes.
 
 ## Codex limit rule
 If Codex hits its usage limit: stop the current step, save progress (commit WIP or write PROGRESS.md), don't open new chats or redo finished work, and report. Fedor decides: reset if available, wait for the weekly reset, or let Claude continue. Never assume a reset.

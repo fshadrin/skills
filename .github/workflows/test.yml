@@ -8,6 +8,18 @@ on:
 permissions:
   contents: read
 jobs:
+  docs:
+    name: docs in step with the plugins
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: The check catches the mistakes it is for
+        run: bash .github/scripts/docs-check-test.sh
+      # On a pull request, also: a change to what a plugin ships needs a line in its CHANGELOG.md.
+      - name: Change notes, version and command list
+        run: bash .github/scripts/docs-check.sh ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
   test:
     strategy:
       fail-fast: false
@@ -30,6 +42,9 @@ jobs:
         run: uname -a; git --version; /bin/bash --version | head -1
       - name: Script tests with a fake Codex (${{ matrix.codex }})
         run: /bin/bash tests/cx-test.sh ${{ matrix.codex }} && /bin/bash tests/cx-test.sh ${{ matrix.codex }} perl
+      - name: The restart check stays fast with 200 old runs
+        if: matrix.codex == 'unix'
+        run: /bin/bash tests/speed-test.sh 200 15
       # From here: the steps in SETUP.md on a computer without Codex, up to the sign-in.
       - name: The check says Codex is missing
         if: matrix.codex == 'unix'
