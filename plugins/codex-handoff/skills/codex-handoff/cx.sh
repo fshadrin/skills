@@ -534,10 +534,32 @@ for col in tokens claude; do
   case "$head" in "$was,$col"|"$was,$col,"*) { tr -d '\r' < "$log" | sed "1s/\$/,$col/; 2,\$s/\$/,n\\/a/" > "$log.new" && mv "$log.new" "$log"; } 2>/dev/null || rm -f "$log.new" ;; esac
 done
 tokens=; [ -z "$sid" ] || [ "$parser" != yes ] || tokens=$(find "$sessions/" "${sessions%/sessions}/archived_sessions/" -name "rollout-*$sid*.jsonl" 2>/dev/null | js tokens "$started" | head -n 1)
-if [ -s "$log" ] && [ "$(head -n 1 "$log" | tr -d '\r')" != "$head" ]; then mv "$log" "$home/runs-log-before-$(date -u +%Y%m%dT%H%M%S).csv"; fi
+# A log that a newer version gave more columns is kept: this run's line gets n/a in them. Only a log with an
+# unrelated header is set aside.
+more=
+if [ -s "$log" ]; then
+  was=$(head -n 1 "$log" | tr -d '\r')
+  case "$was" in
+    "$head") ;;
+    "$head",*) more=$(sed 's/[^,]//g; s/,/,n\/a/g' <<< "${was#"$head"}") ;;
+    *) mv "$log" "$home/runs-log-before-$(date -u +%Y%m%dT%H%M%S).csv" ;;
+  esac
+fi
 [ -s "$log" ] || echo "$head" > "$log"
+# A session still open on a version from before a column was added sets the whole log aside on each of its runs
+# (runs-log-before-<time>.csv). Such a file, with this header or an older form of it, is put back in order of date,
+# so that there is one log again. A file with an unrelated header stays where it is.
+if [ "$(head -n 1 "$log" | tr -d '\r')" = "$head" ]; then
+  for old in "$home"/runs-log-before-*.csv; do
+    [ -s "$old" ] || continue; was=$(head -n 1 "$old" | tr -d '\r')
+    case "$head" in "$was"|"$was",*) ;; *) continue ;; esac
+    pad=$(sed 's/[^,]//g; s/,/,n\/a/g' <<< "${head#"$was"}")
+    { { echo "$head"; { tail -n +2 "$log"; tail -n +2 "$old" | sed "s|\$|$pad|"; } | tr -d '\r' | grep . | LC_ALL=C sort -s -t, -k1,1; } > "$log.new" &&
+      mv "$log.new" "$log" && rm -f "$old"; } 2>/dev/null || rm -f "$log.new"
+  done
+fi
 flat() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
-echo "$(date -u +%Y-%m-%dT%H:%MZ),$(flat "$(basename "$run")"),$name,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid,${tokens:-n/a},$(flat "${CX_CLAUDE:-n/a}")" >> "$log" ||
+echo "$(date -u +%Y-%m-%dT%H:%MZ),$(flat "$(basename "$run")"),$name,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid,${tokens:-n/a},$(flat "${CX_CLAUDE:-n/a}")$more" >> "$log" ||
   echo "cx: could not write $log" >&2
 echo "exit=$rc finished=$done effort=$effort session=$sid week=$week_before->$(used "$after" 10080) tokens=${tokens:-n/a}"
 # Once Codex is stopped, only the stop is said: the usage step's advice would contradict it.

@@ -2,6 +2,12 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.7.1 (2026-12-20)
+
+- One `runs-log.csv` when sessions on different versions write to it. A session still open on a version from before a column was added sets the whole log aside on each of its runs (`runs-log-before-<time>.csv`). The script now puts such a file back into the log in order of date, with `n/a` in the newer columns.
+- A log that a newer version gave more columns is kept and written to, with `n/a` in those columns. Before, it was set aside.
+- A session on an older version still sets the log aside on its own runs until it is restarted. The next run on this version puts the file back.
+
 ## 1.7.0 (2026-12-19)
 
 - The models Anthropic places above Opus (Fable and Mythos) are named as part of "Opus or stronger".
