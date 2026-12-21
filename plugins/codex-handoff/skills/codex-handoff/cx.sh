@@ -422,6 +422,8 @@ fi
 [ "$parser" = yes ] || die "perl with its JSON::PP module is needed to read Codex's files, and is not installed"
 [ $# -ge 4 ] || die "usage: cx.sh check, cx.sh plans, cx.sh limits, cx.sh resume, cx.sh restart-check, cx.sh findings, or cx.sh build|read|fix <run-folder> <name> <work-folder> [session-id]"
 mode=$1 run=$2 name=$3 work=$4 session=${5:-}
+# The run log is only worth analysing if every line says which Claude model worked with Codex.
+[ -n "${CX_CLAUDE:-}" ] || die "CX_CLAUDE is not set: put CX_CLAUDE=\"<this session's Claude model>\" (for example CX_CLAUDE=\"Opus 5.5\") in front of the run, or CX_CLAUDE=none when no Claude session is part of it"
 case "$name" in ''|[.-]*|*[!A-Za-z0-9._-]*) die "run name may only use letters, digits, dot, dash and underscore, and starts with a letter or digit: $name" ;; esac
 run=$(cd "$run" 2>/dev/null && here) || die "no such run folder: $2"
 brief="$run/$name-brief.md"

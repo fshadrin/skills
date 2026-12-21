@@ -28,6 +28,9 @@ git worktree add -q "$W" -b cx/self; git worktree add -q "$W2" -b cx/self-b; mkd
 for n in a b c d e f g h i j partial -x; do echo brief > "$R/$n-brief.md"; echo brief > "$T/outside/$n-brief.md"; done
 set +e; fail=0; n=0
 t() { want=$1; desc=$2; why=; shift 2; [ $want = ok ] || { why=$1; shift; }; out=$("$@" 2>&1); got=$?; n=$((n+1)); { [ $want = ok ] && [ $got = 0 ]; } || { [ $want = no ] && [ $got = 2 ] && grep -qF -- "$why" <<< "$out"; } || { echo "FAIL: $desc -> $got $out"; fail=1; }; }
+# A run with no Claude model named is refused before Codex starts; every other test names one.
+t no "a run with no Claude model named" "CX_CLAUDE is not set" bash "$CX" read "$R" a "$W"; n=$((n+1)); [ ! -e "$A" ] || ! grep -q exec "$A" || { echo "FAIL: Codex was started without CX_CLAUDE"; fail=1; }
+export CX_CLAUDE=n/a
 has() { n=$((n+1)); tail -1 "$A" | grep -qF -- "$2" || { echo "FAIL: $1 -> $(tail -1 "$A")"; fail=1; }; }
 export SID=builder; t ok "check" bash "$CX" check
 LOGIN="Logged in using an API key" t no "check with an API key" "another way" bash "$CX" check
