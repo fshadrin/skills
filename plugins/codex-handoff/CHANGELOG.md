@@ -2,6 +2,10 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.7.2 (2026-12-21)
+
+- The script refuses a `build`, `read` or `fix` run when `CX_CLAUDE` is not set, so every line of `runs-log.csv` says which Claude model worked with Codex. Before, such a line said `n/a`. `CX_CLAUDE=none` is for a run no Claude session is part of.
+
 ## 1.7.1 (2026-12-20)
 
 - One `runs-log.csv` when sessions on different versions write to it. A session still open on a version from before a column was added sets the whole log aside on each of its runs (`runs-log-before-<time>.csv`). The script now puts such a file back into the log in order of date, with `n/a` in the newer columns.
