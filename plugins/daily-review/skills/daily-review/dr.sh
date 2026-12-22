@@ -1,0 +1,304 @@
+#!/usr/bin/env bash
+# daily-review: the records and the approval gate behind the daily review. No model runs here.
+# Usage: dr.sh init                                  set this project up
+#        dr.sh status                                one screen: where things are kept and what waits
+#        dr.sh collect                               gather the facts since the last review, print them and save them
+#        dr.sh note "<text>"                         record a correction or a dead end at the moment it happens
+#        dr.sh decision "<what>" "<why>"             record a decision when it is made
+#        dr.sh lesson "<text>"                       keep a lesson of today's review
+#        dr.sh propose <kind> "<title>" [file...]    stage one change (kind: check, default, skill, rule, other)
+#        dr.sh pending                               list the changes that wait for the user
+#        dr.sh diff <id>                             show a staged change
+#        dr.sh approve <id>                          apply a staged change (only after the user's yes)
+#        dr.sh reject <id> ["<why>"]                 drop a staged change
+#        dr.sh close <id> done|dropped "<evidence>"  finish an applied change once it is proven in effect, or give it up
+#        dr.sh record <lessons kept> <id|none>       mark today's review as done
+#        dr.sh weekly                                the last seven days in numbers
+# Where it keeps things: $DAILY_REVIEW_HOME/<project>, by default ~/daily-review/<project>, outside the project so
+# that nothing lands in a public repository. <project> is the folder name of the project (the top of the Git
+# repository, or the current folder when there is no Git), or DAILY_REVIEW_PROJECT when set.
+# It writes inside that folder only. The one exception is `approve`, which copies the staged files to their places.
+set -u
+die() { echo "daily-review: $1" >&2; exit 2; }
+flat() { printf '%s' "$1" | tr '\r\n,' '   '; }
+when() { date -u -d "@$1" "+$2" 2>/dev/null || date -u -r "$1" "+$2"; }
+now=$(date -u +%s); today=$(date -u +%Y-%m-%d)
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || root=$(pwd -P)
+case "$root" in ?:*) root=$(cd "$root" && pwd) ;; esac
+isgit=0; git -C "$root" rev-parse --git-dir > /dev/null 2>&1 && isgit=1
+project=${DAILY_REVIEW_PROJECT:-$(basename "$root")}
+case "$project" in ''|.|..|*/*|*\\*) die "the project name '$project' cannot be used as a folder name. Set DAILY_REVIEW_PROJECT." ;; esac
+home=${DAILY_REVIEW_HOME:-$HOME/daily-review}; D="$home/$project"
+cmd=${1:-}; [ $# -gt 0 ] && shift
+
+setup_done() { [ -f "$D/project-root" ]; }
+need_setup() {
+  setup_done || die "this project is not set up yet. Run: dr.sh init"
+  was=$(cat "$D/project-root")
+  [ "$was" = "$root" ] || die "$D belongs to the project at $was, not to $root. Two projects share the folder name '$project': set DAILY_REVIEW_PROJECT to another name for this one."
+}
+event() { echo "$(date -u +%Y-%m-%dT%H:%MZ),$1,$2,$(flat "$3"),$(flat "$4")" >> "$D/history.csv" || die "cannot write $D/history.csv"; }
+field() { sed -n "s/^$2: *//p" "$1/change.md" 2>/dev/null | head -1; }
+age() { d=$(field "$1" "$2"); s=$(date -u -d "${d}T00:00:00Z" +%s 2>/dev/null || date -j -u -f '%Y-%m-%d %H:%M:%S' "$d 00:00:00" +%s 2>/dev/null) || s=$now; echo $(( (now - s) / 86400 )); }
+list() { # list <folder> <date field>: one line per change
+  found=0
+  for c in "$D/$1"/*/; do
+    [ -f "$c/change.md" ] || continue; found=1; c=${c%/}
+    a=$(age "$c" "$2"); old=; [ "$1" = open ] && [ "$a" -gt 7 ] && old="  OLDER THAN 7 DAYS: close it as done or dropped"
+    echo "- $(basename "$c") [$(field "$c" kind)] $(field "$c" title) ($a days)$old"
+  done
+  [ "$found" = 1 ] || echo "- none"
+}
+find_change() { # find_change <folder> <id>
+  case "$2" in ''|*/*|*\\*|.*) die "'$2' is not a change id" ;; esac
+  [ -f "$D/$1/$2/change.md" ] || die "no change $2 in $1. See: dr.sh pending"
+  C="$D/$1/$2"
+}
+
+case "$cmd" in
+init)
+  if setup_done; then need_setup; echo "daily-review: already set up in $D"; exit 0; fi
+  mkdir -p "$D/facts" "$D/pending" "$D/open" "$D/closed" "$D/rejected" || die "cannot create $D"
+  printf '%s\n' "$root" > "$D/project-root"
+  echo "date,event,id,kind,title" > "$D/history.csv"
+  : > "$D/lessons.md"; : > "$D/notes.md"; : > "$D/decisions.md"
+  echo "daily-review: set up for '$project' in $D"
+  echo "Project folder: $root ($([ $isgit = 1 ] && echo "Git repository" || echo "no Git, so facts come from changed files"))"
+  ;;
+
+status)
+  if ! setup_done; then echo "daily-review: '$project' is not set up. Run: dr.sh init"; exit 0; fi
+  need_setup
+  last=never; [ -s "$D/last-review" ] && last=$(when "$(cat "$D/last-review")" '%Y-%m-%d %H:%M UTC')
+  echo "Project: $project ($root)"; echo "Kept in: $D"; echo "Last review: $last"
+  echo "Waiting for the user:"; list pending staged
+  echo "Applied, not yet proven:"; list open approved
+  ;;
+
+note|lesson)
+  need_setup; [ -n "${1:-}" ] || die "say what to record: dr.sh $cmd \"<text>\""
+  echo "$today $(flat "$1")" >> "$D/${cmd}s.md" || die "cannot write $D/${cmd}s.md"
+  echo "daily-review: $cmd recorded"
+  ;;
+
+decision)
+  need_setup; [ -n "${1:-}" ] && [ -n "${2:-}" ] || die "say what was decided and why: dr.sh decision \"<what>\" \"<why>\""
+  echo "$today $(flat "$1"). Why: $(flat "$2")" >> "$D/decisions.md" || die "cannot write $D/decisions.md"
+  echo "daily-review: decision recorded in $D/decisions.md"
+  ;;
+
+collect)
+  need_setup
+  since=$((now - 86400)); first=1
+  if [ -s "$D/last-review" ]; then since=$(cat "$D/last-review"); first=0; fi
+  case "$since" in ''|*[!0-9]*) since=$((now - 86400)); first=1 ;; esac
+  iso=$(when "$since" '%Y-%m-%dT%H:%M:%SZ'); day=$(when "$since" '%Y-%m-%d')
+  out="$D/facts/$today.md"
+  {
+    echo "# Facts for $project, $(when "$since" '%Y-%m-%d %H:%M') to $(when "$now" '%Y-%m-%d %H:%M') UTC"
+    [ "$first" = 0 ] || echo "First review here: the period is the last 24 hours."
+    echo; echo "## Applied changes not yet proven (check these first)"; list open approved
+    echo; echo "## Changes waiting for the user"; list pending staged
+    echo; echo "## Notes recorded during work"
+    awk -v d="$day" '$1 >= d' "$D/notes.md" | sed 's/^/- /' | tail -40 | grep . || echo "- none"
+    echo; echo "## Earlier lessons (a lesson seen on two days is a candidate for a skill or a rule)"
+    tail -20 "$D/lessons.md" | sed 's/^/- /' | grep . || echo "- none"
+
+    if [ "$isgit" = 1 ]; then
+      echo; echo "## Git"
+      n=$(git -C "$root" rev-list --count --since="$iso" HEAD 2>/dev/null || echo 0)
+      echo "Commits: $n. Uncommitted files: $(git -C "$root" status --porcelain 2>/dev/null | wc -l | tr -d ' '). Branch: $(git -C "$root" rev-parse --abbrev-ref HEAD 2>/dev/null)."
+      if [ "$n" != 0 ]; then
+        echo "Reverts and fixes among them: $(git -C "$root" log --since="$iso" --pretty=%s 2>/dev/null | grep -ciE '^(revert|fix|hotfix)')."
+        git -C "$root" log --since="$iso" --date=format:'%m-%d %H:%M' --pretty='- %h %ad %s' -40 2>/dev/null
+        echo "Files changed most often:"
+        git -C "$root" log --since="$iso" --name-only --pretty=format: 2>/dev/null | grep . | sort | uniq -c | sort -rn | head -10 | sed 's/^ */- /'
+      fi
+      url=$(git -C "$root" remote get-url origin 2>/dev/null)
+      case "$url" in *github.com*)
+        echo; echo "## GitHub"
+        if ! command -v gh > /dev/null 2>&1; then echo "Not read: the gh tool is not installed."
+        else
+          prs=$(cd "$root" && GH_PROMPT_DISABLED=1 gh pr list --state merged --limit 30 --json number,title,mergedAt --jq ".[] | select(.mergedAt >= \"$iso\") | \"- #\(.number) \(.title)\"" 2>/dev/null) || prs=FAILED
+          if [ "$prs" = FAILED ]; then echo "Not read: gh could not list pull requests (not signed in, or no access)."
+          else
+            echo "Merged pull requests:"; printf '%s\n' "${prs:-- none}"
+            runs=$(cd "$root" && GH_PROMPT_DISABLED=1 gh run list --limit 60 --json conclusion,workflowName,headBranch,createdAt --jq ".[] | select(.createdAt >= \"$iso\") | \"\(.conclusion) \(.workflowName) on \(.headBranch)\"" 2>/dev/null) || runs=
+            total=$(grep -c . <<< "$runs"); failed=$(grep -c '^failure ' <<< "$runs")
+            echo "CI runs: $total, failed: $failed."
+            [ "$failed" = 0 ] || grep '^failure ' <<< "$runs" | sort | uniq -c | sed 's/^ */- /' | head -10
+          fi
+        fi ;;
+      esac
+    else
+      echo; echo "## Files changed (this folder has no Git)"
+      if [ "$first" = 0 ] && [ -f "$D/last-review" ]; then files=$(cd "$root" && find . -type f -newer "$D/last-review" -not -path '*/.*' -not -path '*/node_modules/*' 2>/dev/null)
+      else files=$(cd "$root" && find . -type f -mtime -1 -not -path '*/.*' -not -path '*/node_modules/*' 2>/dev/null); fi
+      echo "Count: $(grep -c . <<< "$files")."
+      grep . <<< "$files" | head -40 | sed 's/^/- /'
+    fi
+
+    echo; echo "## Good practice in this project"
+    has() { # the first of the names found at the top of the project, else up to two folders down
+      for f in "$@"; do [ -e "$root/$f" ] && { echo "$f"; return 0; }; done
+      for f in "$@"; do
+        case "$f" in */*) continue ;; esac
+        hit=$(cd "$root" && find . -maxdepth 3 -name "$f" -not -path '*/.git/*' -not -path '*/node_modules/*' 2>/dev/null | head -1)
+        [ -z "$hit" ] || { echo "${hit#./}"; return 0; }
+      done; return 1
+    }
+    stale() { # how far a document lags behind the work, where Git can tell
+      [ "$isgit" = 1 ] || return 0
+      c=$(git -C "$root" log -1 --format=%H -- "$1" 2>/dev/null); [ -n "$c" ] || { echo " (not committed)"; return 0; }
+      echo " (last changed $(( (now - $(git -C "$root" log -1 --format=%ct "$c")) / 86400 )) days ago, $(git -C "$root" rev-list --count "$c..HEAD" 2>/dev/null) commits since)"
+    }
+    f=$(has README.md README README.txt readme.md) && echo "- What the project is: $f$(stale "$f")" || echo "- What the project is: MISSING (no README)"
+    f=$(has AGENTS.md CLAUDE.md .claude/CLAUDE.md) && echo "- Instructions for AI sessions: $f$(stale "$f")" || echo "- Instructions for AI sessions: MISSING (no AGENTS.md or CLAUDE.md)"
+    f=$(has CHANGELOG.md CHANGES.md HISTORY.md) && echo "- Change notes: $f$(stale "$f")" || echo "- Change notes: none"
+    f=$(has tests test spec __tests__) && echo "- Tests: $f" || echo "- Tests: no tests folder found"
+    f=$(has .github/workflows .gitlab-ci.yml .circleci) && echo "- Automatic checks: $f" || echo "- Automatic checks: none found"
+    [ "$isgit" = 1 ] || echo "- History: NO GIT, so nothing here can be undone or compared"
+    echo "- Decisions recorded: $(grep -c . "$D/decisions.md" 2>/dev/null) in all, in this period:"
+    awk -v d="$day" '$1 >= d' "$D/decisions.md" 2>/dev/null | sed 's/^/  - /' | tail -20 | grep . || echo "  - none"
+
+    cx=${CODEX_HANDOFF_HOME:-$HOME/codex-handoff}
+    if ls "$cx"/runs-log*.csv > /dev/null 2>&1; then
+      echo; echo "## Codex hand-off runs (all projects on this computer share this record)"
+      cat "$cx"/runs-log*.csv 2>/dev/null | tr -d '\r' | awk -F, -v s="${iso%:*}" '
+        $1 >= s && $1 ~ /^[0-9]/ { n++; min += $7; if ($8 != 0) bad++; t[$2]++; if ($3 ~ /-[0-9]+[a-z]?$/) { r = $3; sub(/.*-/, "", r); if (r + 0 > top[$2] + 0) top[$2] = r + 0 } }
+        END { printf "Runs: %d. Minutes: %d. Ended with an error: %d.\n", n, min, bad; for (k in t) printf "- %s: %d runs%s\n", k, t[k], (top[k] >= 4 ? ", reached round " top[k] : "") }' | head -30
+    fi
+
+    echo; echo "## Environment"
+    env_now=$(
+      echo "system: $(uname -s) $(uname -r | cut -d- -f1)"
+      for tool in git gh claude codex node python3; do
+        command -v "$tool" > /dev/null 2>&1 || continue
+        echo "$tool: $("$tool" --version 2>/dev/null | head -1 | tr -d '\r')"
+      done
+      if command -v claude > /dev/null 2>&1 && command -v timeout > /dev/null 2>&1; then
+        timeout 20 claude plugin list 2>/dev/null | tr -d '\r' | awk '/^ *> / { name = $2 } /Version:/ && name != "" { print "plugin " name ": " $2; name = "" }' | sort
+      fi
+    )
+    if [ -f "$D/environment.txt" ]; then
+      changed=$(diff "$D/environment.txt" <(printf '%s\n' "$env_now") | grep '^[<>]' | sed 's/^</- before:/; s/^>/- now:/')
+      if [ -n "$changed" ]; then echo "Changed since the last review:"; printf '%s\n' "$changed"; else echo "No change in tools or plugin versions since the last review."; fi
+    else echo "First record of the tools and plugin versions:"; printf '%s\n' "$env_now" | grep -v '^plugin ' | sed 's/^/- /'; echo "- Claude Code plugins recorded: $(grep -c '^plugin ' <<< "$env_now")"; fi
+    printf '%s\n' "$env_now" > "$D/environment.new"
+  } > "$out" 2>/dev/null || die "cannot write $out"
+  cat "$out"; echo; echo "Saved: $out"
+  ;;
+
+propose)
+  need_setup
+  kind=${1:-}; title=${2:-}; [ $# -ge 2 ] || die "usage: dr.sh propose <kind> \"<title>\" [file...]"
+  shift 2
+  case "$kind" in check|default|skill|rule|other) ;; *) die "kind must be one of: check, default, skill, rule, other" ;; esac
+  [ -n "$title" ] || die "the change needs a title"
+  if [ -z "${DAILY_REVIEW_MORE:-}" ]; then
+    for c in "$D"/pending/"${today//-/}"-*/ "$D"/open/"${today//-/}"-*/ "$D"/rejected/"${today//-/}"-*/; do
+      [ -d "$c" ] && die "today already has a change ($(basename "$c")). One change a day. If the user asked for another, set DAILY_REVIEW_MORE=1."
+    done
+  fi
+  for f in "$@"; do  # every target is checked before anything is created
+    case "$f" in /*|?:*) abs=$f ;; *) abs="$root/$f" ;; esac
+    case "$abs" in "$home"/*) die "$f is inside daily-review's own folder" ;; esac
+    [ ! -d "$abs" ] || die "$f is a folder. Name the files."
+  done
+  n=1; while ls -d "$D"/*/"${today//-/}-$n" > /dev/null 2>&1; do n=$((n + 1)); done
+  id="${today//-/}-$n"; C="$D/pending/$id"; mkdir -p "$C/base" "$C/new" || die "cannot create $C"
+  printf 'title: %s\nkind: %s\nstaged: %s\n\n## Why\n\n(the lesson behind it, as a rule plus one clause of why)\n\n## What changes\n\n(in plain words)\n\n## How we will know it is in effect\n\n(the fact a later review can check)\n' "$(flat "$title")" "$kind" "$today" > "$C/change.md"
+  i=0; : > "$C/targets"
+  for f in "$@"; do
+    case "$f" in /*|?:*) abs=$f ;; *) abs="$root/$f" ;; esac
+    i=$((i + 1)); printf '%s\t%s\n' "$i" "$abs" >> "$C/targets"
+    if [ -f "$abs" ]; then cp "$abs" "$C/base/$i" && cp "$abs" "$C/new/$i" || die "cannot copy $abs"; else : > "$C/new/$i"; fi
+  done
+  event staged "$id" "$kind" "$title"
+  echo "daily-review: staged $id in $C"
+  echo "Fill in change.md."
+  [ "$i" = 0 ] || { echo "Edit these copies, not the real files:"; while IFS=$'\t' read -r k abs; do echo "  $C/new/$k  ->  $abs"; done < "$C/targets"; }
+  [ "$i" != 0 ] || echo "No file is named, so approving it only marks it approved: the change itself is then done by hand."
+  ;;
+
+pending)
+  need_setup; echo "Waiting for the user:"; list pending staged
+  ;;
+
+diff)
+  need_setup; id=${1:-}
+  if [ -f "$D/pending/$id/change.md" ]; then find_change pending "$id"; else find_change open "$id"; fi
+  cat "$C/change.md"; echo
+  while IFS=$'\t' read -r k abs; do
+    [ -n "$k" ] || continue
+    if [ -f "$C/base/$k" ]; then diff -u --label "$abs (now)" --label "$abs (proposed)" "$C/base/$k" "$C/new/$k" || true
+    else echo "New file: $abs"; sed 's/^/+ /' "$C/new/$k"; fi
+  done < "$C/targets"
+  ;;
+
+approve)
+  need_setup; find_change pending "${1:-}"; id=$1
+  grep -q '^(the lesson behind it' "$C/change.md" && die "change.md of $id still has its placeholder text. Fill it in first."
+  # Nothing is written unless every file can be: a file that changed since it was staged stops the whole change.
+  while IFS=$'\t' read -r k abs; do
+    [ -n "$k" ] || continue
+    if [ -f "$C/base/$k" ]; then
+      [ -f "$abs" ] && cmp -s "$abs" "$C/base/$k" || die "$abs changed since $id was staged, so nothing was applied. Reject it and stage it again from the current file."
+    else [ ! -e "$abs" ] || die "$abs did not exist when $id was staged and exists now, so nothing was applied."; fi
+    [ -s "$C/new/$k" ] || die "the staged copy for $abs is empty. Write it in $C/new/$k first."
+    ! cmp -s "$C/new/$k" "$C/base/$k" 2>/dev/null || die "the staged copy for $abs is the same as the file now. Edit $C/new/$k first."
+  done < "$C/targets"
+  while IFS=$'\t' read -r k abs; do
+    [ -n "$k" ] || continue
+    mkdir -p "$(dirname "$abs")" && cp "$C/new/$k" "$abs" || die "could not write $abs. Files before it in $id were written: check them."
+    echo "written: $abs"
+  done < "$C/targets"
+  printf '\napproved: %s\n' "$today" >> "$C/change.md"
+  mv "$C" "$D/open/$id" || die "cannot move $id to open"
+  event approved "$id" "$(field "$D/open/$id" kind)" "$(field "$D/open/$id" title)"
+  echo "daily-review: $id applied. Nothing was committed. It stays open until a review proves it is in effect: dr.sh close $id done \"<evidence>\""
+  ;;
+
+reject)
+  need_setup; find_change pending "${1:-}"; id=$1
+  printf '\nrejected: %s %s\n' "$today" "$(flat "${2:-}")" >> "$C/change.md"
+  mv "$C" "$D/rejected/$id" || die "cannot move $id"
+  event rejected "$id" "$(field "$D/rejected/$id" kind)" "$(field "$D/rejected/$id" title)"
+  echo "daily-review: $id rejected. Nothing was changed."
+  ;;
+
+close)
+  need_setup; find_change open "${1:-}"; id=$1; how=${2:-}
+  case "$how" in done|dropped) ;; *) die "usage: dr.sh close <id> done|dropped \"<evidence>\"" ;; esac
+  [ -n "${3:-}" ] || die "say what shows it: dr.sh close $id $how \"<evidence>\""
+  printf '\n%s: %s %s\n' "$how" "$today" "$(flat "$3")" >> "$C/change.md"
+  mv "$C" "$D/closed/$id" || die "cannot move $id"
+  event "$how" "$id" "$(field "$D/closed/$id" kind)" "$(field "$D/closed/$id" title)"
+  echo "daily-review: $id closed as $how."
+  ;;
+
+record)
+  need_setup
+  case "${1:-}" in ''|*[!0-9]*) die "usage: dr.sh record <lessons kept> <id|none>" ;; esac
+  [ -n "${2:-}" ] || die "usage: dr.sh record <lessons kept> <id|none>"
+  event review "$2" "$1" "lessons kept"
+  echo "$now" > "$D/last-review"
+  [ ! -f "$D/environment.new" ] || mv "$D/environment.new" "$D/environment.txt"
+  echo "daily-review: review of $today recorded."
+  ;;
+
+weekly)
+  need_setup
+  from=$(when $((now - 7 * 86400)) '%Y-%m-%d')
+  echo "# The last seven days for $project (since $from)"
+  tr -d '\r' < "$D/history.csv" | awk -F, -v d="$from" 'NR > 1 && substr($1, 1, 10) >= d { n[$2]++; if ($2 == "review") { l += $4; if ($3 == "none") q++ } }
+    END { printf "Reviews: %d (%d with no change proposed). Lessons kept: %d.\nChanges staged: %d. Approved: %d. Rejected: %d. Proven and closed: %d. Dropped: %d.\n", n["review"], q, l, n["staged"], n["approved"], n["rejected"], n["done"], n["dropped"] }'
+  echo; echo "Waiting for the user:"; list pending staged
+  echo; echo "Applied, not yet proven:"; list open approved
+  echo; echo "Decisions of these days:"; awk -v d="$from" '$1 >= d' "$D/decisions.md" 2>/dev/null | sed 's/^/- /' | grep . || echo "- none"
+  echo; echo "Lessons of these days:"; awk -v d="$from" '$1 >= d' "$D/lessons.md" | sed 's/^/- /' | grep . || echo "- none"
+  ;;
+
+*) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$cmd" ] || [ "$cmd" = help ] || exit 2 ;;
+esac

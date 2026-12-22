@@ -1,0 +1,89 @@
+---
+name: daily-review
+description: Use to review a project once a day and improve it - when the user asks for a daily review, a retrospective, "what did we learn", "improve this project" or a weekly roll-up; when a scheduled task runs the review; when the user says yes or no to a proposed change; and, in a project where daily-review is set up, when the user corrects your approach, you find the working way after a dead end, or a decision is made, so that it gets recorded. Works in any folder, with or without Git, for code and for other work.
+---
+
+# Daily review
+
+Once a day: read what happened, learn from it, and propose one change that makes the project or its setup better. The user approves every change. The goal is that a lesson turns into something lasting (a check, a default, a skill, a rule, a document) and is not lost when the session ends.
+
+All records and the approval gate are in one script, `dr.sh`, in this skill's folder. Run it with Bash (Git Bash on Windows) from inside the project:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/skills/daily-review/dr.sh" <command>
+```
+
+`dr.sh` with no command lists the commands. Records are kept outside the project, in `~/daily-review/<project>` (`dr.sh status` shows where).
+
+## Rules that always hold
+
+1. **You propose, the user decides.** Run `dr.sh approve` only after the user said yes to that change in this conversation. A scheduled or unattended run never approves anything.
+2. **Before approval, write only in daily-review's own folder.** Stage every change with `dr.sh propose` and edit the staged copies. Do not edit the project, a settings file or a skill directly as part of a review.
+3. **One change a day.** A small change that gets done beats three that wait. The script refuses a second one unless the user asks for it.
+4. **Work from records, not from memory.** Every lesson points at a fact in the collected facts, a note, or something the user said. If the records do not show it, do not claim it.
+5. **Lessons, not logs.** A lesson is a general rule plus one clause of why. No story of the incident, no dates, no names, no pull request numbers.
+6. **A change is done when it is proven in effect**, not when it is applied. Close it only with evidence a later reader could check.
+7. **Stay in this project.** A lesson about another project goes into the report for the user. Never change another project.
+8. **Nothing private in the records**: no secrets, tokens, or personal details.
+
+## The daily review
+
+Run the steps in order. Keep it short: read the collected facts, and open a file or a log only when a fact needs it.
+
+1. **Collect.** `dr.sh collect`. If the project is not set up, run `dr.sh init` first. The output is everything the review needs: open changes, notes recorded during work, earlier lessons, Git and GitHub activity, good practice, Codex hand-off runs where they exist, and what changed in the tools and plugins.
+2. **Check open changes first.** For each applied change that is not yet proven, look for the evidence its `change.md` names. Proven: `dr.sh close <id> done "<evidence>"`. Given up, or older than 7 days with no proof: `dr.sh close <id> dropped "<why>"`. If one is not in effect, that is today's first lesson.
+3. **Ask four questions against the facts.** What was meant to happen? What happened? Why the difference? What should change?
+4. **Keep at most three lessons.** Record each with `dr.sh lesson "<rule, and why>"`. Prefer a lesson that came up before (the facts list earlier lessons).
+5. **Choose one change** and decide its kind with the ladder below. If nothing is worth a change, propose none.
+6. **Stage it.** `dr.sh propose <kind> "<title>" <file>...`, then fill in the staged `change.md` (why, what changes, how we will know it is in effect) and edit the staged copies of the files. Check it with `dr.sh diff <id>`.
+7. **Record and report.** `dr.sh record <lessons kept> <id or none>`. Then report to the user in under 100 words: what happened in one sentence, the lessons, the proposed change with its id, and one question: approve or reject. A day with no activity gets one line and no change.
+
+## The ladder: which kind of change
+
+Take the highest rung that fits. A higher rung works without anyone having to remember it.
+
+| Kind | What it is | Use when |
+| --- | --- | --- |
+| `check` | A test, a CI step, a hook or a script that fails when the mistake comes back | the mistake can be detected by a machine |
+| `default` | A setting, a script default or a tool version, in the project or in the setup around it | the right behaviour can be made the automatic one |
+| `skill` | A new skill, or a patch to one | a multi-step way of working was found that is worth repeating |
+| `rule` | One line in the project's instructions (`AGENTS.md`, `CLAUDE.md`) or a document | nothing above fits and people or sessions need to know it |
+| `other` | Something done by hand after approval | the change is not a file, such as installing a tool |
+
+If no rung fits, drop the lesson. When a check now enforces something a rule line says, propose removing the rule line.
+
+**A skill is proposed only when** one of these happened, and the lesson has shown up on two different days: a multi-step way of working was worked out that will be needed again; errors or dead ends came before the working way; the user corrected the approach. Patch an existing skill before creating a new one. Put a new project skill in `.claude/skills/<name>/SKILL.md` in the project (add `.agents/skills/<name>/SKILL.md` when the project is also worked on with Codex).
+
+**The setup around the project counts too.** The facts show which tools and plugin versions changed, and what is missing. A change may target a file outside the project, such as a user settings file: name it by its full path in `dr.sh propose`. Say plainly in `change.md` that it affects more than this project.
+
+## Good practice: documents and decisions
+
+The facts have a section on good practice. Use it when choosing the change:
+
+- **Missing** README or instructions for AI sessions (`AGENTS.md` or `CLAUDE.md`): propose a short first version, built from what the records show. This comes before finer lessons.
+- **A document that lags** (many commits since it last changed, and the work touched what it describes): propose the update.
+- **Decisions**: when a decision is made during work, record it at once with `dr.sh decision "<what>" "<why>"`. In the review, if the notes, commits or pull requests show a decision that was not recorded, record it. When the project has a decisions document (`docs/decisions.md` or similar), propose adding the new ones to it; when it has none and decisions keep coming, propose creating one.
+- **No tests, no automatic checks, no Git**: say so once, as a proposed change when it is the most useful thing that day. Do not repeat it daily after a rejection.
+
+## During ordinary work
+
+In a project where daily-review is set up, a line at the start of the session says so. Then, as part of normal work and without making a point of it:
+
+- The user corrects your approach, or you find the working way after a dead end: `dr.sh note "<what, and why>"`.
+- A decision is made: `dr.sh decision "<what>" "<why>"`.
+
+These one-line records are what the next review learns from.
+
+## When the user answers
+
+- Yes: `dr.sh approve <id>`. It refuses if a file changed since staging; then stage it again from the current file. It writes the files and commits nothing: say which files were written, and commit only if the user asks. For kind `other`, do the change now, with the user.
+- No: `dr.sh reject <id> "<why>"`. Do not propose the same change again unless new facts appear.
+- "Show me": `dr.sh diff <id>`.
+
+## The weekly roll-up
+
+`dr.sh weekly` gives the numbers for the last seven days. Add, in under 150 words: whether more changes were closed than created, the lessons that repeated, rules that a check now makes unnecessary, and anything applied but still not proven. If the same lesson keeps repeating without a change that sticks, say so plainly.
+
+## Setting up and scheduling
+
+`/daily-review:setup` sets a project up and offers a daily schedule. The review runs once per project per day. On a computer with several projects, each project has its own records and its own schedule.
