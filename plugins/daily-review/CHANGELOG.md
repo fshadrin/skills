@@ -9,7 +9,7 @@ Fixes from the first run on a real computer with five projects.
 - Collecting facts is much faster where many projects share one computer: the session reader now skips another project's lines before it parses them. On a 165 MB test set the read went from 26 seconds to under 1.
 - Messages a person sends through a project thread are counted as theirs, so a correction given that way is seen.
 - Commits on every local branch are counted, not only the checked-out one, and the branches with new commits are listed.
-- Plugin versions are recorded whatever marker `claude plugin list` prints before a plugin's name.
+- Plugin versions are recorded whatever marker `claude plugin list` prints before a plugin's name. They are now recorded on macOS too, which has no `timeout` command.
 
 ## 0.1.0 (2026-12-22)
 

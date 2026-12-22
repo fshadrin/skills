@@ -219,10 +219,12 @@ collect)
         command -v "$tool" > /dev/null 2>&1 || continue
         echo "$tool: $("$tool" --version 2>/dev/null | head -1 | tr -d '\r')"
       done
-      if command -v claude > /dev/null 2>&1 && command -v timeout > /dev/null 2>&1; then
+      if command -v claude > /dev/null 2>&1; then
+        # macOS has no timeout command: Perl's alarm stops a hung call there.
+        limit() { if command -v timeout > /dev/null 2>&1; then timeout "$@"; else perl -e 'alarm shift; exec @ARGV' "$@"; fi; }
         # The marker before a plugin's name differs between systems, so the name is taken as the last word of
         # a line that holds name@catalog and no colon.
-        timeout 30 claude plugin list 2>/dev/null | tr -d '\r' | awk '!/:/ && $NF ~ /^[^@ ]+@[^@ ]+$/ { name = $NF } /Version:/ && name != "" { print "plugin " name ": " $2; name = "" }' | sort
+        limit 30 claude plugin list 2>/dev/null | tr -d '\r' | awk '!/:/ && $NF ~ /^[^@ ]+@[^@ ]+$/ { name = $NF } /Version:/ && name != "" { print "plugin " name ": " $2; name = "" }' | sort
       fi
     )
     if [ -f "$D/environment.txt" ]; then
