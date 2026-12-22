@@ -5,6 +5,7 @@ Reusable skills for Claude Code and Codex, by [fshadrin](https://github.com/fsha
 | Skill | What it does |
 | --- | --- |
 | [codex-handoff](plugins/codex-handoff/README.md) | Claude briefs. Codex builds. Claude checks the work. |
+| [daily-review](plugins/daily-review/README.md) | A daily review of any project: lessons, decisions and one proposed change a day. You approve every change. |
 
 ## Install
 
@@ -13,6 +14,7 @@ In Claude Code:
 ```
 /plugin marketplace add fshadrin/skills
 /plugin install codex-handoff@fshadrin-skills
+/plugin install daily-review@fshadrin-skills
 ```
 
 Or ask your AI: "Read the README of the skill at https://github.com/fshadrin/skills/tree/main/plugins/<name> and set it up for me."

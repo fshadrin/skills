@@ -1,0 +1,146 @@
+# daily-review
+
+A daily review that makes any project, and the setup around it, a little better each day.
+
+Once a day Claude reads what happened, keeps the lessons and the decisions, and proposes **one change**. You say yes or no. Nothing is changed without your yes.
+
+It works in any folder: a code repository, a folder of documents, with or without Git.
+
+## Why
+
+Most lessons are lost when a session ends. The same mistake comes back a week later, the README drifts away from the code, and nobody remembers why a decision was made. A review that runs every day, works from records and always follows up on its own changes fixes that in small steps.
+
+## What a day looks like
+
+1. **Collect.** A script gathers the facts since the last review. No AI runs in this step.
+2. **Follow up.** Changes applied earlier are checked first: are they really in effect?
+3. **Learn.** Four questions against the facts: what was meant to happen, what happened, why the difference, what should change. At most three lessons are kept.
+4. **Propose.** One change is staged as a diff. The most lasting form that fits is chosen:
+
+   | Form | Example |
+   | --- | --- |
+   | A check | A test or CI step that fails when the mistake comes back |
+   | A default | A setting or a tool version, in the project or in your setup |
+   | A skill | A way of working that was hard to find and will be needed again |
+   | A rule | One line in `AGENTS.md` or `CLAUDE.md` |
+
+5. **Report.** Under 100 words, with one question: approve or reject.
+
+A quiet day gets one line.
+
+## What it reads
+
+| Source | When |
+| --- | --- |
+| Commits, changed files, reverts and fixes | The folder is a Git repository |
+| Files changed since the last review | The folder has no Git |
+| Merged pull requests and failed CI runs | The repository is on GitHub and the `gh` tool is signed in |
+| Claude Code's own session records: commands that failed more than once, interruptions, actions you refused, and what you said when you corrected Claude | Claude Code keeps records on this computer (it does by default) and Perl is installed |
+| Notes and decisions recorded during work | Always |
+| Ideas kept from earlier days, and changes proven in your other projects | Always |
+| Good practice: README, instructions for AI sessions, change notes, tests, automatic checks, and how far each document lags behind the work | Always |
+| Tool and plugin versions, and what changed in them | Always |
+| Codex runs | [codex-handoff](../codex-handoff/README.md) is used on this computer |
+
+## Does it work? The weekly numbers
+
+`/daily-review:weekly` compares the last seven days with the seven before:
+
+- the share of fixes and reverts among commits
+- failed CI runs
+- failed tool calls in sessions
+- how often you had to stop or correct Claude
+- basic documents that are missing
+
+If the numbers do not improve, the roll-up says so.
+
+## Lessons travel between projects
+
+When a change is proven in one project, it is offered to your other projects on the same computer at their next review. Each project still decides for itself, and you still approve.
+
+## Decisions and notes
+
+During normal work, Claude records two things in one line each, at the moment they happen:
+
+- a **decision**, with its reason
+- a **note**, when you correct its approach or it finds the working way after a dead end
+
+The next review learns from these. Decisions are also listed in the weekly roll-up, and the review proposes adding them to the project's own decisions document.
+
+## Install
+
+In Claude Code:
+
+```
+/plugin marketplace add fshadrin/skills
+/plugin install daily-review@fshadrin-skills
+```
+
+Then, in each project you want reviewed:
+
+```
+/daily-review:setup
+```
+
+It sets the project up and offers a daily schedule.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `/daily-review:setup` | Set this project up and offer a daily schedule |
+| `/daily-review:review` | Run today's review now |
+| `/daily-review:pending` | Show the changes that wait for your answer |
+| `/daily-review:approve` | Apply a proposed change |
+| `/daily-review:reject` | Drop a proposed change |
+| `/daily-review:undo` | Take an applied change back |
+| `/daily-review:weekly` | The last seven days in numbers, with what repeated |
+
+You can also just answer in words: "yes, apply it", "no", "show me the diff".
+
+## Safety
+
+- **Nothing changes without your yes.** A proposed change is a copy in the plugin's own folder until you approve it. A scheduled run never approves.
+- **One change a day.**
+- **Checked before it is applied.** If a file changed since the change was staged, nothing is written.
+- **Every applied change can be taken back** with one command, as long as the files were not edited since.
+- **Session records are read on your computer only.** Counts and short excerpts go into the facts file in `~/daily-review`. Nothing is sent anywhere by the script.
+- **Nothing is committed for you.** Approved files are written to disk; committing is yours.
+- **Records stay out of your repository.** They are kept in `~/daily-review/<project>`. Set `DAILY_REVIEW_HOME` to keep them elsewhere.
+- **A change is closed only when it is proven in effect**, with the evidence written down. A change with no proof after seven days is dropped.
+- **One project at a time.** A review never changes another project.
+
+## Where things are kept
+
+```
+~/daily-review/<project>/
+  facts/<date>.md     the collected facts of each review
+  pending/<id>/       proposed changes that wait for you
+  open/<id>/          applied, not yet proven
+  closed/<id>/        proven, or dropped
+  rejected/<id>/      rejected by you
+  lessons.md          one line per lesson
+  decisions.md        one line per decision, with its reason
+  notes.md            corrections and dead ends recorded during work
+  ideas.md            lessons that wait for their turn
+  history.csv         every review and every change, for the weekly numbers
+  metrics.csv         one line of numbers per review, for the weekly comparison
+~/daily-review/_shared/proven.md   changes proven in any project
+```
+
+Two projects whose folders have the same name need `DAILY_REVIEW_PROJECT` set to a different name for one of them.
+
+## Limits
+
+- A scheduled task on your computer runs only while the Claude desktop app is open and the computer is awake. A missed run is caught up once.
+- An unattended run may stop at a permission prompt the first time, because the records are outside the project folder. Allow it once.
+- The plugin cannot create the schedule by itself: Claude Code plugins cannot ship one. `/daily-review:setup` creates it with you.
+- It does not measure what a review costs in Claude usage.
+- How well a review reads a folder of non-code work has had little testing.
+- Deleting a file cannot be staged yet. Such a change is proposed as kind `other` and done by hand after your yes.
+
+## Requirements
+
+Claude Code, and Bash (on Windows: Git Bash, which comes with Git for Windows). Perl, which comes with Git Bash and macOS, is needed to read the session records. Git and the `gh` tool are optional and add more facts.
+
+MIT licensed. See [LICENSE](../../LICENSE).

@@ -3,6 +3,7 @@
   "description": "Fedor's reusable skills for Claude Code and Codex",
   "owner": { "name": "fshadrin", "url": "https://github.com/fshadrin" },
   "plugins": [
-    { "name": "codex-handoff", "source": "./plugins/codex-handoff", "description": "Claude and OpenAI's Codex work as a team on your computer." }
+    { "name": "codex-handoff", "source": "./plugins/codex-handoff", "description": "Claude and OpenAI's Codex work as a team on your computer." },
+    { "name": "daily-review", "source": "./plugins/daily-review", "description": "A daily review that makes any project and its setup a little better each day. You approve every change." }
   ]
 }

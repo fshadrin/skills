@@ -100,3 +100,23 @@ jobs:
           [ "$rc" = 2 ] || { echo "the installed PowerShell hook answered $rc to a Codex run while stopped, not 2"; exit 1; }
           echo '{"tool_name":"PowerShell","tool_input":{"command":"git status"}}' | /bin/bash "$root/hooks/codex-guard.sh"
           echo '{}' | /bin/bash "$root/hooks/session-line.sh" | grep -q 'CODEX IS STOPPED'
+  daily-review:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-latest, windows-latest]
+    name: daily-review (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: plugins/daily-review
+    steps:
+      - uses: actions/checkout@v7
+      - name: Script tests in a throwaway home
+        run: /bin/bash tests/dr-test.sh
+      - name: The plugin is valid
+        if: runner.os == 'Linux'
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          claude plugin validate .

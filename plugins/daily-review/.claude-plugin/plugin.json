@@ -1,0 +1,18 @@
+{
+  "name": "daily-review",
+  "version": "0.1.0",
+  "description": "A daily review that makes any project and its setup a little better each day: it reads what happened, keeps the lessons and decisions, and proposes one change you approve.",
+  "author": {
+    "name": "fshadrin",
+    "url": "https://github.com/fshadrin"
+  },
+  "homepage": "https://github.com/fshadrin/skills/tree/main/plugins/daily-review",
+  "repository": "https://github.com/fshadrin/skills",
+  "license": "MIT",
+  "keywords": [
+    "retrospective",
+    "self-improvement",
+    "decisions",
+    "best-practices"
+  ]
+}
