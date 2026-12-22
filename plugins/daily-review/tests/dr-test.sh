@@ -13,7 +13,7 @@ t() { want=$1; desc=$2; why=$3; shift 3; out=$("$@" 2>&1); got=$?; n=$((n + 1))
   { [ "$want" = ok ] && [ "$got" = 0 ] || { [ "$want" = no ] && [ "$got" = 2 ]; }; } && grep -qF -- "$why" <<< "$out" || { echo "FAIL: $desc -> $got $out"; fail=1; }; }
 is() { n=$((n + 1)); [ "$2" = "$3" ] || { echo "FAIL: $1 -> '$2', not '$3'"; fail=1; }; }
 
-cd "$T/repo one" && git init -q . && git config user.name t && git config user.email t@t
+cd "$T/repo one" && git init -q . && git config user.name t && git config user.email t@t && git config core.autocrlf false  # a checkout must give back the same bytes, on Windows too
 echo "rule one" > RULES.md; git add . && git commit -q -m "first"
 R="$H/repo one"
 t no "a command before set-up" "not set up yet" bash "$DR" collect
