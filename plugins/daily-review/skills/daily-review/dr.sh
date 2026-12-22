@@ -137,14 +137,24 @@ collect)
     commits=0; fixes=0; ciruns=0; cifailed=0
     if [ "$isgit" = 1 ]; then
       echo; echo "## Git"
-      n=$(git -C "$root" rev-list --count --since="$iso" HEAD 2>/dev/null || echo 0); commits=$n
-      echo "Commits: $n. Uncommitted files: $(git -C "$root" status --porcelain 2>/dev/null | wc -l | tr -d ' '). Branch: $(git -C "$root" rev-parse --abbrev-ref HEAD 2>/dev/null)."
+      # Every local branch is counted, not only the checked-out one: work on review branches and in worktrees
+      # is the day's work too.
+      here=$(git -C "$root" rev-list --count --since="$iso" HEAD 2>/dev/null || echo 0)
+      n=$(git -C "$root" rev-list --count --since="$iso" --branches HEAD 2>/dev/null || echo 0); commits=$n
+      echo "Commits: $n on all local branches, $here of them on the checked-out one. Uncommitted files: $(git -C "$root" status --porcelain 2>/dev/null | wc -l | tr -d ' '). Branch: $(git -C "$root" rev-parse --abbrev-ref HEAD 2>/dev/null)."
       if [ "$n" != 0 ]; then
-        fixes=$(git -C "$root" log --since="$iso" --pretty=%s 2>/dev/null | grep -ciE '^(revert|fix|hotfix)')
+        fixes=$(git -C "$root" log --branches HEAD --since="$iso" --pretty=%s 2>/dev/null | grep -ciE '^(revert|fix|hotfix)')
         echo "Reverts and fixes among them: $fixes."
-        git -C "$root" log --since="$iso" --date=format:'%m-%d %H:%M' --pretty='- %h %ad %s' -40 2>/dev/null
+        git -C "$root" log --branches HEAD --since="$iso" --date=format:'%m-%d %H:%M' --pretty='- %h %ad %s' -40 2>/dev/null
+        if [ "$n" != "$here" ]; then
+          echo "Branches with commits in the period:"
+          git -C "$root" for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null | while IFS= read -r br; do
+            k=$(git -C "$root" rev-list --count --since="$iso" "$br" 2>/dev/null || echo 0)
+            [ "$k" = 0 ] || echo "- $br: $k"
+          done | head -15
+        fi
         echo "Files changed most often:"
-        git -C "$root" log --since="$iso" --name-only --pretty=format: 2>/dev/null | grep . | sort | uniq -c | sort -rn | head -10 | sed 's/^ */- /'
+        git -C "$root" log --branches HEAD --since="$iso" --name-only --pretty=format: 2>/dev/null | grep . | sort | uniq -c | sort -rn | head -10 | sed 's/^ */- /'
       fi
       url=$(git -C "$root" remote get-url origin 2>/dev/null)
       case "$url" in *github.com*)
@@ -210,7 +220,9 @@ collect)
         echo "$tool: $("$tool" --version 2>/dev/null | head -1 | tr -d '\r')"
       done
       if command -v claude > /dev/null 2>&1 && command -v timeout > /dev/null 2>&1; then
-        timeout 20 claude plugin list 2>/dev/null | tr -d '\r' | awk '/^ *> / { name = $2 } /Version:/ && name != "" { print "plugin " name ": " $2; name = "" }' | sort
+        # The marker before a plugin's name differs between systems, so the name is taken as the last word of
+        # a line that holds name@catalog and no colon.
+        timeout 30 claude plugin list 2>/dev/null | tr -d '\r' | awk '!/:/ && $NF ~ /^[^@ ]+@[^@ ]+$/ { name = $NF } /Version:/ && name != "" { print "plugin " name ": " $2; name = "" }' | sort
       fi
     )
     if [ -f "$D/environment.txt" ]; then

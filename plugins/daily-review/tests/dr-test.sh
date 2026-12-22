@@ -27,7 +27,7 @@ t ok "a note" "note recorded" bash "$DR" note "the user said: run the tests, bef
 t no "an empty note" "say what to record" bash "$DR" note
 t ok "first collect" "First review here" bash "$DR" collect
 out=$(bash "$DR" collect)
-for want in "Commits: 2." "Reverts and fixes among them: 1." "fix: a thing" "run the tests, before pushing" "First record of the tools" "git: git version"; do
+for want in "Commits: 2 on all local branches, 2 of them on the checked-out one." "Reverts and fixes among them: 1." "fix: a thing" "run the tests, before pushing" "First record of the tools" "git: git version"; do
   n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $out"; fail=1; }; done
 n=$((n + 1)); grep -q "## GitHub" <<< "$out" && { echo "FAIL: GitHub section without a GitHub remote"; fail=1; }
 git remote add origin https://github.com/example/example.git
@@ -42,13 +42,14 @@ say() { printf '{"type":"user","sessionId":"%s","cwd":"%s","timestamp":"%s","mes
 { use s1 "$here" a; res s1 "$here" a "Exit code 1\\nTypeError: x is not a function" true; use s1 "$here" b; res s1 "$here" b "Exit code 1\\nTypeError: again" true
   use s1 "$here" c; res s1 "$here" c "all good" false; say s1 "$here" "[Request interrupted by user]"; say s1 "$here" "use pnpm here, not npm"
   say s1 "$here" "<system-reminder>not typed</system-reminder>"; echo "not json"; say s1 "$here/sub" "thanks"
+  say s1 "$here" "<wake><message from=\\\"human\\\" author=\\\"A\\\">no, relayed words</message><system-note>not typed either</system-note></wake>"
   printf '{"type":"user","sessionId":"s1","cwd":"%s","timestamp":"2020-01-01T00:00:00.000Z","message":{"role":"user","content":"no, long ago"}}\n' "$here"; } > "$S/one.jsonl"
 { use s2 "$here" d; res s2 "$here" d "The user doesn't want to proceed with this tool use." true; } > "$S/two.jsonl"
 { use s3 "$T/elsewhere" e; res s3 "$T/elsewhere" e "Exit code 9" true; say s3 "$T/elsewhere" "no, wrong project"; } > "$HOME/.claude/projects/other/three.jsonl"
 out=$(bash "$DR" collect)
-for want in "Sessions: 2. Messages typed by the user: 2. Tool calls: 4, failed: 2. Interrupted by the user: 1. Actions the user refused: 1." 'Bash `npm test`: 2 times. Last error: Exit code 1 TypeError: again' "- use pnpm here, not npm"; do
+for want in "Sessions: 2. Messages typed by the user: 3. Tool calls: 4, failed: 2. Interrupted by the user: 1. Actions the user refused: 1." 'Bash `npm test`: 2 times. Last error: Exit code 1 TypeError: again' "- use pnpm here, not npm" "- no, relayed words"; do
   n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $(sed -n '/Claude Code sessions/,/^## Git/p' <<< "$out")"; fail=1; }; done
-for unwanted in "long ago" "wrong project" "not typed"; do n=$((n + 1)); ! grep -qF -- "$unwanted" <<< "$out" || { echo "FAIL: collect shows '$unwanted'"; fail=1; }; done
+for unwanted in "long ago" "wrong project" "not typed" "<wake>"; do n=$((n + 1)); ! grep -qF -- "$unwanted" <<< "$out" || { echo "FAIL: collect shows '$unwanted'"; fail=1; }; done
 
 t ok "an idea" "idea kept" bash "$DR" idea "Check the lock file in CI"
 t ok "collect lists the idea" "1. $(date -u +%Y-%m-%d) Check the lock file in CI" bash "$DR" collect
@@ -136,6 +137,15 @@ printf 'date,task,run,mode,effort,model,minutes,exit\n2020-01-01T00:00Z,old,buil
 printf 'date,task,run,mode,effort,model,minutes,exit\n%s,alpha,review-2,read,high,m,3,1\n' "$stamp" > "$CODEX_HANDOFF_HOME/runs-log-before-x.csv"
 cd "$T/plain"; out=$(bash "$DR" collect)
 for want in "Runs: 2. Minutes: 15. Ended with an error: 1." "alpha: 2 runs, reached round 5"; do n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $out"; fail=1; }; done
+
+# Work on another branch counts, and plugin versions are read whatever marker stands before the name.
+cd "$T/repo one"; cur=$(git rev-parse --abbrev-ref HEAD); before=$(bash "$DR" collect | sed -n 's/^Commits: \([0-9]*\) on all.*/\1/p')
+git checkout -q -b side; git commit -q --allow-empty -m "side work"; git checkout -q "$cur"
+printf '#!/bin/sh\n[ "$1 $2" = "plugin list" ] || exit 1\nprintf "Installed plugins:\\n\\n  \\342\\235\\257 demo@cat\\n    Version: 1.2.3\\n    Scope: user\\n\\n  > other@cat\\n    Version: 0.4.0\\n"\n' > "$T/bin/claude"
+out=$(bash "$DR" collect)
+for want in "Commits: $((before + 1)) on all local branches, $before of them on the checked-out one." "- side: " "plugin demo@cat: 1.2.3" "plugin other@cat: 0.4.0"; do
+  n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $out"; fail=1; }; done
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"
 
 # The session line: silent where the project is not set up, one line where it is.
 HOOK="$(dirname "$DR")/../../hooks/session-line.sh"
