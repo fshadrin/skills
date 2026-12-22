@@ -28,6 +28,11 @@ for my $f (sort @records) {
   open my $h, '<', $f or next; $files++; my $stopped = 0;
   while (my $l = <$h>) {
     next unless $l =~ /"type":"(?:user|assistant)"/;
+    # Cheap test before the costly decode: most lines belong to other projects, so skip a line none of whose
+    # "cwd" values is in this project.
+    my $here = 0;
+    while ($l =~ /"cwd":"((?:[^"\\]|\\.)*)"/g) { my $c = $1; $c =~ s/\\(.)/$1/g; if (mine($c)) { $here = 1; last } }
+    next unless $here;
     my $e = eval { $json->decode($l) } or next;
     next unless ref $e eq 'HASH' && mine($e->{cwd}) && ($e->{timestamp} // '') ge $since && !$e->{isSidechain};
     my $c = $e->{message}{content}; $sess{$e->{sessionId} // $f} = 1;
@@ -51,10 +56,18 @@ for my $f (sort @records) {
     $said = $c unless ref $c;
     next if $e->{isMeta} || $said eq '';
     if ($said =~ /\[Request interrupted by user/) { $stops++; $stopped = 1; next }
-    next if $said =~ /^\s*</;   # added by the app, not typed
-    $typed++;
-    if ($stopped || $said =~ /^\s*(?:no[,. !]|nope|don't|do not|stop|wrong|that's not|that is not|not what|why did you|i (?:said|told you)|instead)/i) { push @fix, line($said, 160) }
-    $stopped = 0;
+    my @typed = ($said);
+    if ($said =~ /^\s*</) {   # added by the app, not typed: but it may carry a person's message, passed on from a project thread
+      @typed = ();
+      push @typed, $1 while $said =~ /<message\b[^>]*\bfrom="human"[^>]*>(.*?)<\/message>/gs;
+      push @typed, $1 while $said =~ /<cited\b[^>]*\bauthor="user"[^>]*>(.*?)<\/cited>/gs;
+      next unless @typed;
+    }
+    for my $t (@typed) {
+      $typed++;
+      if ($stopped || $t =~ /^\s*(?:no[,. !]|nope|don't|do not|stop|wrong|that's not|that is not|not what|why did you|i (?:said|told you)|instead)/i) { push @fix, line($t, 160) }
+      $stopped = 0;
+    }
   }
 }
 my $n = keys %sess;
