@@ -30,11 +30,11 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/daily-review/dr.sh" <command>
 
 Run the steps in order. Keep it short: read the collected facts, and open a file or a log only when a fact needs it.
 
-1. **Collect.** `dr.sh collect`. If the project is not set up, run `dr.sh init` first. The output is everything the review needs: open changes, notes recorded during work, earlier lessons, Git and GitHub activity, good practice, Codex hand-off runs where they exist, and what changed in the tools and plugins.
+1. **Collect.** `dr.sh collect`. If the project is not set up, run `dr.sh init` first. The output is everything the review needs: open changes, notes recorded during work, earlier lessons, ideas kept from earlier days, what was proven in other projects, what went wrong in Claude Code sessions (failed commands, interruptions, the user's corrections), Git and GitHub activity, good practice, Codex hand-off runs where they exist, and what changed in the tools and plugins.
 2. **Check open changes first.** For each applied change that is not yet proven, look for the evidence its `change.md` names. Proven: `dr.sh close <id> done "<evidence>"`. Given up, or older than 7 days with no proof: `dr.sh close <id> dropped "<why>"`. If one is not in effect, that is today's first lesson.
 3. **Ask four questions against the facts.** What was meant to happen? What happened? Why the difference? What should change?
 4. **Keep at most three lessons.** Record each with `dr.sh lesson "<rule, and why>"`. Prefer a lesson that came up before (the facts list earlier lessons).
-5. **Choose one change** and decide its kind with the ladder below. If nothing is worth a change, propose none.
+5. **Choose one change** and decide its kind with the ladder below. Keep each lesson that deserves a change but did not get today's with `dr.sh idea "<text>"`. On a day with no new lesson, take the change from the ideas list, or from what was proven in another project when it applies here, and take the idea off with `dr.sh idea drop <number>`. If nothing is worth a change, propose none.
 6. **Stage it.** `dr.sh propose <kind> "<title>" <file>...`, then fill in the staged `change.md` (why, what changes, how we will know it is in effect) and edit the staged copies of the files. Check it with `dr.sh diff <id>`.
 7. **Record and report.** `dr.sh record <lessons kept> <id or none>`. Then report to the user in under 100 words: what happened in one sentence, the lessons, the proposed change with its id, and one question: approve or reject. A day with no activity gets one line and no change.
 
@@ -53,6 +53,8 @@ Take the highest rung that fits. A higher rung works without anyone having to re
 If no rung fits, drop the lesson. When a check now enforces something a rule line says, propose removing the rule line.
 
 **A skill is proposed only when** one of these happened, and the lesson has shown up on two different days: a multi-step way of working was worked out that will be needed again; errors or dead ends came before the working way; the user corrected the approach. Patch an existing skill before creating a new one. Put a new project skill in `.claude/skills/<name>/SKILL.md` in the project (add `.agents/skills/<name>/SKILL.md` when the project is also worked on with Codex).
+
+**What the sessions show is the strongest signal.** A command that failed more than once points at a missing default or a missing line in the instructions (the right command, the right tool). Something the user said after stopping or correcting Claude is a rule the project does not state yet: turn it into the highest rung that fits. Quote the user's words in `change.md` only as far as needed.
 
 **The setup around the project counts too.** The facts show which tools and plugin versions changed, and what is missing. A change may target a file outside the project, such as a user settings file: name it by its full path in `dr.sh propose`. Say plainly in `change.md` that it affects more than this project.
 
@@ -78,11 +80,12 @@ These one-line records are what the next review learns from.
 
 - Yes: `dr.sh approve <id>`. It refuses if a file changed since staging; then stage it again from the current file. It writes the files and commits nothing: say which files were written, and commit only if the user asks. For kind `other`, do the change now, with the user.
 - No: `dr.sh reject <id> "<why>"`. Do not propose the same change again unless new facts appear.
+- "Take it back", for a change already applied: `dr.sh undo <id> "<why>"`. The files return to what they were.
 - "Show me": `dr.sh diff <id>`.
 
 ## The weekly roll-up
 
-`dr.sh weekly` gives the numbers for the last seven days. Add, in under 150 words: whether more changes were closed than created, the lessons that repeated, rules that a check now makes unnecessary, and anything applied but still not proven. If the same lesson keeps repeating without a change that sticks, say so plainly.
+`dr.sh weekly` gives the numbers for the last seven days, with a comparison against the seven days before: the share of fixes among commits, failed CI runs, failed tool calls, and how often the user had to stop or correct Claude. Say plainly whether the project is getting better by these numbers, and do not explain away a number that got worse. Add, in under 150 words: whether more changes were closed than created, the lessons that repeated, rules that a check now makes unnecessary, and anything applied but still not proven. If the same lesson keeps repeating without a change that sticks, say so plainly.
 
 ## Setting up and scheduling
 

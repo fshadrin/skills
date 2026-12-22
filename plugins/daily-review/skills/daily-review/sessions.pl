@@ -1,0 +1,68 @@
+#!/usr/bin/env perl
+# Reads Claude Code's own session records for one project and prints what went wrong in them, as facts for the
+# daily review: failed tool calls, the commands that failed more than once, interruptions, refused actions and the
+# user's corrections. Reads only. Run by dr.sh collect:
+#   perl sessions.pl <projects folder> <since, as 2026-01-31T08:00:00Z> <metrics file> <project folder>...
+# The project folder may be given in more than one spelling (/c/work/app and C:/work/app).
+use strict; use warnings;
+eval { require JSON::PP; 1 } or do { print "Not read: this Perl has no JSON::PP module.\n"; exit 0 };
+my ($dir, $since, $metrics, @roots) = @ARGV;
+sub norm { my $p = lc shift; $p =~ s{\\}{/}g; $p =~ s{^([a-z]):/}{/$1/}; $p =~ s{/+$}{}; $p }
+@roots = map { norm($_) } @roots;
+sub mine { my $c = norm(shift // return 0); for my $r (@roots) { return 1 if $c eq $r || index($c, "$r/") == 0 } 0 }
+sub line { my $t = shift // ''; $t =~ s/\s+/ /g; $t =~ s/^ //; length($t) > $_[0] ? substr($t, 0, $_[0]) . '...' : $t }
+sub text { my $c = shift; return $c unless ref $c; join ' ', map { ref $_ eq 'HASH' ? ($_->{text} // (ref $_->{content} ? text($_->{content}) : $_->{content}) // '') : '' } @$c }
+
+my $json = JSON::PP->new->utf8; my $cut = 0;
+if ($since =~ /^(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)/) { require Time::Local; $cut = Time::Local::timegm($6, $5, $4, $3, $2 - 1, $1) - 86400 }
+my @records;
+if (opendir my $top, $dir) {
+  for my $sub (grep { !/^\./ } readdir $top) {
+    opendir my $d, "$dir/$sub" or next;
+    push @records, map { "$dir/$sub/$_" } grep { /\.jsonl$/ } readdir $d;
+  }
+}
+my (%sess, %call, %fails, %last, @fix); my ($calls, $errors, $stops, $refused, $typed, $files) = (0) x 6;
+for my $f (sort @records) {
+  next if ((stat $f)[9] // 0) < $cut;   # a record last written to before the period holds nothing new
+  open my $h, '<', $f or next; $files++; my $stopped = 0;
+  while (my $l = <$h>) {
+    next unless $l =~ /"type":"(?:user|assistant)"/;
+    my $e = eval { $json->decode($l) } or next;
+    next unless ref $e eq 'HASH' && mine($e->{cwd}) && ($e->{timestamp} // '') ge $since && !$e->{isSidechain};
+    my $c = $e->{message}{content}; $sess{$e->{sessionId} // $f} = 1;
+    if ($e->{type} eq 'assistant') {
+      for my $b (grep { ref $_ eq 'HASH' && ($_->{type} // '') eq 'tool_use' } ref $c ? @$c : ()) {
+        $calls++; my $in = $b->{input} // {}; my $what = $b->{name} // 'tool';
+        if (defined $in->{command}) { my @w = split ' ', $in->{command}; $what .= ' `' . line(join(' ', grep { defined } @w[0, 1]), 40) . '`' }
+        $call{$b->{id} // ''} = $what;
+      }
+      next;
+    }
+    my $said = '';
+    for my $b (ref $c ? @$c : ()) {
+      next unless ref $b eq 'HASH';
+      if (($b->{type} // '') eq 'tool_result') {
+        my $t = text($b->{content});
+        if ($t =~ /doesn't want to (?:proceed|take this action)|was rejected/) { $refused++; $stopped = 1 }
+        elsif ($b->{is_error}) { $errors++; my $k = $call{$b->{tool_use_id} // ''} // 'tool'; $fails{$k}++; $last{$k} = line($t, 140) }
+      } elsif (($b->{type} // '') eq 'text') { $said .= $b->{text} // '' }
+    }
+    $said = $c unless ref $c;
+    next if $e->{isMeta} || $said eq '';
+    if ($said =~ /\[Request interrupted by user/) { $stops++; $stopped = 1; next }
+    next if $said =~ /^\s*</;   # added by the app, not typed
+    $typed++;
+    if ($stopped || $said =~ /^\s*(?:no[,. !]|nope|don't|do not|stop|wrong|that's not|that is not|not what|why did you|i (?:said|told you)|instead)/i) { push @fix, line($said, 160) }
+    $stopped = 0;
+  }
+}
+my $n = keys %sess;
+if (!$n) { print "No session of this project in the period ($files record files looked at).\n" }
+else {
+  printf "Sessions: %d. Messages typed by the user: %d. Tool calls: %d, failed: %d. Interrupted by the user: %d. Actions the user refused: %d.\n", $n, $typed, $calls, $errors, $stops, $refused;
+  my @rep = grep { $fails{$_} > 1 } sort { $fails{$b} <=> $fails{$a} || $a cmp $b } keys %fails;
+  if (@rep) { print "Failed more than once:\n"; printf "- %s: %d times. Last error: %s\n", $_, $fails{$_}, $last{$_} for @rep[0 .. ($#rep > 5 ? 5 : $#rep)] }
+  if (@fix) { print "What the user said after stopping or correcting Claude:\n"; print "- $_\n" for @fix[0 .. ($#fix > 5 ? 5 : $#fix)] }
+}
+if (open my $m, '>', $metrics) { print $m "$calls,$errors,", $stops + $refused + @fix, "\n" }

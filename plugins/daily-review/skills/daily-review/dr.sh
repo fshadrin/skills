@@ -6,12 +6,14 @@
 #        dr.sh note "<text>"                         record a correction or a dead end at the moment it happens
 #        dr.sh decision "<what>" "<why>"             record a decision when it is made
 #        dr.sh lesson "<text>"                       keep a lesson of today's review
+#        dr.sh idea "<text>" | idea drop <number>    keep a lesson that got no change today for a later day, or take one off
 #        dr.sh propose <kind> "<title>" [file...]    stage one change (kind: check, default, skill, rule, other)
 #        dr.sh pending                               list the changes that wait for the user
 #        dr.sh diff <id>                             show a staged change
 #        dr.sh approve <id>                          apply a staged change (only after the user's yes)
 #        dr.sh reject <id> ["<why>"]                 drop a staged change
 #        dr.sh close <id> done|dropped "<evidence>"  finish an applied change once it is proven in effect, or give it up
+#        dr.sh undo <id> "<why>"                     take an applied change back: the files return to what they were
 #        dr.sh record <lessons kept> <id|none>       mark today's review as done
 #        dr.sh weekly                                the last seven days in numbers
 # Where it keeps things: $DAILY_REVIEW_HOME/<project>, by default ~/daily-review/<project>, outside the project so
@@ -20,7 +22,8 @@
 # It writes inside that folder only. The one exception is `approve`, which copies the staged files to their places.
 set -u
 die() { echo "daily-review: $1" >&2; exit 2; }
-flat() { printf '%s' "$1" | tr '\r\n,' '   '; }
+flat() { printf '%s' "$1" | tr '\r\n,' '   '; }   # for a field of a CSV line
+text() { printf '%s' "$1" | tr '\r\n' '  '; }
 when() { date -u -d "@$1" "+$2" 2>/dev/null || date -u -r "$1" "+$2"; }
 now=$(date -u +%s); today=$(date -u +%Y-%m-%d)
 
@@ -28,8 +31,8 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || root=$(pwd -P)
 case "$root" in ?:*) root=$(cd "$root" && pwd) ;; esac
 isgit=0; git -C "$root" rev-parse --git-dir > /dev/null 2>&1 && isgit=1
 project=${DAILY_REVIEW_PROJECT:-$(basename "$root")}
-case "$project" in ''|.|..|*/*|*\\*) die "the project name '$project' cannot be used as a folder name. Set DAILY_REVIEW_PROJECT." ;; esac
-home=${DAILY_REVIEW_HOME:-$HOME/daily-review}; D="$home/$project"
+case "$project" in ''|.|..|_shared|*/*|*\\*) die "the project name '$project' cannot be used as a folder name. Set DAILY_REVIEW_PROJECT." ;; esac
+home=${DAILY_REVIEW_HOME:-$HOME/daily-review}; home=${home%/}; D="$home/$project"
 cmd=${1:-}; [ $# -gt 0 ] && shift
 
 setup_done() { [ -f "$D/project-root" ]; }
@@ -62,7 +65,7 @@ init)
   mkdir -p "$D/facts" "$D/pending" "$D/open" "$D/closed" "$D/rejected" || die "cannot create $D"
   printf '%s\n' "$root" > "$D/project-root"
   echo "date,event,id,kind,title" > "$D/history.csv"
-  : > "$D/lessons.md"; : > "$D/notes.md"; : > "$D/decisions.md"
+  : > "$D/lessons.md"; : > "$D/notes.md"; : > "$D/decisions.md"; : > "$D/ideas.md"
   echo "daily-review: set up for '$project' in $D"
   echo "Project folder: $root ($([ $isgit = 1 ] && echo "Git repository" || echo "no Git, so facts come from changed files"))"
   ;;
@@ -78,13 +81,23 @@ status)
 
 note|lesson)
   need_setup; [ -n "${1:-}" ] || die "say what to record: dr.sh $cmd \"<text>\""
-  echo "$today $(flat "$1")" >> "$D/${cmd}s.md" || die "cannot write $D/${cmd}s.md"
+  echo "$today $(text "$1")" >> "$D/${cmd}s.md" || die "cannot write $D/${cmd}s.md"
   echo "daily-review: $cmd recorded"
+  ;;
+
+idea)
+  need_setup; [ -n "${1:-}" ] || die "usage: dr.sh idea \"<text>\"  or  dr.sh idea drop <number>"
+  if [ "$1" = drop ]; then
+    case "${2:-}" in ''|*[!0-9]*) die "usage: dr.sh idea drop <number>" ;; esac
+    [ "$2" -ge 1 ] && [ "$2" -le "$(grep -c . "$D/ideas.md" 2>/dev/null)" ] || die "there is no idea number $2"
+    sed "${2}d" "$D/ideas.md" > "$D/ideas.tmp" && mv "$D/ideas.tmp" "$D/ideas.md" || die "cannot write $D/ideas.md"
+    echo "daily-review: idea $2 taken off the list"
+  else echo "$today $(text "$1")" >> "$D/ideas.md" || die "cannot write $D/ideas.md"; echo "daily-review: idea kept for a later day"; fi
   ;;
 
 decision)
   need_setup; [ -n "${1:-}" ] && [ -n "${2:-}" ] || die "say what was decided and why: dr.sh decision \"<what>\" \"<why>\""
-  echo "$today $(flat "$1"). Why: $(flat "$2")" >> "$D/decisions.md" || die "cannot write $D/decisions.md"
+  echo "$today $(text "$1"). Why: $(text "$2")" >> "$D/decisions.md" || die "cannot write $D/decisions.md"
   echo "daily-review: decision recorded in $D/decisions.md"
   ;;
 
@@ -105,12 +118,30 @@ collect)
     echo; echo "## Earlier lessons (a lesson seen on two days is a candidate for a skill or a rule)"
     tail -20 "$D/lessons.md" | sed 's/^/- /' | grep . || echo "- none"
 
+    echo; echo "## Ideas kept from earlier days (a quiet day takes its change from here; number for: dr.sh idea drop)"
+    awk '{ print NR ". " $0 }' "$D/ideas.md" 2>/dev/null | head -15 | grep . || echo "- none"
+    echo; echo "## Proven in other projects on this computer (does one apply here too?)"
+    grep -v "^[0-9-]* $project: " "$home/_shared/proven.md" 2>/dev/null | tail -15 | sed 's/^/- /' | grep . || echo "- none"
+
+    echo; echo "## Claude Code sessions in this project"
+    tools=0; toolerr=0; corrections=0
+    logs="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
+    if [ ! -d "$logs" ]; then echo "Not read: no session records at $logs."
+    elif ! command -v perl > /dev/null 2>&1; then echo "Not read: Perl is not installed."
+    else
+      alt=$root; command -v cygpath > /dev/null 2>&1 && alt=$(cygpath -m "$root" 2>/dev/null)
+      perl "$(dirname "$0")/sessions.pl" "$logs" "$iso" "$D/sessions.new" "$root" "$alt" 2>/dev/null || echo "Not read: the session records could not be parsed."
+      [ ! -f "$D/sessions.new" ] || { IFS=, read -r tools toolerr corrections < "$D/sessions.new"; rm -f "$D/sessions.new"; }
+    fi
+
+    commits=0; fixes=0; ciruns=0; cifailed=0
     if [ "$isgit" = 1 ]; then
       echo; echo "## Git"
-      n=$(git -C "$root" rev-list --count --since="$iso" HEAD 2>/dev/null || echo 0)
+      n=$(git -C "$root" rev-list --count --since="$iso" HEAD 2>/dev/null || echo 0); commits=$n
       echo "Commits: $n. Uncommitted files: $(git -C "$root" status --porcelain 2>/dev/null | wc -l | tr -d ' '). Branch: $(git -C "$root" rev-parse --abbrev-ref HEAD 2>/dev/null)."
       if [ "$n" != 0 ]; then
-        echo "Reverts and fixes among them: $(git -C "$root" log --since="$iso" --pretty=%s 2>/dev/null | grep -ciE '^(revert|fix|hotfix)')."
+        fixes=$(git -C "$root" log --since="$iso" --pretty=%s 2>/dev/null | grep -ciE '^(revert|fix|hotfix)')
+        echo "Reverts and fixes among them: $fixes."
         git -C "$root" log --since="$iso" --date=format:'%m-%d %H:%M' --pretty='- %h %ad %s' -40 2>/dev/null
         echo "Files changed most often:"
         git -C "$root" log --since="$iso" --name-only --pretty=format: 2>/dev/null | grep . | sort | uniq -c | sort -rn | head -10 | sed 's/^ */- /'
@@ -126,7 +157,7 @@ collect)
             echo "Merged pull requests:"; printf '%s\n' "${prs:-- none}"
             runs=$(cd "$root" && GH_PROMPT_DISABLED=1 gh run list --limit 60 --json conclusion,workflowName,headBranch,createdAt --jq ".[] | select(.createdAt >= \"$iso\") | \"\(.conclusion) \(.workflowName) on \(.headBranch)\"" 2>/dev/null) || runs=
             total=$(grep -c . <<< "$runs"); failed=$(grep -c '^failure ' <<< "$runs")
-            echo "CI runs: $total, failed: $failed."
+            echo "CI runs: $total, failed: $failed."; ciruns=$total; cifailed=$failed
             [ "$failed" = 0 ] || grep '^failure ' <<< "$runs" | sort | uniq -c | sed 's/^ */- /' | head -10
           fi
         fi ;;
@@ -153,8 +184,9 @@ collect)
       c=$(git -C "$root" log -1 --format=%H -- "$1" 2>/dev/null); [ -n "$c" ] || { echo " (not committed)"; return 0; }
       echo " (last changed $(( (now - $(git -C "$root" log -1 --format=%ct "$c")) / 86400 )) days ago, $(git -C "$root" rev-list --count "$c..HEAD" 2>/dev/null) commits since)"
     }
-    f=$(has README.md README README.txt readme.md) && echo "- What the project is: $f$(stale "$f")" || echo "- What the project is: MISSING (no README)"
-    f=$(has AGENTS.md CLAUDE.md .claude/CLAUDE.md) && echo "- Instructions for AI sessions: $f$(stale "$f")" || echo "- Instructions for AI sessions: MISSING (no AGENTS.md or CLAUDE.md)"
+    missing=0
+    f=$(has README.md README README.txt readme.md) && echo "- What the project is: $f$(stale "$f")" || { echo "- What the project is: MISSING (no README)"; missing=$((missing + 1)); }
+    f=$(has AGENTS.md CLAUDE.md .claude/CLAUDE.md) && echo "- Instructions for AI sessions: $f$(stale "$f")" || { echo "- Instructions for AI sessions: MISSING (no AGENTS.md or CLAUDE.md)"; missing=$((missing + 1)); }
     f=$(has CHANGELOG.md CHANGES.md HISTORY.md) && echo "- Change notes: $f$(stale "$f")" || echo "- Change notes: none"
     f=$(has tests test spec __tests__) && echo "- Tests: $f" || echo "- Tests: no tests folder found"
     f=$(has .github/workflows .gitlab-ci.yml .circleci) && echo "- Automatic checks: $f" || echo "- Automatic checks: none found"
@@ -186,6 +218,7 @@ collect)
       if [ -n "$changed" ]; then echo "Changed since the last review:"; printf '%s\n' "$changed"; else echo "No change in tools or plugin versions since the last review."; fi
     else echo "First record of the tools and plugin versions:"; printf '%s\n' "$env_now" | grep -v '^plugin ' | sed 's/^/- /'; echo "- Claude Code plugins recorded: $(grep -c '^plugin ' <<< "$env_now")"; fi
     printf '%s\n' "$env_now" > "$D/environment.new"
+    echo "$today,$commits,$fixes,$ciruns,$cifailed,$tools,$toolerr,$corrections,$missing" > "$D/metrics.new"
   } > "$out" 2>/dev/null || die "cannot write $out"
   cat "$out"; echo; echo "Saved: $out"
   ;;
@@ -208,7 +241,7 @@ propose)
   done
   n=1; while ls -d "$D"/*/"${today//-/}-$n" > /dev/null 2>&1; do n=$((n + 1)); done
   id="${today//-/}-$n"; C="$D/pending/$id"; mkdir -p "$C/base" "$C/new" || die "cannot create $C"
-  printf 'title: %s\nkind: %s\nstaged: %s\n\n## Why\n\n(the lesson behind it, as a rule plus one clause of why)\n\n## What changes\n\n(in plain words)\n\n## How we will know it is in effect\n\n(the fact a later review can check)\n' "$(flat "$title")" "$kind" "$today" > "$C/change.md"
+  printf 'title: %s\nkind: %s\nstaged: %s\n\n## Why\n\n(the lesson behind it, as a rule plus one clause of why)\n\n## What changes\n\n(in plain words)\n\n## How we will know it is in effect\n\n(the fact a later review can check)\n' "$(text "$title")" "$kind" "$today" > "$C/change.md"
   i=0; : > "$C/targets"
   for f in "$@"; do
     case "$f" in /*|?:*) abs=$f ;; *) abs="$root/$f" ;; esac
@@ -275,7 +308,28 @@ close)
   printf '\n%s: %s %s\n' "$how" "$today" "$(flat "$3")" >> "$C/change.md"
   mv "$C" "$D/closed/$id" || die "cannot move $id"
   event "$how" "$id" "$(field "$D/closed/$id" kind)" "$(field "$D/closed/$id" title)"
+  if [ "$how" = done ]; then  # a proven change is offered to the other projects on this computer
+    why=$(awk '/^## Why/ { on = 1; next } /^## / { on = 0 } on && NF { print; exit }' "$D/closed/$id/change.md")
+    mkdir -p "$home/_shared" && echo "$today $project: [$(field "$D/closed/$id" kind)] $(field "$D/closed/$id" title). Why: $(text "$why")" >> "$home/_shared/proven.md"
+  fi
   echo "daily-review: $id closed as $how."
+  ;;
+
+undo)
+  need_setup; find_change open "${1:-}"; id=$1
+  [ -n "${2:-}" ] || die "say why: dr.sh undo $id \"<why>\""
+  while IFS=$'\t' read -r k abs; do  # nothing is taken back unless every file still is what the change wrote
+    [ -n "$k" ] || continue
+    [ -f "$abs" ] && cmp -s "$abs" "$C/new/$k" || die "$abs changed after $id was applied, so nothing was taken back. Undo it by hand: the earlier version is $C/base/$k"
+  done < "$C/targets"
+  while IFS=$'\t' read -r k abs; do
+    [ -n "$k" ] || continue
+    if [ -f "$C/base/$k" ]; then cp "$C/base/$k" "$abs" || die "could not restore $abs"; echo "restored: $abs"; else rm -f "$abs"; echo "removed: $abs"; fi
+  done < "$C/targets"
+  printf '\nundone: %s %s\n' "$today" "$(flat "$2")" >> "$C/change.md"
+  mv "$C" "$D/closed/$id" || die "cannot move $id"
+  event undone "$id" "$(field "$D/closed/$id" kind)" "$(field "$D/closed/$id" title)"
+  echo "daily-review: $id taken back. Nothing was committed."
   ;;
 
 record)
@@ -285,6 +339,7 @@ record)
   event review "$2" "$1" "lessons kept"
   echo "$now" > "$D/last-review"
   [ ! -f "$D/environment.new" ] || mv "$D/environment.new" "$D/environment.txt"
+  [ ! -f "$D/metrics.new" ] || { cat "$D/metrics.new" >> "$D/metrics.csv" && rm -f "$D/metrics.new"; }
   echo "daily-review: review of $today recorded."
   ;;
 
@@ -293,12 +348,28 @@ weekly)
   from=$(when $((now - 7 * 86400)) '%Y-%m-%d')
   echo "# The last seven days for $project (since $from)"
   tr -d '\r' < "$D/history.csv" | awk -F, -v d="$from" 'NR > 1 && substr($1, 1, 10) >= d { n[$2]++; if ($2 == "review") { l += $4; if ($3 == "none") q++ } }
-    END { printf "Reviews: %d (%d with no change proposed). Lessons kept: %d.\nChanges staged: %d. Approved: %d. Rejected: %d. Proven and closed: %d. Dropped: %d.\n", n["review"], q, l, n["staged"], n["approved"], n["rejected"], n["done"], n["dropped"] }'
+    END { printf "Reviews: %d (%d with no change proposed). Lessons kept: %d.\nChanges staged: %d. Approved: %d. Rejected: %d. Proven and closed: %d. Dropped: %d.\n", n["review"], q, l, n["staged"], n["approved"], n["rejected"], n["done"], n["dropped"]; if (n["undone"]) printf "Taken back: %d.\n", n["undone"] }'
+  before=$(when $((now - 14 * 86400)) '%Y-%m-%d')
+  echo; echo "Is it getting better? These seven days against the seven before (lower is better):"
+  if [ -s "$D/metrics.csv" ]; then
+    tr -d '\r' < "$D/metrics.csv" | awk -F, -v a="$from" -v b="$before" '
+      $1 >= a { w = 1 } $1 < a && $1 >= b { w = 2 } $1 < b { next }
+      { days[w]++; c[w] += $2; f[w] += $3; r[w] += $4; x[w] += $5; t[w] += $6; e[w] += $7; u[w] += $8; m[w] = $9 }
+      function rate(p, q) { return q ? sprintf("%d%%", 100 * p / q) : "n/a" }
+      function was(v) { return days[2] ? " (before: " v ")" : " (no earlier week yet)" }
+      END {
+        printf "- Fixes and reverts among commits: %s%s\n", rate(f[1], c[1]), was(rate(f[2], c[2]))
+        printf "- Failed CI runs: %s%s\n", rate(x[1], r[1]), was(rate(x[2], r[2]))
+        printf "- Failed tool calls in sessions: %s%s\n", rate(e[1], t[1]), was(rate(e[2], t[2]))
+        printf "- Times the user stopped or corrected Claude: %d%s\n", u[1], was(u[2] + 0)
+        printf "- Basic documents missing: %d%s\n", m[1], was(m[2] + 0)
+      }'
+  else echo "- no numbers yet"; fi
   echo; echo "Waiting for the user:"; list pending staged
   echo; echo "Applied, not yet proven:"; list open approved
   echo; echo "Decisions of these days:"; awk -v d="$from" '$1 >= d' "$D/decisions.md" 2>/dev/null | sed 's/^/- /' | grep . || echo "- none"
   echo; echo "Lessons of these days:"; awk -v d="$from" '$1 >= d' "$D/lessons.md" | sed 's/^/- /' | grep . || echo "- none"
   ;;
 
-*) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$cmd" ] || [ "$cmd" = help ] || exit 2 ;;
+*) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$cmd" ] || [ "$cmd" = help ] || exit 2 ;;
 esac

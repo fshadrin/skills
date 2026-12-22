@@ -35,10 +35,28 @@ A quiet day gets one line.
 | Commits, changed files, reverts and fixes | The folder is a Git repository |
 | Files changed since the last review | The folder has no Git |
 | Merged pull requests and failed CI runs | The repository is on GitHub and the `gh` tool is signed in |
+| Claude Code's own session records: commands that failed more than once, interruptions, actions you refused, and what you said when you corrected Claude | Claude Code keeps records on this computer (it does by default) and Perl is installed |
 | Notes and decisions recorded during work | Always |
+| Ideas kept from earlier days, and changes proven in your other projects | Always |
 | Good practice: README, instructions for AI sessions, change notes, tests, automatic checks, and how far each document lags behind the work | Always |
 | Tool and plugin versions, and what changed in them | Always |
 | Codex runs | [codex-handoff](../codex-handoff/README.md) is used on this computer |
+
+## Does it work? The weekly numbers
+
+`/daily-review:weekly` compares the last seven days with the seven before:
+
+- the share of fixes and reverts among commits
+- failed CI runs
+- failed tool calls in sessions
+- how often you had to stop or correct Claude
+- basic documents that are missing
+
+If the numbers do not improve, the roll-up says so.
+
+## Lessons travel between projects
+
+When a change is proven in one project, it is offered to your other projects on the same computer at their next review. Each project still decides for itself, and you still approve.
 
 ## Decisions and notes
 
@@ -75,6 +93,7 @@ It sets the project up and offers a daily schedule.
 | `/daily-review:pending` | Show the changes that wait for your answer |
 | `/daily-review:approve` | Apply a proposed change |
 | `/daily-review:reject` | Drop a proposed change |
+| `/daily-review:undo` | Take an applied change back |
 | `/daily-review:weekly` | The last seven days in numbers, with what repeated |
 
 You can also just answer in words: "yes, apply it", "no", "show me the diff".
@@ -84,6 +103,8 @@ You can also just answer in words: "yes, apply it", "no", "show me the diff".
 - **Nothing changes without your yes.** A proposed change is a copy in the plugin's own folder until you approve it. A scheduled run never approves.
 - **One change a day.**
 - **Checked before it is applied.** If a file changed since the change was staged, nothing is written.
+- **Every applied change can be taken back** with one command, as long as the files were not edited since.
+- **Session records are read on your computer only.** Counts and short excerpts go into the facts file in `~/daily-review`. Nothing is sent anywhere by the script.
 - **Nothing is committed for you.** Approved files are written to disk; committing is yours.
 - **Records stay out of your repository.** They are kept in `~/daily-review/<project>`. Set `DAILY_REVIEW_HOME` to keep them elsewhere.
 - **A change is closed only when it is proven in effect**, with the evidence written down. A change with no proof after seven days is dropped.
@@ -101,7 +122,10 @@ You can also just answer in words: "yes, apply it", "no", "show me the diff".
   lessons.md          one line per lesson
   decisions.md        one line per decision, with its reason
   notes.md            corrections and dead ends recorded during work
+  ideas.md            lessons that wait for their turn
   history.csv         every review and every change, for the weekly numbers
+  metrics.csv         one line of numbers per review, for the weekly comparison
+~/daily-review/_shared/proven.md   changes proven in any project
 ```
 
 Two projects whose folders have the same name need `DAILY_REVIEW_PROJECT` set to a different name for one of them.
@@ -117,6 +141,6 @@ Two projects whose folders have the same name need `DAILY_REVIEW_PROJECT` set to
 
 ## Requirements
 
-Claude Code, and Bash (on Windows: Git Bash, which comes with Git for Windows). Git and the `gh` tool are optional and add more facts.
+Claude Code, and Bash (on Windows: Git Bash, which comes with Git for Windows). Perl, which comes with Git Bash and macOS, is needed to read the session records. Git and the `gh` tool are optional and add more facts.
 
 MIT licensed. See [LICENSE](../../LICENSE).

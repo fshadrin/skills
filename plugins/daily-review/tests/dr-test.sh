@@ -2,7 +2,7 @@
 # Tests dr.sh in a throwaway home with throwaway projects. Nothing of the user's own is read or written.
 # Run: bash tests/dr-test.sh
 DR="$(cd "$(dirname "$0")/.." && pwd)/skills/daily-review/dr.sh"
-unset DAILY_REVIEW_HOME DAILY_REVIEW_PROJECT DAILY_REVIEW_MORE CODEX_HANDOFF_HOME
+unset DAILY_REVIEW_HOME DAILY_REVIEW_PROJECT DAILY_REVIEW_MORE CODEX_HANDOFF_HOME CLAUDE_CONFIG_DIR
 T=$(mktemp -d); export HOME="$T/home with space"; H="$HOME/daily-review"
 mkdir -p "$HOME" "$T/repo one" "$T/plain" "$T/other/plain" "$T/bin"
 # No gh and no claude from the real system: the test must not reach the network or a real account.
@@ -27,12 +27,33 @@ t ok "a note" "note recorded" bash "$DR" note "the user said: run the tests, bef
 t no "an empty note" "say what to record" bash "$DR" note
 t ok "first collect" "First review here" bash "$DR" collect
 out=$(bash "$DR" collect)
-for want in "Commits: 2." "Reverts and fixes among them: 1." "fix: a thing" "run the tests  before pushing" "First record of the tools" "git: git version"; do
+for want in "Commits: 2." "Reverts and fixes among them: 1." "fix: a thing" "run the tests, before pushing" "First record of the tools" "git: git version"; do
   n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $out"; fail=1; }; done
 n=$((n + 1)); grep -q "## GitHub" <<< "$out" && { echo "FAIL: GitHub section without a GitHub remote"; fail=1; }
 git remote add origin https://github.com/example/example.git
 t ok "collect with gh failing" "gh could not list pull requests" bash "$DR" collect
 
+# Claude Code's own session records: two sessions of this project, one of another, one line that is not JSON.
+S="$HOME/.claude/projects/some-slug"; mkdir -p "$S" "$HOME/.claude/projects/other"; ts=$(date -u +%Y-%m-%dT%H:%M:%S.000Z); here=$(pwd -P)
+case "$here" in /?/*) command -v cygpath > /dev/null 2>&1 && here=$(cygpath -m "$here") ;; esac   # as Windows writes it
+use() { printf '{"type":"assistant","sessionId":"%s","cwd":"%s","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"Bash","input":{"command":"npm test --silent"}}]}}\n' "$1" "$2" "$ts" "$3"; }
+res() { printf '{"type":"user","sessionId":"%s","cwd":"%s","timestamp":"%s","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":"%s","is_error":%s}]}}\n' "$1" "$2" "$ts" "$3" "$4" "$5"; }
+say() { printf '{"type":"user","sessionId":"%s","cwd":"%s","timestamp":"%s","message":{"role":"user","content":"%s"}}\n' "$1" "$2" "$ts" "$3"; }
+{ use s1 "$here" a; res s1 "$here" a "Exit code 1\\nTypeError: x is not a function" true; use s1 "$here" b; res s1 "$here" b "Exit code 1\\nTypeError: again" true
+  use s1 "$here" c; res s1 "$here" c "all good" false; say s1 "$here" "[Request interrupted by user]"; say s1 "$here" "use pnpm here, not npm"
+  say s1 "$here" "<system-reminder>not typed</system-reminder>"; echo "not json"; say s1 "$here/sub" "thanks"
+  printf '{"type":"user","sessionId":"s1","cwd":"%s","timestamp":"2020-01-01T00:00:00.000Z","message":{"role":"user","content":"no, long ago"}}\n' "$here"; } > "$S/one.jsonl"
+{ use s2 "$here" d; res s2 "$here" d "The user doesn't want to proceed with this tool use." true; } > "$S/two.jsonl"
+{ use s3 "$T/elsewhere" e; res s3 "$T/elsewhere" e "Exit code 9" true; say s3 "$T/elsewhere" "no, wrong project"; } > "$HOME/.claude/projects/other/three.jsonl"
+out=$(bash "$DR" collect)
+for want in "Sessions: 2. Messages typed by the user: 2. Tool calls: 4, failed: 2. Interrupted by the user: 1. Actions the user refused: 1." 'Bash `npm test`: 2 times. Last error: Exit code 1 TypeError: again' "- use pnpm here, not npm"; do
+  n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $(sed -n '/Claude Code sessions/,/^## Git/p' <<< "$out")"; fail=1; }; done
+for unwanted in "long ago" "wrong project" "not typed"; do n=$((n + 1)); ! grep -qF -- "$unwanted" <<< "$out" || { echo "FAIL: collect shows '$unwanted'"; fail=1; }; done
+
+t ok "an idea" "idea kept" bash "$DR" idea "Check the lock file in CI"
+t ok "collect lists the idea" "1. $(date -u +%Y-%m-%d) Check the lock file in CI" bash "$DR" collect
+t no "an idea number that is not there" "no idea number 2" bash "$DR" idea drop 2
+t ok "take the idea off" "taken off" bash "$DR" idea drop 1
 t no "a wrong kind" "kind must be one of" bash "$DR" propose magic "x"
 t no "a folder as target" "is a folder" bash "$DR" propose rule "x" .
 t ok "stage a change" "staged" bash "$DR" propose rule "Run the tests, before pushing" RULES.md docs/new.md "$T/outside settings.json"
@@ -73,15 +94,34 @@ t no "record without numbers" "usage" bash "$DR" record x
 t ok "collect after a review" "No change in tools" bash "$DR" collect
 n=$((n + 1)); bash "$DR" collect | grep -q "First review here" && { echo "FAIL: a second review still says first"; fail=1; }
 t ok "close as done" "closed as done" bash "$DR" close "$id" done "the rule is in RULES.md and the tests ran before the next push"
+n=$((n + 1)); grep -qF "repo one: [rule] Run the tests, before pushing. Why: Tests catch what reading misses." "$H/_shared/proven.md" || { echo "FAIL: the proven change was not shared -> $(cat "$H/_shared/proven.md" 2>&1)"; fail=1; }
+t ok "weekly trend" "Fixes and reverts among commits: 25% (no earlier week yet)" bash "$DR" weekly
+t ok "weekly trend of sessions" "Failed tool calls in sessions: 50%" bash "$DR" weekly
 t ok "weekly" "Changes staged: 1. Approved: 1. Rejected: 0. Proven and closed: 1." bash "$DR" weekly
 t ok "weekly counts the review" "Reviews: 1 (0 with no change proposed). Lessons kept: 1." bash "$DR" weekly
 DAILY_REVIEW_MORE=1 t ok "a second change when asked for" "only marks it approved" env DAILY_REVIEW_MORE=1 bash "$DR" propose other "Update the tool"
 id2=$(ls "$R/pending"); t ok "reject" "rejected" bash "$DR" reject "$id2" "not now"
 is "the rejected change is kept" "$(ls "$R/rejected")" "$id2"
 
+# Undo: the files go back, unless one was edited after the change was applied.
+DAILY_REVIEW_MORE=1 bash "$DR" propose rule "A rule to take back" RULES.md extra.md > /dev/null; id3=$(ls "$R/pending"); C3="$R/pending/$id3"
+sed -i.bak 's/^(the lesson behind it.*/Because./' "$C3/change.md"; echo "rule three" >> "$C3/new/1"; echo extra > "$C3/new/2"; before=$(cat RULES.md)
+t ok "approve the change to take back" "applied" bash "$DR" approve "$id3"
+echo "edited by hand" >> extra.md
+t no "undo after a later edit" "changed after" bash "$DR" undo "$id3" "not wanted"
+is "a refused undo restores nothing" "$(tail -1 RULES.md)" "rule three"
+echo extra > extra.md
+t no "undo without a reason" "say why" bash "$DR" undo "$id3"
+t ok "undo" "taken back" bash "$DR" undo "$id3" "not wanted"
+is "the file is as before" "$(cat RULES.md)" "$before"
+n=$((n + 1)); [ ! -e extra.md ] || { echo "FAIL: undo left the new file"; fail=1; }
+t ok "weekly counts the undo" "Taken back: 1." bash "$DR" weekly
+t no "the shared folder's name as a project" "cannot be used" env DAILY_REVIEW_PROJECT=_shared bash "$DR" status
+
 # A folder without Git, and a second folder with the same name.
 cd "$T/plain"; echo x > notes.txt
 t ok "set-up without Git" "no Git" bash "$DR" init
+t ok "another project sees what was proven" "repo one: [rule] Run the tests" bash "$DR" collect
 t ok "collect says there is no Git" "NO GIT" bash "$DR" collect
 t ok "collect without Git" "notes.txt" bash "$DR" collect
 bash "$DR" record 0 none > /dev/null; sleep 1; echo y > later.txt
