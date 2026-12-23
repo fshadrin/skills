@@ -46,10 +46,11 @@ say() { printf '{"type":"user","sessionId":"%s","cwd":"%s","timestamp":"%s","mes
   printf '{"type":"user","sessionId":"s1","cwd":"%s","timestamp":"2020-01-01T00:00:00.000Z","message":{"role":"user","content":"no, long ago"}}\n' "$here"; } > "$S/one.jsonl"
 # A large line of this project (a file that was read) keeps its place in the counts, and words inside it are not taken for a refusal.
 big=$(printf 'x%.0s' $(seq 1 9000)); { use s1 "$here" z; res s1 "$here" z "$big The user doesn't want to proceed with this tool use. \\ud83d\\ude00 end" false; } >> "$S/one.jsonl"
+cyr=$(printf 'я%.0s' $(seq 1 3000)); { use s1 "$here" y; res s1 "$here" y "x$cyr" false; use s1 "$here" w; res s1 "$here" w "$cyr" false; } >> "$S/one.jsonl"   # a cut must not fall inside a character
 { use s2 "$here" d; res s2 "$here" d "The user doesn't want to proceed with this tool use." true; } > "$S/two.jsonl"
 { use s3 "$T/elsewhere" e; res s3 "$T/elsewhere" e "Exit code 9" true; say s3 "$T/elsewhere" "no, wrong project"; } > "$HOME/.claude/projects/other/three.jsonl"
 out=$(bash "$DR" collect)
-for want in "Sessions: 2. Messages typed by the user: 3. Tool calls: 5, failed: 2. Interrupted by the user: 1. Actions the user refused: 1." 'Bash `npm test`: 2 times. Last error: Exit code 1 TypeError: again' "- use pnpm here, not npm" "- no, relayed words"; do
+for want in "Sessions: 2. Messages typed by the user: 3. Tool calls: 7, failed: 2. Interrupted by the user: 1. Actions the user refused: 1." 'Bash `npm test`: 2 times. Last error: Exit code 1 TypeError: again' "- use pnpm here, not npm" "- no, relayed words"; do
   n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $(sed -n '/Claude Code sessions/,/^## Git/p' <<< "$out")"; fail=1; }; done
 for unwanted in "long ago" "wrong project" "not typed" "<wake>"; do n=$((n + 1)); ! grep -qF -- "$unwanted" <<< "$out" || { echo "FAIL: collect shows '$unwanted'"; fail=1; }; done
 
@@ -99,7 +100,7 @@ n=$((n + 1)); bash "$DR" collect | grep -q "First review here" && { echo "FAIL: 
 t ok "close as done" "closed as done" bash "$DR" close "$id" done "the rule is in RULES.md and the tests ran before the next push"
 n=$((n + 1)); grep -qF "repo one: [rule] Run the tests, before pushing. Why: Tests catch what reading misses." "$H/_shared/proven.md" || { echo "FAIL: the proven change was not shared -> $(cat "$H/_shared/proven.md" 2>&1)"; fail=1; }
 t ok "weekly trend" "Fixes and reverts among commits: 25% (no earlier week yet)" bash "$DR" weekly
-t ok "weekly trend of sessions" "Failed tool calls in sessions: 40%" bash "$DR" weekly
+t ok "weekly trend of sessions" "Failed tool calls in sessions: 28%" bash "$DR" weekly
 t ok "weekly" "Changes staged: 1. Approved: 1. Rejected: 0. Proven and closed: 1." bash "$DR" weekly
 t ok "weekly counts the review" "Reviews: 1 (0 with no change proposed). Lessons kept: 1." bash "$DR" weekly
 DAILY_REVIEW_MORE=1 t ok "a second change when asked for" "only marks it approved" env DAILY_REVIEW_MORE=1 bash "$DR" propose other "Update the tool"

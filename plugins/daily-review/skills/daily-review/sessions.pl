@@ -13,7 +13,8 @@ sub mine { my $c = norm(shift // return 0); for my $r (@roots) { return 1 if $c 
 sub line { my $t = shift // ''; $t =~ s/\s+/ /g; $t =~ s/^ //; length($t) > $_[0] ? substr($t, 0, $_[0]) . '...' : $t }
 sub text { my $c = shift; return $c unless ref $c; join ' ', map { ref $_ eq 'HASH' ? ($_->{text} // (ref $_->{content} ? text($_->{content}) : $_->{content}) // '') : '' } @$c }
 
-sub cut { $_[0] =~ /^((?:[^"\\]|\\(?:u[0-9a-fA-F]{4}|.)){0,1500})/ or return ''; my $p = $1; $p =~ s/\\u[dD][89abAB][0-9a-fA-F]{2}$//; $p }   # never ends on half a character pair
+sub cut { $_[0] =~ /^((?:[^"\\]|\\(?:u[0-9a-fA-F]{4}|.)){0,1500})/ or return ''; my $p = $1; $p =~ s/[\xC0-\xFF][\x80-\xBF]*\z//; $p =~ s/\\u[dD][89abAB][0-9a-fA-F]{2}$//; $p }   # never ends inside a character
+binmode STDOUT, ":encoding(UTF-8)";
 my $json = JSON::PP->new->utf8; my $cut = 0;
 if ($since =~ /^(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)/) { require Time::Local; $cut = Time::Local::timegm($6, $5, $4, $3, $2 - 1, $1) - 86400 }
 my @records;
