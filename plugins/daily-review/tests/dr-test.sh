@@ -44,10 +44,12 @@ say() { printf '{"type":"user","sessionId":"%s","cwd":"%s","timestamp":"%s","mes
   say s1 "$here" "<system-reminder>not typed</system-reminder>"; echo "not json"; say s1 "$here/sub" "thanks"
   say s1 "$here" "<wake><message from=\\\"human\\\" author=\\\"A\\\">no, relayed words</message><system-note>not typed either</system-note></wake>"
   printf '{"type":"user","sessionId":"s1","cwd":"%s","timestamp":"2020-01-01T00:00:00.000Z","message":{"role":"user","content":"no, long ago"}}\n' "$here"; } > "$S/one.jsonl"
+# A large line of this project (a file that was read) keeps its place in the counts, and words inside it are not taken for a refusal.
+big=$(printf 'x%.0s' $(seq 1 9000)); { use s1 "$here" z; res s1 "$here" z "$big The user doesn't want to proceed with this tool use. \\ud83d\\ude00 end" false; } >> "$S/one.jsonl"
 { use s2 "$here" d; res s2 "$here" d "The user doesn't want to proceed with this tool use." true; } > "$S/two.jsonl"
 { use s3 "$T/elsewhere" e; res s3 "$T/elsewhere" e "Exit code 9" true; say s3 "$T/elsewhere" "no, wrong project"; } > "$HOME/.claude/projects/other/three.jsonl"
 out=$(bash "$DR" collect)
-for want in "Sessions: 2. Messages typed by the user: 3. Tool calls: 4, failed: 2. Interrupted by the user: 1. Actions the user refused: 1." 'Bash `npm test`: 2 times. Last error: Exit code 1 TypeError: again' "- use pnpm here, not npm" "- no, relayed words"; do
+for want in "Sessions: 2. Messages typed by the user: 3. Tool calls: 5, failed: 2. Interrupted by the user: 1. Actions the user refused: 1." 'Bash `npm test`: 2 times. Last error: Exit code 1 TypeError: again' "- use pnpm here, not npm" "- no, relayed words"; do
   n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $(sed -n '/Claude Code sessions/,/^## Git/p' <<< "$out")"; fail=1; }; done
 for unwanted in "long ago" "wrong project" "not typed" "<wake>"; do n=$((n + 1)); ! grep -qF -- "$unwanted" <<< "$out" || { echo "FAIL: collect shows '$unwanted'"; fail=1; }; done
 
@@ -97,7 +99,7 @@ n=$((n + 1)); bash "$DR" collect | grep -q "First review here" && { echo "FAIL: 
 t ok "close as done" "closed as done" bash "$DR" close "$id" done "the rule is in RULES.md and the tests ran before the next push"
 n=$((n + 1)); grep -qF "repo one: [rule] Run the tests, before pushing. Why: Tests catch what reading misses." "$H/_shared/proven.md" || { echo "FAIL: the proven change was not shared -> $(cat "$H/_shared/proven.md" 2>&1)"; fail=1; }
 t ok "weekly trend" "Fixes and reverts among commits: 25% (no earlier week yet)" bash "$DR" weekly
-t ok "weekly trend of sessions" "Failed tool calls in sessions: 50%" bash "$DR" weekly
+t ok "weekly trend of sessions" "Failed tool calls in sessions: 40%" bash "$DR" weekly
 t ok "weekly" "Changes staged: 1. Approved: 1. Rejected: 0. Proven and closed: 1." bash "$DR" weekly
 t ok "weekly counts the review" "Reviews: 1 (0 with no change proposed). Lessons kept: 1." bash "$DR" weekly
 DAILY_REVIEW_MORE=1 t ok "a second change when asked for" "only marks it approved" env DAILY_REVIEW_MORE=1 bash "$DR" propose other "Update the tool"
@@ -146,6 +148,18 @@ out=$(bash "$DR" collect)
 for want in "Commits: $((before + 1)) on all local branches, $before of them on the checked-out one." "- side: " "plugin demo@cat: 1.2.3" "plugin other@cat: 0.4.0"; do
   n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $out"; fail=1; }; done
 printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"
+
+# A change written into another checkout: the main one stays as it was, and undo works there.
+cd "$T/repo one"; git add -A; git commit -q -m "state" --allow-empty; git worktree add -q "$T/wt" -b wt-branch
+DAILY_REVIEW_MORE=1 bash "$DR" propose rule "A rule for a branch" RULES.md > /dev/null; idw=$(ls "$R/pending"); Cw="$R/pending/$idw"
+sed -i.bak 's/^(the lesson behind it.*/Because./' "$Cw/change.md"; echo "rule for the branch" >> "$Cw/new/1"; mainbefore=$(cat RULES.md)
+t no "approve --in without a folder" "the folder must exist" bash "$DR" approve "$idw" --in "$T/nowhere"
+t no "approve --in the project itself" "names the project folder itself" bash "$DR" approve "$idw" --in .
+t ok "approve --in a worktree" "applied" bash "$DR" approve "$idw" --in "$T/wt"
+is "the main checkout is untouched" "$(cat RULES.md)" "$mainbefore"
+n=$((n + 1)); grep -q "rule for the branch" "$T/wt/RULES.md" || { echo "FAIL: the worktree did not get the change"; fail=1; }
+t ok "undo in the worktree" "taken back" bash "$DR" undo "$idw" "not wanted"
+is "the worktree file is back" "$(cat "$T/wt/RULES.md")" "$mainbefore"
 
 # The session line: silent where the project is not set up, one line where it is.
 HOOK="$(dirname "$DR")/../../hooks/session-line.sh"

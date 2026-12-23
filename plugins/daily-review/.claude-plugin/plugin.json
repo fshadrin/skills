@@ -1,6 +1,6 @@
 {
   "name": "daily-review",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A daily review that makes any project and its setup a little better each day: it reads what happened, keeps the lessons and decisions, and proposes one change you approve.",
   "author": {
     "name": "fshadrin",
