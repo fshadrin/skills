@@ -47,7 +47,9 @@ function computer(on: On, change: Partial<World> = {}, env: Record<string, strin
   mock.env(on, { HOME: '/home/someone', LANG: 'en_US.UTF-8', ...env })
   mock.store(on)
   const file = (path: string) => {
-    const text = path.startsWith(`${HOME}/`) ? world.files[path.slice(HOME.length + 1)] : undefined
+    // On Windows the engine hands over D:\\home\\someone\\... for /home/someone/...
+    const plain = path.replaceAll('\\', '/').replace(/^[A-Za-z]:/, '')
+    const text = plain.startsWith(`${HOME}/`) ? world.files[plain.slice(HOME.length + 1)] : undefined
     if (text === undefined) throw new Error(`no such file: ${path}`)
     return text
   }
