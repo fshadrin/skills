@@ -251,7 +251,8 @@ test('while it is open the files are read each minute, and nothing runs once it 
 })
 
 test('paths, cut-short answers and logs of other versions', () => {
-  expect(gitBash('C:/Program Files/Git/mingw64/libexec/git-core\n')).toBe('C:/Program Files/Git/bin/bash.exe')
+  for (const kind of ['mingw64', 'mingw32', 'ucrt64', 'clangarm64'])
+    expect(gitBash(`C:/Program Files/Git/${kind}/libexec/git-core\n`), kind).toBe('C:/Program Files/Git/bin/bash.exe')
   expect(gitBash('/usr/lib/git-core')).toBeNull()
   expect(native('/d/work/codex-handoff')).toBe('D:/work/codex-handoff'.replace('D', 'd'))
   expect(parseUsage(ONE.replace('\nend', ''), NOW)).toBeNull()

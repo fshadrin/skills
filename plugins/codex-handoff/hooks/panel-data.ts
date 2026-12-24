@@ -105,7 +105,7 @@ export const known = (list: readonly string[], value: string | undefined): strin
 
 /** Git's own bash from `git --exec-path`. On Windows a plain `bash` can be the one of WSL, which has other files. */
 export function gitBash(execPath: string): string | null {
-  const m = /^(.*?)\/(?:mingw64|mingw32|clangarm64|usr)\/libexec\/git-core\/?$/.exec(execPath.trim().replaceAll('\\', '/'))
+  const m = /^(.*?)\/(?:mingw(?:32|64)|ucrt64|clang(?:32|64|arm64)|usr)\/libexec\/git-core\/?$/.exec(execPath.trim().replaceAll('\\', '/'))
   return m?.[1] ? `${m[1]}/bin/bash.exe` : null
 }
 
