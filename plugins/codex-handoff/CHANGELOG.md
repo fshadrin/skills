@@ -2,6 +2,19 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.8.0 (2026-12-24)
+
+- Optional second ChatGPT account of the user's own, signed in to a Codex folder of its own. The line `codex_backup: <full path of that folder>` in `plans.md` turns it on, and `codex_first: main | backup` says which account runs use first. Runs use the other account when that one is out, and return once it has room again: a newer usage record shows it, or its reset time passed 5 minutes ago or more. The run that follows is the test, and the same reset time is not tried twice. Without the lines nothing about accounts changes.
+- A run that hits one account's limit goes on with the other one in the same call: in the same conversation, copied to the other account's folder, or where that account can't read it, in a new one with the brief, the last messages and the work so far. Codex is told to check what is already done and redo nothing finished. Exit 4 is for the cases where the run can't go on by itself.
+- When a build or fix run hits the limit, its work, new files too, is saved as a commit under `refs/codex-handoff/<task>/<run>`, also with one account. The branch, the index and the files are not touched, and env files are left out.
+- A fix run goes on with the newest copy of its session, whichever account it ran on.
+- While the other account has room, a high use of the one in use (ahead of pace, or 85%) neither blocks a run nor moves work to Claude.
+- Codex stops only when both accounts are out, and that stop still waits for the user.
+- `cx.sh account` says which account runs use. `cx.sh account main` or `backup` puts one first, only after the user says so, and `cx.sh account auto` ends that.
+- `cx.sh limits` shows both accounts. `cx.sh check` checks both sign-ins.
+- `runs-log.csv` has an `account` column: `main` or `backup`. Older lines get `n/a`.
+- `references/backup-account.md` says how to set it up and what to tell the user first: OpenAI's Terms of Use tell users not to "circumvent any rate limits or restrictions", and OpenAI has not said whether a second paid account of the user's own counts.
+
 ## 1.7.2 (2026-12-21)
 
 - The script refuses a `build`, `read` or `fix` run when `CX_CLAUDE` is not set, so every line of `runs-log.csv` says which Claude model worked with Codex. Before, such a line said `n/a`. `CX_CLAUDE=none` is for a run no Claude session is part of.
