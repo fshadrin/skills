@@ -372,7 +372,8 @@ carry() { [ -f "$home/plans.md" ] && [ "$(tr -d '\r' < "$home/plans.md" | grep -
 stopped() { echo "cx: CODEX IS STOPPED. $(sed -n 2p "$stopfile"). Start no Codex run, not even a retry. Save progress and report to the user, who decides. Never assume a reset. After their OK: cx.sh resume$(carry)"; }
 # The user's subscriptions and the modes they chose for them, saved once in plans.md.
 plans() {
-  p=$(sed -n 's/.*"plan_type":"\([^"]*\)".*/\1/p' <<< "$(reading)"); [ -z "$p" ] || echo "cx: Codex reports the ChatGPT plan as: $p"
+  # The plans file is about the main account: the second one can have another plan.
+  use main; p=$(sed -n 's/.*"plan_type":"\([^"]*\)".*/\1/p' <<< "$(reading)"); use "$pref"; [ -z "$p" ] || echo "cx: Codex reports the ChatGPT plan as: $p"
   if [ ! -s "$home/plans.md" ]; then
     echo "cx: plans: not set. Ask the user which Claude and ChatGPT plans they have and which runs out first, let them choose the modes, then save $home/plans.md"; return 0
   fi

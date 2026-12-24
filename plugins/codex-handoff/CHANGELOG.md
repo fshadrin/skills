@@ -2,6 +2,10 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.9.1 (2026-12-24)
+
+- With a second ChatGPT account that comes first and has another plan, `cx.sh plans` no longer says that the user's plans changed. The plan saved in `plans.md` is compared with the main account's.
+
 ## 1.9.0 (2026-12-24)
 
 - A control panel in Claude Code, opened with `/codex-panel`: Codex's usage and reset time, the modes with a button for each, runs in progress, the latest runs, and the last seven days. In English and Korean, with a button to switch. It needs Claude Code 2.1.286 or later; an older version loads the rest of the plugin without it.
