@@ -266,11 +266,11 @@ rec 2026-12-18T13:00:00Z "$(win 100.0 $soon)" >> "$F"; t ok "a full main record 
 rec 2026-12-18T13:10:00Z "$(win 100.0 $soon)" >> "$BS/rollout-k.jsonl"; x 3 "both records full" "CODEX IS STOPPED" bash "$CX" read "$R" k8 "$W"
 bash "$CX" account main >/dev/null; bash "$CX" resume >/dev/null; rm "$BS/rollout-k.jsonl"; rec 2026-12-18T13:20:00Z "$(win 5.0 $soon)" > "$BS/rollout-k.jsonl"; rec 2026-12-18T13:30:00Z "$(win 100.0 $soon)" >> "$F"
 x 0 "limits moves to the backup at a full main record" "Runs now use the backup account" bash "$CX" limits; x 0 "account backup by hand, already there" "runs use the backup account" bash "$CX" account backup
-# Back to the main account by itself, once the reset time in its record has passed. Here runs are on the backup account, moved by the script at a full main record.
-for b in m1 m2 m3 m4 m5 m6 m7; do echo brief > "$R/$b-brief.md"; done; past=$((now - 600))
+# Back to the main account by itself, once the reset time in its record has passed. The times are taken now: on a slow computer the start of these tests is minutes ago. Here runs are on the backup account, moved by the script at a full main record.
+for b in m1 m2 m3 m4 m5 m6 m7; do echo brief > "$R/$b-brief.md"; done
 t ok "main's reset time not passed: the run stays on the backup" bash "$CX" read "$R" m1 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",m1,read,.*,backup$" || { echo "FAIL: left the backup early -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
-rec 2026-12-18T13:40:00Z "$(win 100.0 $((now - 60)))" >> "$F"; t ok "reset time passed under 5 minutes ago: still the backup" bash "$CX" read "$R" m2 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",m2,read,.*,backup$" || { echo "FAIL: went back too soon"; fail=1; }
-rec 2026-12-18T13:50:00Z "$(win 100.0 $past)" null false codex '"usage_limit_reached"' >> "$F"; lim "limits says the next run goes back" "the next run goes back to the main account"
+rec 2026-12-18T13:40:00Z "$(win 100.0 $(( $(date +%s) - 30 )))" >> "$F"; t ok "reset time passed under 5 minutes ago: still the backup" bash "$CX" read "$R" m2 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",m2,read,.*,backup$" || { echo "FAIL: went back too soon"; fail=1; }
+rec 2026-12-18T13:50:00Z "$(win 100.0 $(( $(date +%s) - 600 )))" null false codex '"usage_limit_reached"' >> "$F"; lim "limits says the next run goes back" "the next run goes back to the main account"
 x 0 "reset time passed: the run goes back to main" "BACK ON THE MAIN ACCOUNT" bash "$CX" read "$R" m3 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",m3,read,.*,main$" && [ ! -e "$H/codex-on-backup.md" ] || { echo "FAIL: not back on main -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
 LIMITHIT="You've hit your usage limit. Try again later." x 4 "main still out after its reset time: back to the backup" "Start it again under a new name" bash "$CX" read "$R" m4 "$W"
 out=$(bash "$CX" read "$R" m5 "$W" 2>&1); n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",m5,read,.*,backup$" && ! grep -q "BACK ON THE MAIN" <<< "$out" || { echo "FAIL: a second try for the same reset time -> $out"; fail=1; }
