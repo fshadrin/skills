@@ -2,6 +2,12 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.9.0 (2026-12-24)
+
+- A control panel in Claude Code, opened with `/codex-panel`: Codex's usage and reset time, the modes with a button for each, runs in progress, the latest runs, and the last seven days. In English and Korean, with a button to switch. It needs Claude Code 2.1.286 or later; an older version loads the rest of the plugin without it.
+- A mode pressed for "This chat" reaches Claude with the user's next message. A mode pressed for "Every project" is saved in `plans.md`. Letting a stopped Codex run again takes two presses. With a second ChatGPT account, buttons choose which one runs use first.
+- `cx.sh set budget|lead <mode>` saves one mode in `plans.md`. `cx.sh panel` prints the panel's facts for a program to read; it stops nothing and saves nothing.
+
 ## 1.8.0 (2026-12-24)
 
 - Optional second ChatGPT account of the user's own, signed in to a Codex folder of its own. The line `codex_backup: <full path of that folder>` in `plans.md` turns it on, and `codex_first: main | backup` says which account runs use first. Runs use the other account when that one is out, and return once it has room again: a newer usage record shows it, or its reset time passed 5 minutes ago or more. The run that follows is the test, and the same reset time is not tried twice. Without the lines nothing about accounts changes.

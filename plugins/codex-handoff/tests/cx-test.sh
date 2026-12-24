@@ -261,6 +261,16 @@ rm -f "$HOME/.codex/archived_sessions"/*.jsonl; rm "$F"; fresh
 lim "limits shows the other account" "the backup account, not in use"; lim "its usage" "week: 5% used"
 t ok "a run on the main account" bash "$CX" read "$R" k1 "$W"; logged "account in the log" ",k1,read,.*,main$"
 n=$((n+1)); head -1 "$H/runs-log.csv" | grep -q ",claude,account$" || { echo "FAIL: no account column -> $(head -1 "$H/runs-log.csv")"; fail=1; }
+# panel and set, which the control panel uses. panel changes nothing, so the folder is the same before and after.
+pan() { out=$(bash "$CX" panel 2>&1); n=$((n+1)); grep -qE -- "$2" <<< "$out" || { echo "FAIL: panel, $1 -> $out"; fail=1; }; }
+before=$(cd "$H" && ls -R | cksum); pan "both accounts" $'^account\tmain\tok\tmain\tauto\tyes$'; pan "main's usage" $'^usage\tmain\t'; pan "the backup's window" $'^window\tbackup\t10080\t5\t[0-9]*\t[0-9]+\tlive$'; pan "its end" '^end$'
+n=$((n+1)); [ "$before" = "$(cd "$H" && ls -R | cksum)" ] || { echo "FAIL: panel changed the folder"; fail=1; }
+echo "build high" > "$R/open1-run.txt"; pan "an open run" $'^running\tself\topen1\tbuild\t[0-9]+$'; echo 0 > "$R/open1-exit.txt"; n=$((n+1)); ! bash "$CX" panel | grep -q open1 || { echo "FAIL: panel lists a finished run"; fail=1; }; rm "$R/open1-run.txt" "$R/open1-exit.txt"
+bash "$CX" account backup >/dev/null; pan "the user's choice" $'^account\tbackup\tok\tbackup\tchosen\t'; bash "$CX" account auto >/dev/null; usage main 100.0 $soon; pan "main is out" $'^usage\tmain\t4\t[0-9]+\tno\tno$'; pan "so the backup is in use" $'^account\tbackup\tok\tmain\tauto\t'
+n=$((n+1)); [ ! -e "$H/codex-stopped.md" ] && [ ! -e "$H/codex-out-main.txt" ] || { echo "FAIL: panel saved something about the accounts"; fail=1; }; fresh
+cp "$H/plans.md" "$T/plans.keep"; x 0 "set a mode" "budget: Max quality" bash "$CX" set budget "max quality"; n=$((n+1)); [ "$(grep -v '^budget:' "$H/plans.md")" = "$(tr -d '\r' < "$T/plans.keep" | grep -v '^budget:')" ] && [ "$(grep -c '^budget: Max quality$' "$H/plans.md")" = 1 ] || { echo "FAIL: set changed other lines -> $(cat "$H/plans.md")"; fail=1; }
+t no "set an unknown mode" "budget must be one of" bash "$CX" set budget "max"; t no "set another line" "usage" bash "$CX" set tighter claude; echo "budget: Best value" >> "$H/plans.md"; t no "set with two such lines" "must have one" bash "$CX" set budget Codex-first
+rm "$H/plans.md"; t no "set with no plans" "not set up yet" bash "$CX" set lead Auto; mv "$T/plans.keep" "$H/plans.md"
 # A limit on one account: the same call goes on with the other one, here in the same conversation.
 mkdir -p "$S"; { echo '{"type":"session_meta"}'; rec 2026-12-18T09:00:00Z "$(win 99.0 $soon)"; tok 2026-12-18T09:00:01Z 77; } > "$S/rollout-x-builder.jsonl"
 echo half > "$W/half-done.txt"; echo secret > "$W/.env"; before=$(git -C "$W" status --porcelain --ignored)

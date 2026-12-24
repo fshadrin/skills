@@ -8,6 +8,8 @@
 #        cx.sh account [main|backup|auto]   (which ChatGPT account runs use, where plans.md names a second one; changing it is only for after the user's OK)
 #        cx.sh findings <run-folder> <review run's name> <findings made> <findings confirmed>   (what a review was worth, kept in review-results.csv)
 #        cx.sh restart-check [hours]   (is a Codex run in progress, so that restarting the computer or Claude would cut it off? Starts nothing)
+#        cx.sh set budget|lead <mode>   (saves one mode in plans.md, for every project; only when the user chose it)
+#        cx.sh panel   (what the control panel shows, as lines of tab-separated values. Changes nothing)
 #        [CX_EFFORT=medium|high|xhigh|max] [CX_MODEL=name] [CX_ROUNDS=1|2|3] [CX_EXTRA_ROUND=<this run's name>] [CX_LOW_OK=<the task's run folder name>] [CX_BUDGET=<mode>] [CX_LEAD=<mode>] cx.sh build|read|fix <run-folder> <name> <work-folder> [session-id, for fix]
 # Run folders live in ~/codex-handoff/runs and worktrees in ~/codex-handoff/worktrees.
 # CODEX_HANDOFF_HOME moves the whole folder; CODEX_HANDOFF_WORKTREES moves only the worktrees. Both must be full paths.
@@ -40,7 +42,7 @@ under() { case "$(norm <<< "$1")" in "$(norm <<< "$2")"/*) return 0 ;; esac; ret
 # Apps started from the desktop often miss these folders, where the Codex installers put it.
 PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/AppData/Local/Programs/OpenAI/Codex/bin:$HOME/AppData/Roaming/npm"
 # A new Mac has a git command that only offers to install the real one, so run it.
-case "${1:-}" in plans|limits|resume|restart-check|findings|account) ;; *)
+case "${1:-}" in plans|limits|resume|restart-check|findings|account|panel|set) ;; *)
   git --version >/dev/null 2>&1 || die "Git is not installed, or its installation is not finished"
   codex=$(command -v codex.exe || command -v codex.cmd || command -v codex) || die "Codex is not installed" ;;
 esac
@@ -457,6 +459,55 @@ if [ "${1:-}" = limits ]; then
   elif [ "$step" = 4 ] && [ "$rd" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ]; then out_of "the usage record shows the limit" "$rd" || { echo "$unsaved" >&2; exit 3; }; fi
   if [ -e "$stopfile" ]; then stopped; else echo "cx: $(advice "$step" "$rd")"; fi
   exit 0
+fi
+# set: one mode in plans.md, the other lines as they are.
+if [ "${1:-}" = set ]; then
+  [ $# -eq 3 ] || die "usage: cx.sh set budget|lead <mode>"
+  case "$2" in budget) known="Codex-first|Claude-first|Best value|Max quality" ;; lead) known="Auto|Supervisor|Planner|Lead" ;; *) die "usage: cx.sh set budget|lead <mode>" ;; esac
+  value=$(tr '|' '\n' <<< "$known" | grep -ixF -- "$3") || die "$2 must be one of: $known"
+  [ -s "$home/plans.md" ] || die "plans.md is not set up yet. Run cx.sh plans"
+  [ "$(tr -d '\r' < "$home/plans.md" | grep -ciE "^[[:space:]]*$2[[:space:]]*:")" = 1 ] || die "plans.md must have one '$2:' line. Run cx.sh plans"
+  new=$(tr -d '\r' < "$home/plans.md" | awk -v k="$2" -v v="$value" '{ l = tolower($0) } l ~ "^[[:space:]]*" k "[[:space:]]*:" { print k ": " v; next } { print }') && [ -n "$new" ] || die "cannot read $home/plans.md"
+  { printf '%s\n' "$new" > "$home/plans.md.new" && mv -f "$home/plans.md.new" "$home/plans.md"; } 2>/dev/null
+  [ "$(plan "$2")" = "$value" ] || die "cannot write $home/plans.md"
+  echo "cx: saved in $home/plans.md: $2: $value"; exit 0
+fi
+# panel: the facts behind limits, account and restart-check for a program to read. Unlike limits, it never stops Codex
+# and saves nothing about the accounts.
+if [ "${1:-}" = panel ]; then
+  out() { local IFS=$'\t'; printf '%s\n' "$*"; }
+  show() {
+    can_run=yes; room "$1" || can_run=no
+    rd=$rec; s=$step; at=
+    case "$rd" in ''|unread*) ;; *) at=$(epoch "${rd%% *}") ;; esac
+    [ "$s" != 4 ] || [ "$rd" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ] || s=resumed
+    credits=no; ! grep -qE '"(has_credits|unlimited)":true' <<< "$rd" || credits=yes
+    out usage "$1" "$s" "$at" "$credits" "$can_run"
+    while IFS= read -r w; do
+      u=$(field used_percent "$w"); m=$(field window_minutes "$w"); r=$(field resets_at "$w"); m=${m%%.*}; r=${r%%.*}
+      [ -n "$u" ] || continue
+      gone=; state=live
+      if [ -n "$r" ] && [ "$r" -le "$now" ]; then state=old
+      elif [ -n "$r" ] && [ "${m:-0}" -gt 0 ]; then gone=$(( (m * 60 - (r - now)) * 100 / (m * 60) )); [ "$gone" -ge 0 ] || gone=0; fi
+      out window "$1" "${m:-0}" "$(ceil "$u")" "$gone" "$r" "$state"
+    done < <(windows "$rd")
+  }
+  can=none; other_room=no; by=auto; [ -z "$backup" ] || { can=$(backup_why); [ -n "$can" ] || can=ok; }
+  if [ "$two" = yes ]; then
+    pick || :; ! spare || other_room=yes
+    case "$(tr -d '\r\n' 2>/dev/null < "$home/codex-account.txt")" in main|backup) by=chosen ;; esac
+  fi
+  # The account in use, whether the second one can be used, which comes first, who decided that, and whether the other one has plenty left.
+  out tz "$(date +%z)"; out account "$acct" "$can" "$pref" "$by" "$other_room"
+  show main; [ "$can" != ok ] || show backup
+  # Runs in progress: started, not finished, and still inside their time limit. The list of processes is not read here.
+  perl -e 'my ($runs, $now) = @ARGV; opendir(my $d, $runs) or exit 0;
+    for my $task (sort readdir $d) { next if $task =~ /^\./; opendir(my $t, "$runs/$task") or next; my %f = map { $_ => 1 } readdir $t;
+      for my $f (sort keys %f) { next unless $f =~ /^(.+)-run\.txt$/; my $n = $1; next if $f{"$n-exit.txt"};
+        my $s = (stat "$runs/$task/$f")[9] or next; open(my $h, "<", "$runs/$task/$f") or next; my ($m) = split / /, <$h> // "";
+        my $max = $m eq "build" ? 5400 : $m eq "fix" ? 3600 : 1800; next if $now - $s > $max + 60;
+        print join("\t", "running", $task, $n, $m, $s), "\n" } }' "$home/runs" "$now" 2>/dev/null
+  out end; exit 0
 fi
 # restart-check: would a restart cut off a Codex run? It reads the run folders and the list of processes, and starts,
 # stops and changes nothing. A run is open while it has a -run.txt and no -exit.txt. An open run that a Codex process
