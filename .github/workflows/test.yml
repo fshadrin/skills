@@ -105,11 +105,18 @@ jobs:
           [ "$rc" = 2 ] || { echo "the installed PowerShell hook answered $rc to a Codex run while stopped, not 2"; exit 1; }
           echo '{"tool_name":"PowerShell","tool_input":{"command":"git status"}}' | /bin/bash "$root/hooks/codex-guard.sh"
           echo '{}' | /bin/bash "$root/hooks/session-line.sh" | grep -q 'CODEX IS STOPPED'
+      # GitHub is often short of Macs, and a job that gets none turns the run red. So the Mac test of daily-review is a
+      # step here and not a job of its own. It also runs when a step above failed.
+      - name: "daily-review on a Mac: script tests in a throwaway home"
+        if: runner.os == 'macOS' && !cancelled()
+        working-directory: plugins/daily-review
+        run: /bin/bash tests/dr-test.sh
   daily-review:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-latest, windows-latest]
+        # The Mac test is the last step of the test job above.
+        os: [ubuntu-latest, windows-latest]
     name: daily-review (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     defaults:
