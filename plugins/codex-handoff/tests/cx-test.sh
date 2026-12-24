@@ -253,7 +253,7 @@ n=$((n+1)); head -1 "$H/runs-log.csv" | grep -q ",claude,account$" || { echo "FA
 LIMITHIT="You've hit your usage limit. Try again later." x 4 "a limit on the main account moves runs to the backup" "Start it again under a new name" bash "$CX" read "$R" k2 "$W"
 n=$((n+1)); [ -s "$H/codex-on-backup.md" ] && [ ! -e "$H/codex-stopped.md" ] || { echo "FAIL: no switch, or a stop"; fail=1; }
 if [ "$2" = unix ]; then mkdir "$T/spy"; printf '#!/bin/sh\necho "$CODEX_HOME" > "%s/seen"\nexec "%s/bin/codex" "$@"\n' "$T" "$T" > "$T/spy/codex"; chmod +x "$T/spy/codex"
-  PATH="$T/spy:$PATH" t ok "the next run uses the backup folder" bash "$CX" read "$R" k3 "$W"; n=$((n+1)); [ "$(cat "$T/seen")" = "$BK" ] || { echo "FAIL: CODEX_HOME -> $(cat "$T/seen")"; fail=1; }
+  PATH="$T/spy:$PATH" t ok "the next run uses the backup folder" bash "$CX" read "$R" k3 "$W"; n=$((n+1)); [ "$(cd "$(cat "$T/seen")" 2>/dev/null && pwd -P)" = "$(cd "$BK" && pwd -P)" ] || { echo "FAIL: CODEX_HOME -> $(cat "$T/seen")"; fail=1; }
 else t ok "the next run uses the backup account" bash "$CX" read "$R" k3 "$W"; fi
 n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",k3,read,.*,5%,.*,backup$" || { echo "FAIL: backup run in the log -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
 x 0 "account, on backup" "account: backup" bash "$CX" account; lim "limits on the backup account" "runs use the backup account"
