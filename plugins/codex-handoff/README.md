@@ -99,7 +99,7 @@ Big, risky and creative work always gets max quality, unless you turn it off for
 
 ### A backup ChatGPT account
 
-If you have a second ChatGPT account of your own, Codex can carry on with it when the first one's limit is reached. Say `set up my second ChatGPT account as backup`: Claude creates a second Codex folder, you sign in to the second account there, and one line in `plans.md` names the folder. From then on, runs move to the backup account when the main one is out, the run log says which account each run used, and Codex only stops when both are out. Going back to the main account is your call.
+If you have a second ChatGPT account of your own, Codex can carry on with it when the first one's limit is reached. Say `set up my second ChatGPT account as backup`: Claude creates a second Codex folder, you sign in to the second account there, and one line in `plans.md` names the folder. From then on, runs move to the backup account when the main one is out, the run log says which account each run used, and Codex only stops when both are out. When the main account's reset time has passed, runs go back to it by themselves, and return to the backup if it turns out to be still out.
 
 Know the risk first. OpenAI's Terms of Use tell users not to "circumvent any rate limits or restrictions", and OpenAI has not said whether a second paid account of your own counts. It can suspend accounts that break its terms. The ways OpenAI itself offers are extra credits, a larger plan, or an API key. This is off unless you turn it on, and never use someone else's account.
 

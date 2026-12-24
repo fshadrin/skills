@@ -18,6 +18,7 @@
 # every run until "cx.sh resume" (if that file can't be written, the script says so and nothing blocks the next run). A run that finished its work as the limit was reached exits 0 and prints CODEX IS STOPPED.
 # Exit 4 means this run did not succeed because the main account's limit was reached, and later runs use the backup
 # account that plans.md names (codex_backup: <full path of a second Codex folder>): start the run again under a new name.
+# On the backup account, a run goes back to the main account once the reset time in that account's usage record has passed.
 # CX_LOW_OK: at 85% or more used, a run starts only with the user's OK for that task. CX_BUDGET and CX_LEAD name the
 # modes this task really runs in, for the log, when they differ from plans.md.
 set -u
@@ -320,7 +321,31 @@ out_of() {
   [ "$acct" = main ] || why=" on the backup account too"
   stop_codex "$1$why" "$2"
 }
-moved() { echo "cx: THE MAIN ACCOUNT'S LIMIT IS REACHED. Runs now use the backup account ($backup). Tell the user in the next report. Going back to the main account is their decision, never assumed from a reset time: cx.sh account main"; }
+moved() { echo "cx: THE MAIN ACCOUNT'S LIMIT IS REACHED. Runs now use the backup account ($backup). Tell the user in the next report. Runs go back to the main account by themselves once the reset time in its usage record has passed; before that, only on the user's word: cx.sh account main"; }
+# On the backup account: may runs go back to the main account? Prints why, or nothing. It changes nothing.
+# Yes when the script itself moved the runs (not the user, with cx.sh account backup) and either the main account has a
+# newer usage record than at the move that shows room, or every reset time in its record passed 5 minutes ago or more.
+# One try per reset time (codex-main-tried.txt): if the main account is still out, the run that finds out moves the
+# runs to the backup account again, and they stay there until a later reset time or the user's word.
+main_ready() {
+  [ "$acct" = backup ] && [ -s "$backupfile" ] || return 0
+  local saved mrd mstep mlast
+  saved=$(sed -n 's/^Main account usage record: //p' "$backupfile" | head -n 1); [ -n "$saved" ] || return 0
+  use main; mrd=$(reading); assess "$mrd"; mstep=$step; use backup
+  mlast=$(windows "$mrd" | sed -n 's/.*"resets_at":\([0-9][0-9]*\).*/\1/p' | sort -n | tail -n 1)
+  case "$mstep" in 0|1|2|3) [ "$mrd" = "$saved" ] || { echo "a newer usage record of the main account shows room again"; return 0; } ;; esac
+  [ -n "$mlast" ] && [ "$mlast" -le $((now - 300)) ] && [ "$mlast" != "$(cat "$home/codex-main-tried.txt" 2>/dev/null)" ] || return 0
+  echo "the main account's reset time ($(when "$mlast")) has passed"
+}
+# Goes back, if main_ready says so. The old record of the reached limit is passed over as after cx.sh resume: the
+# run itself shows whether the main account works again.
+back_to_main() {
+  local why rd last; why=$(main_ready); [ -n "$why" ] || return 1
+  use main; rd=$(reading); last=$(windows "$rd" | sed -n 's/.*"resets_at":\([0-9][0-9]*\).*/\1/p' | sort -n | tail -n 1)
+  { printf '%s\n' "${last:-none}" > "$home/codex-main-tried.txt" && printf '%s\n' "$rd" > "$home/codex-resumed.txt" && rm -f "$backupfile"; } 2>/dev/null
+  if [ -e "$backupfile" ] || [ "$(cat "$home/codex-resumed.txt" 2>/dev/null)" != "$rd" ]; then use backup; return 1; fi
+  echo "cx: BACK ON THE MAIN ACCOUNT: $why. If its limit is still reached, the run that finds out moves the runs to the backup account again. Tell the user in the next report"
+}
 stop_codex() {
   [ -s "$stopfile" ] || printf 'Codex stopped %s\nWhy: %s\nUsage record: %s\nOnly the user restarts it. After their OK: cx.sh resume\n' "$(date -u +%Y-%m-%dT%H:%MZ)" "$1" "${2:-none}" 2>/dev/null > "$stopfile"
   rm -f "$home/codex-resumed.txt" 2>/dev/null
@@ -392,7 +417,7 @@ if [ "${1:-}" = account ]; then
     main) rm -f "$backupfile" 2>/dev/null; [ ! -e "$backupfile" ] || { echo "cx: could not go back: $home can't be written. Runs still use the backup account" >&2; exit 3; }
           echo "cx: runs use the main account again. This is only right if the user said so" ;;
     backup) [ -z "$why" ] || die "the backup account can't be used: $why"
-            [ -s "$backupfile" ] || printf 'Runs use the backup account since %s\nWhy: cx.sh account backup\nBackup account folder: %s\nBack to the main account, only after the user says so: cx.sh account main\n' "$(date -u +%Y-%m-%dT%H:%MZ)" "$backup" 2>/dev/null > "$backupfile"
+            [ -s "$backupfile" ] || printf 'Runs use the backup account since %s\nWhy: cx.sh account backup. Runs stay here until cx.sh account main\nBackup account folder: %s\nBack to the main account, only after the user says so: cx.sh account main\n' "$(date -u +%Y-%m-%dT%H:%MZ)" "$backup" 2>/dev/null > "$backupfile"
             [ -s "$backupfile" ] || die "cannot write $backupfile"
             echo "cx: runs use the backup account ($backup). This is only right if the user said so" ;;
     *) die "usage: cx.sh account [main|backup]" ;;
@@ -417,6 +442,7 @@ if [ "${1:-}" = limits ]; then
     was=$acct; s1=$step; r1=$report; [ "$acct" = main ] && use backup || use main
     rd2=$(reading); assess "$rd2"; echo "cx: the $acct account, not in use${rd2:+, last recorded ${rd2%% *} (UTC)}"; printf '%s' "$report"
     use "$was"; step=$s1; report=$r1
+    why=$(main_ready); assess "$rd"; [ -z "$why" ] || echo "cx: $why: the next run goes back to the main account"
   fi
   if [ -e "$stopfile" ]; then stopped; else echo "cx: $(advice "$step" "$rd")"; fi
   exit 0
@@ -547,6 +573,7 @@ if [ "$mode" != read ]; then
   [ -z "$(git rev-parse --show-prefix)" ] || die "not a worktree root: $work"
 fi
 if [ -e "$stopfile" ]; then stopped >&2; exit 3; fi
+back_to_main >&2
 # Rounds in which Codex began or finished a turn for this task. A start that failed before that doesn't count, whatever it logged.
 # A log that can't be read counts as a round: the limit must not open because a file is unreadable.
 rounds() {

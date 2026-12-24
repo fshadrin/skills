@@ -6,7 +6,8 @@ What changed in each version of codex-handoff, newest first. Dates are the day t
 
 - Optional backup account. A line `codex_backup: <full path of a second Codex folder>` in `plans.md` names a second ChatGPT account of the user's own, signed in to a Codex folder of its own. When the main account's limit is reached, runs move to it, and Codex stops only when both accounts are out. Without the line nothing changes.
 - A run cut off by the move exits with 4 and is started again under a new name. A fix run can't resume a session of the other account: the script refuses it and says to give the fix as a build run.
-- `cx.sh account` says which account runs use. `cx.sh account main` sends runs back to the main account, only after the user says so; a passed reset time never does it.
+- Runs go back to the main account by themselves once every reset time in its last usage record passed 5 minutes ago or more, or a newer record shows room. The run that follows is the test: if the account is still out, runs move to the backup again, and the same reset time is not tried twice. A stop with both accounts out still waits for the user.
+- `cx.sh account` says which account runs use. `cx.sh account main` and `cx.sh account backup` set it by hand, only after the user says so; runs the user moved to the backup stay there.
 - `cx.sh limits` shows the account in use and the other account's last record. `cx.sh check` checks both sign-ins.
 - `runs-log.csv` has an `account` column: `main` or `backup`. Older lines get `n/a`.
 - `references/backup-account.md` says how to set it up and what to tell the user first: OpenAI's Terms of Use tell users not to "circumvent any rate limits or restrictions", and OpenAI has not said whether a second paid account of the user's own counts.
