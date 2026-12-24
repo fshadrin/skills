@@ -4,11 +4,14 @@ What changed in each version of codex-handoff, newest first. Dates are the day t
 
 ## 1.8.0 (2026-12-24)
 
-- Optional backup account. A line `codex_backup: <full path of a second Codex folder>` in `plans.md` names a second ChatGPT account of the user's own, signed in to a Codex folder of its own. When the main account's limit is reached, runs move to it, and Codex stops only when both accounts are out. Without the line nothing changes.
-- A run cut off by the move exits with 4 and is started again under a new name. A fix run can't resume a session of the other account: the script refuses it and says to give the fix as a build run.
-- Runs go back to the main account by themselves once every reset time in its last usage record passed 5 minutes ago or more, or a newer record shows room. The run that follows is the test: if the account is still out, runs move to the backup again, and the same reset time is not tried twice. A stop with both accounts out still waits for the user.
-- `cx.sh account` says which account runs use. `cx.sh account main` and `cx.sh account backup` set it by hand, only after the user says so; runs the user moved to the backup stay there.
-- `cx.sh limits` shows the account in use and the other account's last record. `cx.sh check` checks both sign-ins.
+- Optional second ChatGPT account of the user's own, signed in to a Codex folder of its own. The line `codex_backup: <full path of that folder>` in `plans.md` turns it on, and `codex_first: main | backup` says which account runs use first. Runs use the other account when that one is out, and return once it has room again: a newer usage record shows it, or its reset time passed 5 minutes ago or more. The run that follows is the test, and the same reset time is not tried twice. Without the lines nothing about accounts changes.
+- A run that hits one account's limit goes on with the other one in the same call: in the same conversation, copied to the other account's folder, or where that account can't read it, in a new one with the brief, the last messages and the work so far. Codex is told to check what is already done and redo nothing finished. Exit 4 is for the cases where the run can't go on by itself.
+- When a build or fix run hits the limit, its work, new files too, is saved as a commit under `refs/codex-handoff/<task>/<run>`, also with one account. The branch, the index and the files are not touched, and env files are left out.
+- A fix run goes on with the newest copy of its session, whichever account it ran on.
+- While the other account has room, a high use of the one in use (ahead of pace, or 85%) neither blocks a run nor moves work to Claude.
+- Codex stops only when both accounts are out, and that stop still waits for the user.
+- `cx.sh account` says which account runs use. `cx.sh account main` or `backup` puts one first, only after the user says so, and `cx.sh account auto` ends that.
+- `cx.sh limits` shows both accounts. `cx.sh check` checks both sign-ins.
 - `runs-log.csv` has an `account` column: `main` or `backup`. Older lines get `n/a`.
 - `references/backup-account.md` says how to set it up and what to tell the user first: OpenAI's Terms of Use tell users not to "circumvent any rate limits or restrictions", and OpenAI has not said whether a second paid account of the user's own counts.
 

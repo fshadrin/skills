@@ -14,11 +14,12 @@ Part of the codex-handoff skill. `SKILL.md` in the folder above says when to rea
   lead: Auto | Supervisor | Planner | Lead
   codex_out: ask | carry-on
   codex_backup: <full path of a second Codex folder>
+  codex_first: main | backup
   ```
 
   `codex_out` is optional and says what happens to ordinary work when Codex's limit is reached. With `ask`, or without the line, everything waits for the user. With `carry-on`, ordinary work that is not in Max quality goes on with Claude alone and is marked "Not reviewed by Codex"; Big, risky and creative work, and any task in Max quality, still waits. The line counts only when it is there exactly once. Save `carry-on` only when the user chose it in their own words.
 
-  `codex_backup` is optional too: a second ChatGPT account of the user's own that takes over when the first one's limit is reached. Leave the line out unless the user asks for it, and follow `references/backup-account.md` before saving it.
+  `codex_backup` is optional too: a second ChatGPT account of the user's own that takes over when the first one's limit is reached. `codex_first: backup` has runs use that second account first, and the main one when it is out. Leave both lines out unless the user asks for it, and follow `references/backup-account.md` before saving it.
 
 | The user has | Recommend | Also fits |
 |---|---|---|

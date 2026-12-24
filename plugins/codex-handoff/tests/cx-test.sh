@@ -15,6 +15,9 @@ echo "$* key=$CODEX_API_KEY" >> "$A"
 [ "$1 $2" = "login status" ] && { echo "$LOGIN" >&2; [ "$LOGIN" != "Not logged in" ]; exit; }
 [ "$1" = --version ] && exit
 [ "$SID" = hang ] && { trap '' TERM; sleep 20; sleep 20; }
+# LIMITIN=main|backup: only that account is out. NORESUME: this account can't read the other one's conversation.
+[ "$LIMITIN" = main ] && [ -n "$CODEX_HOME" ] && LIMITHIT=; [ "$LIMITIN" = backup ] && [ -z "$CODEX_HOME" ] && LIMITHIT=
+case "$NORESUME $*" in 1*" resume "*) echo '{"type":"error","message":"no rollout found"}'; exit 1 ;; esac
 [ -n "$LIMITHIT" ] && { echo "{\"type\":\"thread.started\",\"thread_id\":\"$SID\"}"; echo "{\"type\":\"turn.failed\",\"error\":{\"message\":\"$LIMITHIT\"}}"; exit 1; }
 [ -n "$NOISE" ] && { echo "warning: usage limit information is unavailable" >&2; echo '{"type":"item.completed","item":{"type":"error","message":"You have hit your usage limit, said a warning"}}'; echo '{"type":"error","message":"stream disconnected"}'; exit 1; }
 [ -n "$BURN" ] && echo "$BURNLINE" >> "$BURN"
@@ -22,7 +25,7 @@ while [ $# -gt 0 ]; do [ "$1" = -o ] && [ -z "$NOANSWER" ] && echo answer > "$2"
 echo "{\"type\":\"thread.started\",\"thread_id\":\"$SID\"}"; echo '{"type":"turn.completed"}'
 F
 chmod +x "$T/bin/codex"
-else printf '%s\r\n' '@echo off' 'echo %*>>"%~dp0..\args"' 'if "%1"=="login" (echo %LOGIN%& exit /b 0)' 'if not "%LIMITHIT%"=="" (echo {"type":"thread.started","thread_id":"%SID%"}& echo {"type":"turn.failed","error":{"message":"%LIMITHIT%"}}& exit /b 1)' 'echo {"type":"thread.started","thread_id":"%SID%"}' 'echo {"type":"turn.completed"}' 'if "%NOANSWER%"=="" call :w %*' 'exit /b 0' ':w' 'if "%~1"=="" exit /b 0' 'if "%~1"=="-o" goto o' 'shift' 'goto w' ':o' 'echo answer>%2' > "$T/bin/codex.cmd"; fi
+else printf '%s\r\n' '@echo off' 'echo %*>>"%~dp0..\args"' 'if "%1"=="login" (echo %LOGIN%& exit /b 0)' 'if "%LIMITIN%"=="main" if not "%CODEX_HOME%"=="" set LIMITHIT=' 'if "%LIMITIN%"=="backup" if "%CODEX_HOME%"=="" set LIMITHIT=' 'if not "%LIMITHIT%"=="" (echo {"type":"thread.started","thread_id":"%SID%"}& echo {"type":"turn.failed","error":{"message":"%LIMITHIT%"}}& exit /b 1)' 'echo {"type":"thread.started","thread_id":"%SID%"}' 'echo {"type":"turn.completed"}' 'if "%NOANSWER%"=="" call :w %*' 'exit /b 0' ':w' 'if "%~1"=="" exit /b 0' 'if "%~1"=="-o" goto o' 'shift' 'goto w' ':o' 'echo answer>%2' > "$T/bin/codex.cmd"; fi
 cd "$T/main"; git init -q .; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
 git worktree add -q "$W" -b cx/self; git worktree add -q "$W2" -b cx/self-b; mkdir "$T/x"; git worktree add -q "$T/x/self" -b cx/elsewhere
 for n in a b c d e f g h i j partial -x; do echo brief > "$R/$n-brief.md"; echo brief > "$T/outside/$n-brief.md"; done
@@ -237,46 +240,71 @@ out=$(bash "$CX" plans 2>&1); n=$((n+1)); grep -q "'budget:'\|'lead:'" <<< "$out
 printf "${good}codex_reports: plus\r\n" | sed 's/Supervisor/Planner/' > "$H/plans.md"; pl "Planner is a lead mode" "plans: ok"
 printf "${good}codex_reports: plus\r\ncodex_out: maybe\r\n" > "$H/plans.md"; pl "bad codex_out" "'codex_out:' must be one of: ask|carry-on"
 printf "${good}codex_reports: plus\r\ncodex_out: ask\r\n" > "$H/plans.md"; pl "codex_out: ask" "plans: ok"
-# A backup account: a second Codex folder named in plans.md takes over when the main account's limit is reached.
-BK="$T/backup home"; BS="$BK/sessions/2026/12/18"; mkdir -p "$BS"; rm -f "$H/codex-stopped.md" "$H/codex-resumed.txt"
-for b in k1 k2 k3 k4 k5 k6 k7 k8 k9; do echo brief > "$R/$b-brief.md"; done
+# Two accounts: a second Codex folder named in plans.md. Each run uses the account that comes first, or the other one when that is out.
+export A="$T/args"; BK="$T/backup home"; BS="$BK/sessions/2026/12/18"; mkdir -p "$BS"; rm -f "$H/codex-stopped.md" "$H/codex-resumed.txt"; HIT="You've hit your usage limit. Try again later."
+two() { printf "${good}codex_reports: plus\ncodex_backup: $BK\n$1" > "$H/plans.md"; }
+logged() { n=$((n+1)); tail -${3:-1} "$H/runs-log.csv" | head -1 | grep -q "$2" || { echo "FAIL: $1 -> $(tail -2 "$H/runs-log.csv")"; fail=1; }; }
+is() { n=$((n+1)); local d=$1; shift; "$@" >/dev/null 2>&1 || { echo "FAIL: $d"; fail=1; }; }
+# usage <main|backup> <percent> <reset time>: that account's usage record, always newer than the last one.
+hour=1000; usage() { local f=$F; [ "$1" = main ] || f="$BS/rollout-k.jsonl"; hour=$((hour+1)); rec "2026-12-18T${hour:0:2}:${hour:2:2}:00Z" "$(win $2 $3)" >> "$f"; }
+fresh() { rm -f "$H"/codex-out-*.txt "$H/codex-account.txt" "$H/codex-stopped.md" "$H/codex-resumed.txt"; usage main 20.0 $soon; usage backup 5.0 $soon; }
+for b in k1 k2 k3 k4 k5 k6 k7 k8 k9 m1 m2 m3 m4 m5 m6 m7 m8 o1 o2 o3 o4 o5 o6 o7 o8 o9; do echo "brief of $b" > "$R/$b-brief.md"; done
 printf "${good}codex_reports: plus\ncodex_backup: relative/folder\n" > "$H/plans.md"; pl "a backup folder that is not a full path" "must be a full path"
 printf "${good}codex_reports: plus\ncodex_backup: $T/none\n" > "$H/plans.md"; pl "a backup folder that does not exist" "does not exist"
 printf "${good}codex_reports: plus\ncodex_backup: $HOME/.codex\n" > "$H/plans.md"; pl "the main folder as backup" "the main account's own Codex folder"
-printf "${good}codex_reports: plus\ncodex_backup: $BK\n" > "$H/plans.md"; pl "a backup account" "Runs use the main account now"
+printf "${good}codex_reports: plus\ncodex_first: backup\n" > "$H/plans.md"; pl "codex_first without a second account" "needs a codex_backup line"
+two "codex_first: second\n"; pl "a bad codex_first" "'codex_first:' must be one of: main|backup"
+two; pl "a second account" "The main account comes first, and runs use the main account now"
 echo same > "$BK/auth.json"; echo same > "$HOME/.codex/auth.json"; pl "the same sign-in in both folders" "same sign-in"; echo other > "$BK/auth.json"; pl "two sign-ins" "plans: ok"
-x 0 "account, on main" "account: main. Backup account folder" bash "$CX" account; x 0 "check names both accounts" "both accounts are signed in" bash "$CX" check
-rm -f "$HOME/.codex/archived_sessions"/*.jsonl; rm "$F"; rec 2026-12-18T12:00:00Z "$(win 20.0 $soon)" > "$F"; rec 2026-12-18T12:00:00Z "$(win 5.0 $soon)" > "$BS/rollout-k.jsonl"
+x 0 "account, on main" "account: main. The main account comes first" bash "$CX" account; x 0 "check names both accounts" "both accounts are signed in" bash "$CX" check
+rm -f "$HOME/.codex/archived_sessions"/*.jsonl; rm "$F"; fresh
 lim "limits shows the other account" "the backup account, not in use"; lim "its usage" "week: 5% used"
-t ok "a run on the main account" bash "$CX" read "$R" k1 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",k1,read,.*,main$" || { echo "FAIL: account in the log -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
+t ok "a run on the main account" bash "$CX" read "$R" k1 "$W"; logged "account in the log" ",k1,read,.*,main$"
 n=$((n+1)); head -1 "$H/runs-log.csv" | grep -q ",claude,account$" || { echo "FAIL: no account column -> $(head -1 "$H/runs-log.csv")"; fail=1; }
-LIMITHIT="You've hit your usage limit. Try again later." x 4 "a limit on the main account moves runs to the backup" "Start it again under a new name" bash "$CX" read "$R" k2 "$W"
-n=$((n+1)); [ -s "$H/codex-on-backup.md" ] && [ ! -e "$H/codex-stopped.md" ] || { echo "FAIL: no switch, or a stop"; fail=1; }
+# A limit on one account: the same call goes on with the other one, here in the same conversation.
+mkdir -p "$S"; { echo '{"type":"session_meta"}'; rec 2026-12-18T09:00:00Z "$(win 99.0 $soon)"; tok 2026-12-18T09:00:01Z 77; } > "$S/rollout-x-builder.jsonl"
+echo half > "$W/half-done.txt"; echo secret > "$W/.env"; before=$(git -C "$W" status --porcelain --ignored)
+LIMITIN=main LIMITHIT=$HIT x 0 "a limit on main: the run goes on with the backup" "in the same conversation" bash "$CX" build "$R" k2 "$W"; is "same conversation" grep -q -- "-s workspace-write resume builder .*k2.md" "$T/args"
+logged "the first part in the log" ",k2-part1,build,.*,limit,.*,main$" 2; logged "the second part in the log" ",k2,build,.*,ok,.*,backup$"
+is "the first part's events are kept" grep -q "usage limit" "$R/k2-part1.jsonl"; is "the answer is under the run's name" test -s "$R/k2.md"; is "the run is told to look first" grep -q "look at git status" "$R/k2-carry.md"
+is "no stop" test ! -e "$H/codex-stopped.md"; is "main is known to be out" test -s "$H/codex-out-main.txt"
+is "the conversation was copied" test -s "$BS/rollout-x-builder.jsonl"; n=$((n+1)); ! grep -q 99 "$BS/rollout-x-builder.jsonl" && grep -q 77 "$BS/rollout-x-builder.jsonl" || { echo "FAIL: main's usage record went along, or the tokens did not"; fail=1; }
+saved=refs/codex-handoff/self/k2; is "work so far is saved" git -C "$W" cat-file -e "$saved:half-done.txt"; is "without env files" bash -c '! git -C "$1" cat-file -e "$2:.env"' _ "$W" "$saved"
+is "the worktree is as it was" test "$before" = "$(git -C "$W" status --porcelain --ignored)"; rm "$W/half-done.txt" "$W/.env"
 if [ "$2" = unix ]; then mkdir "$T/spy"; printf '#!/bin/sh\necho "$CODEX_HOME" > "%s/seen"\nexec "%s/bin/codex" "$@"\n' "$T" "$T" > "$T/spy/codex"; chmod +x "$T/spy/codex"
   PATH="$T/spy:$PATH" t ok "the next run uses the backup folder" bash "$CX" read "$R" k3 "$W"; n=$((n+1)); [ "$(cd "$(cat "$T/seen")" 2>/dev/null && pwd -P)" = "$(cd "$BK" && pwd -P)" ] || { echo "FAIL: CODEX_HOME -> $(cat "$T/seen")"; fail=1; }
 else t ok "the next run uses the backup account" bash "$CX" read "$R" k3 "$W"; fi
-n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",k3,read,.*,5%,.*,backup$" || { echo "FAIL: backup run in the log -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
-x 0 "account, on backup" "account: backup" bash "$CX" account; lim "limits on the backup account" "runs use the backup account"
-mkdir -p "$S"; echo '{}' > "$S/rollout-x-builder.jsonl"; x 2 "a fix can't resume the other account's session" "was run on the other account" bash "$CX" fix "$R" k4 "$W" builder; rm "$S/rollout-x-builder.jsonl"
-LIMITHIT="You've hit your usage limit. Try again later." x 3 "a limit on the backup account stops Codex" "CODEX IS STOPPED" bash "$CX" read "$R" k5 "$W"
-n=$((n+1)); grep -q "on the backup account too" "$H/codex-stopped.md" || { echo "FAIL: stop reason -> $(cat "$H/codex-stopped.md")"; fail=1; }
-x 0 "back to the main account" "main account again" bash "$CX" account main; x 0 "resume on main" "may run again" bash "$CX" resume; t ok "a run on main again" bash "$CX" read "$R" k6 "$W"
-n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",k6,read,.*,main$" || { echo "FAIL: main again in the log -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
-rec 2026-12-18T13:00:00Z "$(win 100.0 $soon)" >> "$F"; t ok "a full main record moves the run itself to the backup" bash "$CX" read "$R" k7 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",k7,read,.*,backup$" || { echo "FAIL: not moved before the run -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
-rec 2026-12-18T13:10:00Z "$(win 100.0 $soon)" >> "$BS/rollout-k.jsonl"; x 3 "both records full" "CODEX IS STOPPED" bash "$CX" read "$R" k8 "$W"
-bash "$CX" account main >/dev/null; bash "$CX" resume >/dev/null; rm "$BS/rollout-k.jsonl"; rec 2026-12-18T13:20:00Z "$(win 5.0 $soon)" > "$BS/rollout-k.jsonl"; rec 2026-12-18T13:30:00Z "$(win 100.0 $soon)" >> "$F"
-x 0 "limits moves to the backup at a full main record" "Runs now use the backup account" bash "$CX" limits; x 0 "account backup by hand, already there" "runs use the backup account" bash "$CX" account backup
-# Back to the main account by itself, once the reset time in its record has passed. The times are taken now: on a slow computer the start of these tests is minutes ago. Here runs are on the backup account, moved by the script at a full main record.
-for b in m1 m2 m3 m4 m5 m6 m7; do echo brief > "$R/$b-brief.md"; done
-t ok "main's reset time not passed: the run stays on the backup" bash "$CX" read "$R" m1 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",m1,read,.*,backup$" || { echo "FAIL: left the backup early -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
-rec 2026-12-18T13:40:00Z "$(win 100.0 $(( $(date +%s) - 30 )))" >> "$F"; t ok "reset time passed under 5 minutes ago: still the backup" bash "$CX" read "$R" m2 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",m2,read,.*,backup$" || { echo "FAIL: went back too soon"; fail=1; }
-rec 2026-12-18T13:50:00Z "$(win 100.0 $(( $(date +%s) - 600 )))" null false codex '"usage_limit_reached"' >> "$F"; lim "limits says the next run goes back" "the next run goes back to the main account"
-x 0 "reset time passed: the run goes back to main" "BACK ON THE MAIN ACCOUNT" bash "$CX" read "$R" m3 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",m3,read,.*,main$" && [ ! -e "$H/codex-on-backup.md" ] || { echo "FAIL: not back on main -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
-LIMITHIT="You've hit your usage limit. Try again later." x 4 "main still out after its reset time: back to the backup" "Start it again under a new name" bash "$CX" read "$R" m4 "$W"
-out=$(bash "$CX" read "$R" m5 "$W" 2>&1); n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",m5,read,.*,backup$" && ! grep -q "BACK ON THE MAIN" <<< "$out" || { echo "FAIL: a second try for the same reset time -> $out"; fail=1; }
-rec 2026-12-18T14:30:00Z "$(win 3.0 $soon)" >> "$F"; x 0 "a newer main record with room: back to main" "shows room again" bash "$CX" read "$R" m6 "$W"
-bash "$CX" account backup >/dev/null; t ok "moved by hand: the run stays on the backup" bash "$CX" read "$R" m7 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",m7,read,.*,backup$" || { echo "FAIL: left a backup the user chose -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
-rm -rf "$BK"; x 0 "a backup folder that went away" "Runs use the main account" bash "$CX" account; rm -f "$H/codex-on-backup.md" "$H/codex-stopped.md" "$H/codex-resumed.txt" "$H/codex-main-tried.txt"
+logged "backup run in the log" ",k3,read,.*,5%,.*,backup$"
+x 0 "account, on backup" "account: backup. The main account comes first" bash "$CX" account; lim "limits on the backup account" "runs use the backup account"
+# A fix goes on with the newest copy of its session, on whichever account it was.
+sleep 1; echo '{"newer":1}' >> "$S/rollout-x-builder.jsonl"; CX_EXTRA_ROUND=k4 t ok "a fix of the other account's session" bash "$CX" fix "$R" k4 "$W" builder; logged "the fix ran on the backup" ",k4,fix,.*,backup$"; is "with the newer copy" grep -q newer "$BS/rollout-x-builder.jsonl"
+rm "$S/rollout-x-builder.jsonl" "$BS/rollout-x-builder.jsonl"
+if [ "$2" = unix ]; then fresh; echo '{}' > "$S/rollout-x-builder.jsonl"
+  NORESUME=1 LIMITIN=main LIMITHIT=$HIT x 0 "a conversation the other account can't read: a new one goes on" "in a new conversation" bash "$CX" read "$R" k5 "$W"; is "with the brief" grep -q "brief of k5" "$R/k5-carry.md"
+  logged "the failed try in the log" ",k5-part2,read,.*,failed,.*,backup$" 2; rm -f "$S/rollout-x-builder.jsonl" "$BS/rollout-x-builder.jsonl"; fi
+fresh; LIMITIN=main LIMITHIT=$HIT x 0 "no session file: a new conversation goes on" "in a new conversation" bash "$CX" read "$R" k6 "$W"
+fresh; LIMITHIT=$HIT x 3 "a limit on both accounts stops Codex" "CODEX IS STOPPED" bash "$CX" read "$R" k7 "$W"; is "stop reason" grep -q "the main account has no room either" "$H/codex-stopped.md"
+x 0 "resume with two accounts" "may run again, on the main account" bash "$CX" resume; t ok "a run on main again" bash "$CX" read "$R" k8 "$W"; logged "main again in the log" ",k8,read,.*,main$"
+fresh; usage backup 90.0 $soon; LIMITIN=main LIMITHIT=$HIT x 4 "the other account is at 85%: ask first" "Nothing is lost" bash "$CX" read "$R" k9 "$W"; is "not stopped" test ! -e "$H/codex-stopped.md"
+fresh; usage main 90.0 $soon; t ok "85% on one account, room on the other: no question" bash "$CX" read "$R" m1 "$W"
+fresh; usage main 100.0 $soon; t ok "a full main record: the run uses the backup" bash "$CX" read "$R" m2 "$W"; logged "moved before the run" ",m2,read,.*,backup$"
+usage backup 100.0 $soon; x 3 "both records full" "CODEX IS STOPPED" bash "$CX" read "$R" m3 "$W"
+# Back to the account that comes first once its reset time has passed. The times are taken now: on a slow computer the start of these tests is minutes ago.
+fresh; usage main 100.0 $(( $(date +%s) - 30 )); t ok "reset time passed under 5 minutes ago: still the backup" bash "$CX" read "$R" m4 "$W"; logged "went back too soon" ",m4,read,.*,backup$"
+usage main 100.0 $(( $(date +%s) - 600 )); lim "limits says that runs are back on main" "runs use the main account"
+rec 2026-12-18T19:00:00Z "$(win 50.0 $soon)" "$(win 100.0 $(( $(date +%s) - 600 )) 300)" >> "$F"; lim "the full window decides, not the week's reset" "runs use the main account"
+rec 2026-12-18T19:01:00Z "$(win 100.0 $(( $(date +%s) - 600 )))" >> "$F"; hour=1910
+LIMITIN=main LIMITHIT=$HIT x 0 "main still out after its reset time: the run goes on with the backup" "went on with the backup account" bash "$CX" read "$R" m5 "$W"; logged "main was tried" ",m5-part1,read,.*,main$" 2
+t ok "the same reset time is not tried twice" bash "$CX" read "$R" m6 "$W"; logged "a second try for the same reset time" ",m6,read,.*,backup$"
+usage main 3.0 $soon; t ok "a newer main record with room" bash "$CX" read "$R" m7 "$W"; logged "not back on main" ",m7,read,.*,main$"
+# codex_first: backup, and the user's own choice above it
+fresh; two "codex_first: backup\n"; pl "the second account first" "The backup account comes first, and runs use the backup account now"; t ok "a run with the second account first" bash "$CX" read "$R" o1 "$W"; logged "not on the backup" ",o1,read,.*,backup$"
+LIMITIN=backup LIMITHIT=$HIT x 0 "a limit on the second account: the run goes on with main" "went on with the main account" bash "$CX" read "$R" o2 "$W"; logged "not on main" ",o2,read,.*,main$"
+usage backup 1.0 $soon; t ok "the second account has room again" bash "$CX" read "$R" o3 "$W"; logged "not back on the backup" ",o3,read,.*,backup$"
+x 0 "the user's own choice" "the main account comes first now" bash "$CX" account main; t ok "a run after it" bash "$CX" read "$R" o4 "$W"; logged "the choice was not followed" ",o4,read,.*,main$"
+x 0 "the choice shows" "by the user's choice" bash "$CX" account; x 0 "the choice ends" "plans.md decides again" bash "$CX" account auto; x 0 "back to plans.md" "account: backup" bash "$CX" account; x 2 "a wrong account name" "usage: cx.sh account" bash "$CX" account other
+rm -rf "$BK"; x 0 "a backup folder that went away" "account: main, the only one" bash "$CX" account; t ok "runs go on with main" bash "$CX" read "$R" o5 "$W"; LIMITHIT=$HIT x 3 "and stop at its limit" "The second account was not used" bash "$CX" read "$R" o6 "$W"
+rm -f "$H"/codex-out-*.txt "$H/codex-stopped.md" "$H/codex-resumed.txt"
 printf "${good}codex_reports: plus\n" > "$H/plans.md"; rm "$F"; rec 2026-12-18T14:00:00Z "$(win 20.0 $soon)" > "$F"
 # Every reference file the skill names exists, and every one that exists is named.
 SK="$(dirname "$CX")"; for f in $(grep -o 'references/[a-z-]*\.md' "$SK/SKILL.md" | sort -u); do n=$((n+1)); [ -f "$SK/$f" ] || { echo "FAIL: SKILL.md names $f, which is missing"; fail=1; }; done
