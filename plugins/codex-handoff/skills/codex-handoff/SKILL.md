@@ -79,7 +79,7 @@ The split also follows the Claude model this session runs on, without being aske
 - **Risky** means a mistake could do real harm to security, permissions, privacy, money, data or availability: auth, payments, personal data, data loss, migrations and deploy setup always count.
 - **Creative** means human taste decides how good it is, in anything people see, hear, read or experience, including the prompts and settings that shape it: portraits, character voices, dialogue, a new design, a brand, a story.
 
-For the rest, the user picks a mode with a line such as "use max quality" or "Claude-first for this project". It lasts for that conversation. If they say "always", save it as the project's default in that project's memory; if they say "everywhere", save it in `plans.md`. With nothing named, use the project's default, then the modes in `plans.md`, then **Codex-first**.
+For the rest, the user picks a mode with a line such as "use max quality" or "Claude-first for this project". It lasts for that conversation. If they say "always", save it as the project's default in that project's memory; if they say "everywhere", save it in `plans.md`. A line that starts with `codex-handoff panel:` carries what the user pressed in the control panel (`/codex-panel`): treat it as their own words here. With nothing named, use the project's default, then the modes in `plans.md`, then **Codex-first**.
 
 | | **Codex-first** | **Claude-first** | **Best value** | **Max quality** (always for big, risky and creative) |
 |---|---|---|---|---|

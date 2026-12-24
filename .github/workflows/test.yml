@@ -64,6 +64,7 @@ jobs:
           npm install -g @anthropic-ai/claude-code
           claude plugin validate ../..
           claude plugin validate .
+          claude plugin test .
           claude plugin marketplace add ../..
           claude plugin install codex-handoff@fshadrin-skills
       - name: The installed check finds Codex and asks for the sign-in
