@@ -97,6 +97,12 @@ Big, risky and creative work always gets max quality, unless you turn it off for
 | `use supervisor mode` | Claude plans and builds. Codex reviews and can veto |
 | `use lead mode` | Codex plans a longer project and builds it in batches. Claude checks each one |
 
+### A backup ChatGPT account
+
+If you have a second ChatGPT account of your own, Codex can carry on with it when the first one's limit is reached. Say `set up my second ChatGPT account as backup`: Claude creates a second Codex folder, you sign in to the second account there, and one line in `plans.md` names the folder. From then on, runs move to the backup account when the main one is out, the run log says which account each run used, and Codex only stops when both are out. Going back to the main account is your call.
+
+Know the risk first. OpenAI's Terms of Use tell users not to "circumvent any rate limits or restrictions", and OpenAI has not said whether a second paid account of your own counts. It can suspend accounts that break its terms. The ways OpenAI itself offers are extra credits, a larger plan, or an API key. This is off unless you turn it on, and never use someone else's account.
+
 ### Commands and the stop guard
 
 In Claude Code the plugin adds four commands: `/codex-handoff:limits` shows Codex's usage and whether it is stopped, `/codex-handoff:plans` shows or changes your saved plans, `/codex-handoff:mode` shows or switches the modes, and `/codex-handoff:restart-check` says whether a Codex run is in progress, so that restarting the computer or Claude would cut it off, and which tasks to pick up again afterwards. That check covers Codex runs only: it cannot see what a Claude session is in the middle of.

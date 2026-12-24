@@ -5,6 +5,7 @@
 #        cx.sh plans    (the subscriptions and modes the user saved in plans.md; needs neither Git nor Codex)
 #        cx.sh limits   (how much of the ChatGPT plan Codex has used, and how careful to be with it)
 #        cx.sh resume   (lets Codex run again after a reached limit; only after the user's OK)
+#        cx.sh account [main|backup]   (which ChatGPT account runs use, where plans.md names a backup one; changing it is only for after the user's OK)
 #        cx.sh findings <run-folder> <review run's name> <findings made> <findings confirmed>   (what a review was worth, kept in review-results.csv)
 #        cx.sh restart-check [hours]   (is a Codex run in progress, so that restarting the computer or Claude would cut it off? Starts nothing)
 #        [CX_EFFORT=medium|high|xhigh|max] [CX_MODEL=name] [CX_ROUNDS=1|2|3] [CX_EXTRA_ROUND=<this run's name>] [CX_LOW_OK=<the task's run folder name>] [CX_BUDGET=<mode>] [CX_LEAD=<mode>] cx.sh build|read|fix <run-folder> <name> <work-folder> [session-id, for fix]
@@ -15,6 +16,8 @@
 # session file gives them.
 # Exit 3 means this run did not succeed and Codex is stopped: its usage limit was reached, and codex-stopped.md blocks
 # every run until "cx.sh resume" (if that file can't be written, the script says so and nothing blocks the next run). A run that finished its work as the limit was reached exits 0 and prints CODEX IS STOPPED.
+# Exit 4 means this run did not succeed because the main account's limit was reached, and later runs use the backup
+# account that plans.md names (codex_backup: <full path of a second Codex folder>): start the run again under a new name.
 # CX_LOW_OK: at 85% or more used, a run starts only with the user's OK for that task. CX_BUDGET and CX_LEAD name the
 # modes this task really runs in, for the log, when they differ from plans.md.
 set -u
@@ -36,7 +39,7 @@ under() { case "$(norm <<< "$1")" in "$(norm <<< "$2")"/*) return 0 ;; esac; ret
 # Apps started from the desktop often miss these folders, where the Codex installers put it.
 PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/AppData/Local/Programs/OpenAI/Codex/bin:$HOME/AppData/Roaming/npm"
 # A new Mac has a git command that only offers to install the real one, so run it.
-case "${1:-}" in plans|limits|resume|restart-check|findings) ;; *)
+case "${1:-}" in plans|limits|resume|restart-check|findings|account) ;; *)
   git --version >/dev/null 2>&1 || die "Git is not installed, or its installation is not finished"
   codex=$(command -v codex.exe || command -v codex.cmd || command -v codex) || die "Codex is not installed" ;;
 esac
@@ -74,6 +77,34 @@ signed_in() {
 sessions="${CODEX_HOME:-$HOME/.codex}/sessions"; stopfile="$home/codex-stopped.md"; now=$(date +%s); nl=$'\n'
 # One value from the user's plans.md.
 plan() { [ -f "$home/plans.md" ] && tr -d '\r' < "$home/plans.md" | sed -n "s/^$1: *//p" | sed 's/ *$//'; }
+# A backup account: a second ChatGPT account of the user's own, signed in to a Codex folder of its own, which plans.md
+# names (codex_backup: <full path>). When the main account's limit is reached, runs go on with that one, and
+# codex-on-backup.md says so until the user sends runs back to the main account (cx.sh account main). Codex keeps its
+# sign-in, settings and session files in the folder CODEX_HOME names, so a run on the backup account gets that folder.
+had_home=${CODEX_HOME+yes}; main_home=${CODEX_HOME:-$HOME/.codex}; backup=$(plan codex_backup | head -n 1); backupfile="$home/codex-on-backup.md"; acct=main; switched=
+# Why the backup account can't be used, or nothing when it can.
+backup_why() {
+  [ -n "$backup" ] || { echo "plans.md has no codex_backup line"; return; }
+  case "$backup" in /*|[A-Za-z]:[/\\]*) ;; *) echo "codex_backup must be a full path: $backup"; return ;; esac
+  [ -d "$backup" ] || { echo "the codex_backup folder does not exist: $backup"; return; }
+  a=$(cd "$backup" 2>/dev/null && here | norm); b=$(cd "$main_home" 2>/dev/null && here | norm)
+  [ -n "$a" ] || { echo "the codex_backup folder can't be opened: $backup"; return; }
+  [ "$a" != "$b" ] || { echo "codex_backup is the main account's own Codex folder"; return; }
+  # The same sign-in file in both folders is one account, not two. The file is only compared, never shown.
+  if [ -s "$backup/auth.json" ] && [ -s "$main_home/auth.json" ] && cmp -s "$backup/auth.json" "$main_home/auth.json"; then echo "codex_backup holds the same sign-in as the main account"; fi
+}
+use() {
+  acct=$1
+  if [ "$1" = backup ]; then CODEX_HOME=$(cd "$backup" && here); export CODEX_HOME
+  elif [ -n "$had_home" ]; then CODEX_HOME=$main_home; export CODEX_HOME
+  else unset CODEX_HOME; fi
+  sessions="${CODEX_HOME:-$HOME/.codex}/sessions"
+}
+if [ -e "$backupfile" ]; then
+  why=$(backup_why)
+  if [ -z "$why" ]; then use backup
+  else echo "cx: $backupfile says runs use the backup account, but $why. Runs use the main account. Tell the user" >&2; fi
+fi
 # Codex's files are JSON, so they are read with a JSON parser (perl's JSON::PP), never by matching text: a tool's
 # output or a conversation can hold the same words. js reading: the newest usage record, by its own time, among the
 # files named on standard input, as "<time> <the fields below>". js events <file>: a run's own events, one per line.
@@ -273,6 +304,23 @@ advice() {
 }
 # A reached limit is saved, so that no later run starts until the user has decided. A passed reset time never clears it.
 unsaved=
+# The limit of the account in use is reached. From the main account, runs move to the backup account if plans.md
+# names one that can be used; otherwise, and from the backup account, Codex is stopped.
+out_of() {
+  switched=; local why=
+  if [ "$acct" = main ] && [ -n "$backup" ]; then
+    why=$(backup_why)
+    if [ -z "$why" ]; then
+      printf 'Runs use the backup account since %s\nWhy: %s\nMain account usage record: %s\nBackup account folder: %s\nBack to the main account, only after the user says so: cx.sh account main\n' "$(date -u +%Y-%m-%dT%H:%MZ)" "$1" "${2:-none}" "$backup" 2>/dev/null > "$backupfile"
+      if [ -s "$backupfile" ]; then use backup; switched=yes; return 0; fi
+      why="$backupfile can't be written"
+    fi
+    why=". The backup account was not used: $why"
+  fi
+  [ "$acct" = main ] || why=" on the backup account too"
+  stop_codex "$1$why" "$2"
+}
+moved() { echo "cx: THE MAIN ACCOUNT'S LIMIT IS REACHED. Runs now use the backup account ($backup). Tell the user in the next report. Going back to the main account is their decision, never assumed from a reset time: cx.sh account main"; }
 stop_codex() {
   [ -s "$stopfile" ] || printf 'Codex stopped %s\nWhy: %s\nUsage record: %s\nOnly the user restarts it. After their OK: cx.sh resume\n' "$(date -u +%Y-%m-%dT%H:%MZ)" "$1" "${2:-none}" 2>/dev/null > "$stopfile"
   rm -f "$home/codex-resumed.txt" 2>/dev/null
@@ -291,7 +339,7 @@ plans() {
     echo "cx: plans: not set. Ask the user which Claude and ChatGPT plans they have and which runs out first, let them choose the modes, then save $home/plans.md"; return 0
   fi
   bad=
-  for want in 'claude_plan:' 'claude_model:' 'chatgpt_plan:' 'tighter:codex|claude|neither|unknown' 'budget:codex-first|claude-first|best value|max quality' 'lead:auto|supervisor|planner|lead' '?codex_out:ask|carry-on'; do
+  for want in 'claude_plan:' 'claude_model:' 'chatgpt_plan:' 'tighter:codex|claude|neither|unknown' 'budget:codex-first|claude-first|best value|max quality' 'lead:auto|supervisor|planner|lead' '?codex_out:ask|carry-on' '?codex_backup:'; do
     optional=; case "$want" in '?'*) optional=1; want=${want#?} ;; esac
     key=${want%%:*}; values=${want#*:}; count=$(tr -d '\r' < "$home/plans.md" | grep -ciE "^[[:space:]]*$key[[:space:]]*:"); value=$(plan "$key" | tr 'A-Z' 'a-z')
     if [ -n "$optional" ] && [ "$count" -eq 0 ]; then continue
@@ -303,6 +351,9 @@ plans() {
   elif [ -n "$saw" ] && [ -n "$p" ] && [ "$saw" != "$p" ]; then echo "cx: plans: changed. Codex reported '$saw' when these were saved and reports '$p' now. Ask the user whether their plans changed, and save the file again"
   else echo "cx: plans: ok"
     [ -n "$saw" ] || [ -z "$p" ] || echo "cx: plans.md has no codex_reports line, so a later change of plan would go unnoticed. Add this line now: codex_reports: $p"
+  fi
+  if [ -n "$(tr -d '\r' < "$home/plans.md" | grep -iE '^[[:space:]]*codex_backup[[:space:]]*:')" ]; then
+    why=$(backup_why); [ -z "$why" ] && echo "cx: backup account: $backup. Runs use the $acct account now" || echo "cx: backup account: can't be used. $why"
   fi
   echo "cx: saved in $home/plans.md:"; cat "$home/plans.md"
 }
@@ -332,11 +383,41 @@ if [ "${1:-}" = resume ]; then
   [ ! -e "$stopfile" ] || { echo "cx: could not resume: $home can't be written. Codex is still stopped" >&2; exit 3; }
   echo "cx: Codex may run again. This is only right if the user said so after the stop"; exit 0
 fi
+if [ "${1:-}" = account ]; then
+  why=$(backup_why)
+  case "${2:-}" in
+    '') if [ -z "$backup" ]; then echo "cx: account: main. plans.md names no backup account (codex_backup: <full path of a second Codex folder>)"
+        elif [ -n "$why" ]; then echo "cx: account: main. The backup account can't be used: $why"
+        else echo "cx: account: $acct. Backup account folder: $backup"; [ ! -s "$backupfile" ] || sed 's/^/  /' "$backupfile"; fi ;;
+    main) rm -f "$backupfile" 2>/dev/null; [ ! -e "$backupfile" ] || { echo "cx: could not go back: $home can't be written. Runs still use the backup account" >&2; exit 3; }
+          echo "cx: runs use the main account again. This is only right if the user said so" ;;
+    backup) [ -z "$why" ] || die "the backup account can't be used: $why"
+            [ -s "$backupfile" ] || printf 'Runs use the backup account since %s\nWhy: cx.sh account backup\nBackup account folder: %s\nBack to the main account, only after the user says so: cx.sh account main\n' "$(date -u +%Y-%m-%dT%H:%MZ)" "$backup" 2>/dev/null > "$backupfile"
+            [ -s "$backupfile" ] || die "cannot write $backupfile"
+            echo "cx: runs use the backup account ($backup). This is only right if the user said so" ;;
+    *) die "usage: cx.sh account [main|backup]" ;;
+  esac
+  exit 0
+fi
 if [ "${1:-}" = limits ]; then
   rd=$(reading); assess "$rd"
+  [ -z "$backup" ] || echo "cx: runs use the $acct account"
   [ -z "$rd" ] || echo "cx: Codex usage, last recorded ${rd%% *} (UTC)"
   printf '%s' "$report"
-  if [ "$step" = 4 ] && [ "$rd" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ]; then stop_codex "the usage record shows the limit" "$rd" || { echo "$unsaved" >&2; exit 3; }; fi
+  if [ "$step" = 4 ] && [ "$rd" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ]; then
+    out_of "the usage record shows the limit" "$rd" || { echo "$unsaved" >&2; exit 3; }
+    if [ -n "$switched" ]; then
+      moved; rd=$(reading); assess "$rd"
+      [ -z "$rd" ] || echo "cx: backup account usage, last recorded ${rd%% *} (UTC)"
+      printf '%s' "$report"
+      if [ "$step" = 4 ]; then stop_codex "the usage records of both accounts show the limit" "$rd" || { echo "$unsaved" >&2; exit 3; }; fi
+    fi
+  elif [ -n "$backup" ] && [ -z "$(backup_why)" ]; then
+    # The other account's last record, for the user's decision. It changes nothing.
+    was=$acct; s1=$step; r1=$report; [ "$acct" = main ] && use backup || use main
+    rd2=$(reading); assess "$rd2"; echo "cx: the $acct account, not in use${rd2:+, last recorded ${rd2%% *} (UTC)}"; printf '%s' "$report"
+    use "$was"; step=$s1; report=$r1
+  fi
   if [ -e "$stopfile" ]; then stopped; else echo "cx: $(advice "$step" "$rd")"; fi
   exit 0
 fi
@@ -417,10 +498,16 @@ if [ "${1:-}" = check ]; then
   limited 60 "$codex" --version || die "Codex is installed but does not start"
   [ "$parser" = yes ] || die "perl with its JSON::PP module is needed to read Codex's files, and is not installed"
   signed_in
+  if [ -n "$backup" ]; then
+    why=$(backup_why); [ -z "$why" ] || die "the backup account can't be used: $why"
+    was=$acct; [ "$acct" = main ] && use backup || use main
+    other=$(signed_in 2>&1) || die "the $acct account: ${other#cx: }"
+    use "$was"; echo "cx: both accounts are signed in with ChatGPT. Runs use the $acct account; the backup account's folder is $backup"
+  fi
   echo "cx: ready. Codex is $codex, signed in with ChatGPT. Files go in $home, worktrees in $wthome"; exit 0
 fi
 [ "$parser" = yes ] || die "perl with its JSON::PP module is needed to read Codex's files, and is not installed"
-[ $# -ge 4 ] || die "usage: cx.sh check, cx.sh plans, cx.sh limits, cx.sh resume, cx.sh restart-check, cx.sh findings, or cx.sh build|read|fix <run-folder> <name> <work-folder> [session-id]"
+[ $# -ge 4 ] || die "usage: cx.sh check, cx.sh plans, cx.sh limits, cx.sh resume, cx.sh account, cx.sh restart-check, cx.sh findings, or cx.sh build|read|fix <run-folder> <name> <work-folder> [session-id]"
 mode=$1 run=$2 name=$3 work=$4 session=${5:-}
 # The run log is only worth analysing if every line says which Claude model worked with Codex.
 [ -n "${CX_CLAUDE:-}" ] || die "CX_CLAUDE is not set: put CX_CLAUDE=\"<this session's Claude model>\" (for example CX_CLAUDE=\"Opus 5.5\") in front of the run, or CX_CLAUDE=none when no Claude session is part of it"
@@ -485,6 +572,13 @@ case "$mode" in
            [ "$(cat "$f" 2>/dev/null)" = "build $work" ] && js events "${f%-run.txt}.jsonl" | grep -qxF "thread $session" && mine=yes
          done
          [ "$mine" = yes ] || die "session $session did not build in this worktree"
+         # A session lives in the folder of the account that ran it, so the other account can't resume it.
+         if [ -n "$backup" ]; then
+           [ "$acct" = main ] && elsewhere=$backup || elsewhere=$main_home
+           here_too=$(find "$sessions/" "${sessions%/sessions}/archived_sessions/" -name "rollout-*$session*" 2>/dev/null | head -n 1)
+           there=$(find "$elsewhere/sessions/" "$elsewhere/archived_sessions/" -name "rollout-*$session*" 2>/dev/null | head -n 1)
+           [ -z "$there" ] || [ -n "$here_too" ] || die "session $session was run on the other account, and runs use the $acct account now, so it can't be resumed. Give the fix as a build run with a brief that names the review's findings, and count it as a fix round"
+         fi
          [ "$(rounds '*' fix)" -lt "$allowed" ] || over "$allowed fix rounds" ;;
   *) die "unknown mode: $mode" ;;
 esac
@@ -499,10 +593,14 @@ case "$mode" in
 esac
 if [ -e "$stopfile" ]; then stopped >&2; exit 3; fi
 probe=$(mktemp "$home/.cx-write.XXXXXX" 2>/dev/null) && rm -f "$probe" || die "cannot write in $home, so a reached limit could not be saved: fix that before any Codex run"
-before=$(reading); assess "$before"
-if [ "$step" = 4 ] && [ "$before" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ]; then
-  stop_codex "the usage record showed the limit before the run '$name'" "$before" && stopped >&2 || echo "$unsaved" >&2; exit 3
-fi
+for try in 1 2; do
+  before=$(reading); assess "$before"
+  [ "$step" = 4 ] && [ "$before" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ] || break
+  out_of "the usage record showed the limit before the run '$name'" "$before" || { echo "$unsaved" >&2; exit 3; }
+  [ -n "$switched" ] || { stopped >&2; exit 3; }
+  moved >&2
+done
+ran=$acct; rs=$sessions  # the account this run uses, and its session files
 if [ "$step" = 3 ] && [ "${CX_LOW_OK:-}" != "$(basename "$run")" ]; then
   printf '%s' "$report" >&2
   die "85% or more of Codex's allowance is used: tell the user the number and the reset time, and wait for their answer. With their OK for this task, put CX_LOW_OK=$(basename "$run") in front"
@@ -527,15 +625,16 @@ result=failed; [ "$rc" -eq 0 ] && [ "$done" = yes ] && result=ok
 # Another error may mention a quota or credits too, so only these exact wordings count.
 class=; [ "$done" = yes ] || [ -z "$sid" ] || class=$(find "$sessions/" "${sessions%/sessions}/archived_sessions/" -name "rollout-*$sid*.jsonl" 2>/dev/null | js stopinfo "$started" | head -n 1)
 if [ "$done" = no ] && { [ -n "$class" ] || grep -qE "^error .*(You.{1,3}ve hit your usage limit|Your workspace is out of credits\.|You hit your spend cap |Quota exceeded\. Check your plan and billing details\.|Your API .* has reached its spend limit\.|You.{1,3}ve reached your spend limit\.)" <<< "$ev"; }; then
-  result=limit; stop_codex "the run '$name' hit Codex's limit" "$after"
-elif [ "$step" = 4 ] && [ "$after" != "$before" ]; then stop_codex "the usage record showed the limit after the run '$name'" "$after"; fi
-log="$home/runs-log.csv"; head="date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session,tokens,claude"
-# A log from before the tokens or the claude column gets it now, with n/a for the runs already there.
-for col in tokens claude; do
+  result=limit; out_of "the run '$name' hit Codex's limit" "$after"
+elif [ "$step" = 4 ] && [ "$after" != "$before" ]; then out_of "the usage record showed the limit after the run '$name'" "$after"; fi
+[ "$ran" = "$acct" ] || switched=yes
+log="$home/runs-log.csv"; head="date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session,tokens,claude,account"
+# A log from before the tokens, the claude or the account column gets it now, with n/a for the runs already there.
+for col in tokens claude account; do
   [ -s "$log" ] || break; was=$(head -n 1 "$log" | tr -d '\r')
   case "$head" in "$was,$col"|"$was,$col,"*) { tr -d '\r' < "$log" | sed "1s/\$/,$col/; 2,\$s/\$/,n\\/a/" > "$log.new" && mv "$log.new" "$log"; } 2>/dev/null || rm -f "$log.new" ;; esac
 done
-tokens=; [ -z "$sid" ] || [ "$parser" != yes ] || tokens=$(find "$sessions/" "${sessions%/sessions}/archived_sessions/" -name "rollout-*$sid*.jsonl" 2>/dev/null | js tokens "$started" | head -n 1)
+tokens=; [ -z "$sid" ] || [ "$parser" != yes ] || tokens=$(find "$rs/" "${rs%/sessions}/archived_sessions/" -name "rollout-*$sid*.jsonl" 2>/dev/null | js tokens "$started" | head -n 1)
 # A log that a newer version gave more columns is kept: this run's line gets n/a in them. Only a log with an
 # unrelated header is set aside.
 more=
@@ -561,12 +660,16 @@ if [ "$(head -n 1 "$log" | tr -d '\r')" = "$head" ]; then
   done
 fi
 flat() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
-echo "$(date -u +%Y-%m-%dT%H:%MZ),$(flat "$(basename "$run")"),$name,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid,${tokens:-n/a},$(flat "${CX_CLAUDE:-n/a}")$more" >> "$log" ||
+echo "$(date -u +%Y-%m-%dT%H:%MZ),$(flat "$(basename "$run")"),$name,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid,${tokens:-n/a},$(flat "${CX_CLAUDE:-n/a}"),$ran$more" >> "$log" ||
   echo "cx: could not write $log" >&2
 echo "exit=$rc finished=$done effort=$effort session=$sid week=$week_before->$(used "$after" 10080) tokens=${tokens:-n/a}"
 # Once Codex is stopped, only the stop is said: the usage step's advice would contradict it.
-[ -n "$unsaved" ] || [ -e "$stopfile" ] || echo "cx: $(advice "$step" "$after")"
+[ -n "$unsaved" ] || [ -e "$stopfile" ] || [ "$ran" != "$acct" ] || echo "cx: $(advice "$step" "$after")"
 # A run that finished its work keeps its good result, also when Codex is stopped or the stop could not be saved.
 if [ -n "$unsaved" ]; then echo "$unsaved" >&2; [ "$result" = ok ] || exit 3
-elif [ -e "$stopfile" ]; then stopped >&2; [ "$result" = ok ] || exit 3; fi
+elif [ -e "$stopfile" ]; then stopped >&2; [ "$result" = ok ] || exit 3
+elif [ "$ran" != "$acct" ]; then
+  moved >&2
+  [ "$result" = ok ] || { echo "cx: the run '$name' did not finish. Start it again under a new name; it then runs on the backup account. A fix run can't resume its session there: give the fix as a build run" >&2; exit 4; }
+fi
 [ "$result" = ok ]

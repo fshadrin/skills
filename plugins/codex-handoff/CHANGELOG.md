@@ -2,6 +2,15 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.8.0 (2026-12-24)
+
+- Optional backup account. A line `codex_backup: <full path of a second Codex folder>` in `plans.md` names a second ChatGPT account of the user's own, signed in to a Codex folder of its own. When the main account's limit is reached, runs move to it, and Codex stops only when both accounts are out. Without the line nothing changes.
+- A run cut off by the move exits with 4 and is started again under a new name. A fix run can't resume a session of the other account: the script refuses it and says to give the fix as a build run.
+- `cx.sh account` says which account runs use. `cx.sh account main` sends runs back to the main account, only after the user says so; a passed reset time never does it.
+- `cx.sh limits` shows the account in use and the other account's last record. `cx.sh check` checks both sign-ins.
+- `runs-log.csv` has an `account` column: `main` or `backup`. Older lines get `n/a`.
+- `references/backup-account.md` says how to set it up and what to tell the user first: OpenAI's Terms of Use tell users not to "circumvent any rate limits or restrictions", and OpenAI has not said whether a second paid account of the user's own counts.
+
 ## 1.7.2 (2026-12-21)
 
 - The script refuses a `build`, `read` or `fix` run when `CX_CLAUDE` is not set, so every line of `runs-log.csv` says which Claude model worked with Codex. Before, such a line said `n/a`. `CX_CLAUDE=none` is for a run no Claude session is part of.

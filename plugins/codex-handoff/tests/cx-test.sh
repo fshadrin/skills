@@ -117,24 +117,24 @@ t ok "build with a usage record" bash "$CX" build "$R" q0 "$W"; n=$((n+1)); tail
 # Tokens per run: the session's running total at the end of the run less the total before it began.
 tok() { echo "{\"timestamp\":\"$1\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":1,\"total_tokens\":$2},\"last_token_usage\":{\"total_tokens\":5}},\"rate_limits\":null}}"; }
 K="$S/rollout-2026-12-18T00-00-00-tokrun.jsonl"; { tok 2020-01-01T00:00:00Z 1000; tok 2020-01-01T00:01:00Z 4000; tok 2099-01-01T00:00:00Z 4500; tok 2099-01-01T00:01:00Z 9000; } > "$K"
-echo brief > "$R/q10-brief.md"; echo brief > "$R/q11-brief.md"; SID=tokrun t ok "a run whose session has token counts" bash "$CX" read "$R" q10 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",tokrun,5000,n/a$" || { echo "FAIL: tokens in the log -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
-n=$((n+1)); head -1 "$H/runs-log.csv" | grep -q ",session,tokens,claude$" && sed -n 2p "$H/runs-log.csv" | grep -q ",n/a$" || { echo "FAIL: a run without token counts says n/a -> $(head -2 "$H/runs-log.csv")"; fail=1; }
+echo brief > "$R/q10-brief.md"; echo brief > "$R/q11-brief.md"; SID=tokrun t ok "a run whose session has token counts" bash "$CX" read "$R" q10 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",tokrun,5000,n/a,main$" || { echo "FAIL: tokens in the log -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
+n=$((n+1)); head -1 "$H/runs-log.csv" | grep -q ",session,tokens,claude,account$" && sed -n 2p "$H/runs-log.csv" | grep -q ",n/a,n/a,main$" || { echo "FAIL: a run without token counts says n/a -> $(head -2 "$H/runs-log.csv")"; fail=1; }
 rm "$K"
 # A log written before the tokens column is kept and gets the column.
 printf 'date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session\r\n2026-12-17T00:00Z,old,r,read,xhigh,m,1,0,yes,ok,1%%,2%%,n/a,n/a,codex,b,l,s\r\n' > "$H/runs-log.csv"
-t ok "a log from before the tokens column" bash "$CX" read "$R" q11 "$W"; n=$((n+1)); [ "$(wc -l < "$H/runs-log.csv" | tr -d ' ')" = 3 ] && sed -n 2p "$H/runs-log.csv" | grep -q "^2026-12-17T00:00Z,old,.*,l,s,n/a,n/a$" && ! ls "$H"/runs-log-before-*.csv >/dev/null 2>&1 || { echo "FAIL: old log not upgraded -> $(cat "$H/runs-log.csv")"; fail=1; }
+t ok "a log from before the tokens column" bash "$CX" read "$R" q11 "$W"; n=$((n+1)); [ "$(wc -l < "$H/runs-log.csv" | tr -d ' ')" = 3 ] && sed -n 2p "$H/runs-log.csv" | grep -q "^2026-12-17T00:00Z,old,.*,l,s,n/a,n/a,n/a$" && ! ls "$H"/runs-log-before-*.csv >/dev/null 2>&1 || { echo "FAIL: old log not upgraded -> $(cat "$H/runs-log.csv")"; fail=1; }
 # A log written before the claude column gets it too, and CX_CLAUDE names the session's Claude model in the new line.
 printf 'date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session,tokens\n2026-12-18T00:00Z,old,r,read,xhigh,m,1,0,yes,ok,1%%,2%%,n/a,n/a,codex,b,l,s,77\n' > "$H/runs-log.csv"
-echo brief > "$R/q12-brief.md"; CX_CLAUDE="Fable 5.2, test" t ok "a log from before the claude column" bash "$CX" read "$R" q12 "$W"; n=$((n+1)); [ "$(wc -l < "$H/runs-log.csv" | tr -d ' ')" = 3 ] && head -1 "$H/runs-log.csv" | grep -q ",session,tokens,claude$" && sed -n 2p "$H/runs-log.csv" | grep -q ",l,s,77,n/a$" && tail -1 "$H/runs-log.csv" | grep -q ",n/a,Fable 5.2  test$" && ! ls "$H"/runs-log-before-*.csv >/dev/null 2>&1 || { echo "FAIL: claude column -> $(cat "$H/runs-log.csv")"; fail=1; }
+echo brief > "$R/q12-brief.md"; CX_CLAUDE="Fable 5.2, test" t ok "a log from before the claude column" bash "$CX" read "$R" q12 "$W"; n=$((n+1)); [ "$(wc -l < "$H/runs-log.csv" | tr -d ' ')" = 3 ] && head -1 "$H/runs-log.csv" | grep -q ",session,tokens,claude,account$" && sed -n 2p "$H/runs-log.csv" | grep -q ",l,s,77,n/a,n/a$" && tail -1 "$H/runs-log.csv" | grep -q ",n/a,Fable 5.2  test,main$" && ! ls "$H"/runs-log-before-*.csv >/dev/null 2>&1 || { echo "FAIL: claude column -> $(cat "$H/runs-log.csv")"; fail=1; }
 echo "old,header" > "$H/runs-log.csv"; t ok "a log with another header is set aside" bash "$CX" read "$R" q9 "$W"; n=$((n+1)); ls "$H"/runs-log-before-*.csv >/dev/null 2>&1 && head -1 "$H/runs-log.csv" | grep -q '^date,task' || { echo "FAIL: log header"; fail=1; }
 # A session on an older version set the log aside: its file is put back in order of date, with n/a in the newer columns.
 # The file with an unrelated header stays.
 printf 'date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session,tokens\r\n2026-12-01T00:00Z,aside,r,read,xhigh,m,1,0,yes,ok,1%%,2%%,n/a,n/a,codex,b,l,s,55\r\n' > "$H/runs-log-before-20261201T000000.csv"
 was=$(wc -l < "$H/runs-log.csv" | tr -d ' ')
-echo brief > "$R/q13-brief.md"; t ok "a log an older version set aside" bash "$CX" read "$R" q13 "$W"; n=$((n+1)); [ "$(wc -l < "$H/runs-log.csv" | tr -d ' ')" = $((was + 2)) ] && [ ! -e "$H/runs-log-before-20261201T000000.csv" ] && sed -n 2p "$H/runs-log.csv" | grep -q "^2026-12-01T00:00Z,aside,.*,l,s,55,n/a$" && tail -1 "$H/runs-log.csv" | grep -q ",q13," && [ "$(ls "$H"/runs-log-before-*.csv | wc -l | tr -d ' ')" = 1 ] && head -1 "$(ls "$H"/runs-log-before-*.csv)" | grep -q '^old,header$' || { echo "FAIL: set-aside log not put back -> $(ls "$H"; cat "$H/runs-log.csv")"; fail=1; }
+echo brief > "$R/q13-brief.md"; t ok "a log an older version set aside" bash "$CX" read "$R" q13 "$W"; n=$((n+1)); [ "$(wc -l < "$H/runs-log.csv" | tr -d ' ')" = $((was + 2)) ] && [ ! -e "$H/runs-log-before-20261201T000000.csv" ] && sed -n 2p "$H/runs-log.csv" | grep -q "^2026-12-01T00:00Z,aside,.*,l,s,55,n/a,n/a$" && tail -1 "$H/runs-log.csv" | grep -q ",q13," && [ "$(ls "$H"/runs-log-before-*.csv | wc -l | tr -d ' ')" = 1 ] && head -1 "$(ls "$H"/runs-log-before-*.csv)" | grep -q '^old,header$' || { echo "FAIL: set-aside log not put back -> $(ls "$H"; cat "$H/runs-log.csv")"; fail=1; }
 # A log that a newer version gave another column is kept as it is, and this run's line has n/a in that column.
 { echo "$(head -1 "$H/runs-log.csv"),later"; echo "2026-12-02T00:00Z,new,r,read,xhigh,m,1,0,yes,ok,1%,2%,n/a,n/a,codex,b,l,s,66,c,x"; } > "$H/runs-log.new"; mv "$H/runs-log.new" "$H/runs-log.csv"
-echo brief > "$R/q14-brief.md"; CX_CLAUDE="Fable 5.2" t ok "a log from a newer version" bash "$CX" read "$R" q14 "$W"; n=$((n+1)); [ "$(wc -l < "$H/runs-log.csv" | tr -d ' ')" = 3 ] && head -1 "$H/runs-log.csv" | grep -q ",tokens,claude,later$" && sed -n 2p "$H/runs-log.csv" | grep -q ",66,c,x$" && tail -1 "$H/runs-log.csv" | grep -q ",q14,.*,Fable 5.2,n/a$" && [ "$(ls "$H"/runs-log-before-*.csv | wc -l | tr -d ' ')" = 1 ] || { echo "FAIL: newer log -> $(ls "$H"; cat "$H/runs-log.csv")"; fail=1; }
+echo brief > "$R/q14-brief.md"; CX_CLAUDE="Fable 5.2" t ok "a log from a newer version" bash "$CX" read "$R" q14 "$W"; n=$((n+1)); [ "$(wc -l < "$H/runs-log.csv" | tr -d ' ')" = 3 ] && head -1 "$H/runs-log.csv" | grep -q ",tokens,claude,account,later$" && sed -n 2p "$H/runs-log.csv" | grep -q ",66,c,x$" && tail -1 "$H/runs-log.csv" | grep -q ",q14,.*,Fable 5.2,main,n/a$" && [ "$(ls "$H"/runs-log-before-*.csv | wc -l | tr -d ' ')" = 1 ] || { echo "FAIL: newer log -> $(ls "$H"; cat "$H/runs-log.csv")"; fail=1; }
 rm "$H/runs-log.csv"
 echo 'tighter: claude' > "$H/plans.md"; lim "Claude is the tighter plan" "Ask the user before moving work to Claude"; rm "$H/plans.md"
 rec 2026-12-18T04:00:00Z "$(win 44.0 $soon)" >> "$F"; lim "far ahead of pace" "step 2"; lim "step 2 keeps tasks the user put in Max quality" "creative work, and tasks the user put in Max quality"
@@ -237,6 +237,37 @@ out=$(bash "$CX" plans 2>&1); n=$((n+1)); grep -q "'budget:'\|'lead:'" <<< "$out
 printf "${good}codex_reports: plus\r\n" | sed 's/Supervisor/Planner/' > "$H/plans.md"; pl "Planner is a lead mode" "plans: ok"
 printf "${good}codex_reports: plus\r\ncodex_out: maybe\r\n" > "$H/plans.md"; pl "bad codex_out" "'codex_out:' must be one of: ask|carry-on"
 printf "${good}codex_reports: plus\r\ncodex_out: ask\r\n" > "$H/plans.md"; pl "codex_out: ask" "plans: ok"
+# A backup account: a second Codex folder named in plans.md takes over when the main account's limit is reached.
+BK="$T/backup home"; BS="$BK/sessions/2026/12/18"; mkdir -p "$BS"; rm -f "$H/codex-stopped.md" "$H/codex-resumed.txt"
+for b in k1 k2 k3 k4 k5 k6 k7 k8 k9; do echo brief > "$R/$b-brief.md"; done
+printf "${good}codex_reports: plus\ncodex_backup: relative/folder\n" > "$H/plans.md"; pl "a backup folder that is not a full path" "must be a full path"
+printf "${good}codex_reports: plus\ncodex_backup: $T/none\n" > "$H/plans.md"; pl "a backup folder that does not exist" "does not exist"
+printf "${good}codex_reports: plus\ncodex_backup: $HOME/.codex\n" > "$H/plans.md"; pl "the main folder as backup" "the main account's own Codex folder"
+printf "${good}codex_reports: plus\ncodex_backup: $BK\n" > "$H/plans.md"; pl "a backup account" "Runs use the main account now"
+echo same > "$BK/auth.json"; echo same > "$HOME/.codex/auth.json"; pl "the same sign-in in both folders" "same sign-in"; echo other > "$BK/auth.json"; pl "two sign-ins" "plans: ok"
+x 0 "account, on main" "account: main. Backup account folder" bash "$CX" account; x 0 "check names both accounts" "both accounts are signed in" bash "$CX" check
+rm -f "$HOME/.codex/archived_sessions"/*.jsonl; rm "$F"; rec 2026-12-18T12:00:00Z "$(win 20.0 $soon)" > "$F"; rec 2026-12-18T12:00:00Z "$(win 5.0 $soon)" > "$BS/rollout-k.jsonl"
+lim "limits shows the other account" "the backup account, not in use"; lim "its usage" "week: 5% used"
+t ok "a run on the main account" bash "$CX" read "$R" k1 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",k1,read,.*,main$" || { echo "FAIL: account in the log -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
+n=$((n+1)); head -1 "$H/runs-log.csv" | grep -q ",claude,account$" || { echo "FAIL: no account column -> $(head -1 "$H/runs-log.csv")"; fail=1; }
+LIMITHIT="You've hit your usage limit. Try again later." x 4 "a limit on the main account moves runs to the backup" "Start it again under a new name" bash "$CX" read "$R" k2 "$W"
+n=$((n+1)); [ -s "$H/codex-on-backup.md" ] && [ ! -e "$H/codex-stopped.md" ] || { echo "FAIL: no switch, or a stop"; fail=1; }
+if [ "$2" = unix ]; then mkdir "$T/spy"; printf '#!/bin/sh\necho "$CODEX_HOME" > "%s/seen"\nexec "%s/bin/codex" "$@"\n' "$T" "$T" > "$T/spy/codex"; chmod +x "$T/spy/codex"
+  PATH="$T/spy:$PATH" t ok "the next run uses the backup folder" bash "$CX" read "$R" k3 "$W"; n=$((n+1)); [ "$(cat "$T/seen")" = "$BK" ] || { echo "FAIL: CODEX_HOME -> $(cat "$T/seen")"; fail=1; }
+else t ok "the next run uses the backup account" bash "$CX" read "$R" k3 "$W"; fi
+n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",k3,read,.*,5%,.*,backup$" || { echo "FAIL: backup run in the log -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
+x 0 "account, on backup" "account: backup" bash "$CX" account; lim "limits on the backup account" "runs use the backup account"
+mkdir -p "$S"; echo '{}' > "$S/rollout-x-builder.jsonl"; x 2 "a fix can't resume the other account's session" "was run on the other account" bash "$CX" fix "$R" k4 "$W" builder; rm "$S/rollout-x-builder.jsonl"
+LIMITHIT="You've hit your usage limit. Try again later." x 3 "a limit on the backup account stops Codex" "CODEX IS STOPPED" bash "$CX" read "$R" k5 "$W"
+n=$((n+1)); grep -q "on the backup account too" "$H/codex-stopped.md" || { echo "FAIL: stop reason -> $(cat "$H/codex-stopped.md")"; fail=1; }
+x 0 "back to the main account" "main account again" bash "$CX" account main; x 0 "resume on main" "may run again" bash "$CX" resume; t ok "a run on main again" bash "$CX" read "$R" k6 "$W"
+n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",k6,read,.*,main$" || { echo "FAIL: main again in the log -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
+rec 2026-12-18T13:00:00Z "$(win 100.0 $soon)" >> "$F"; t ok "a full main record moves the run itself to the backup" bash "$CX" read "$R" k7 "$W"; n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",k7,read,.*,backup$" || { echo "FAIL: not moved before the run -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
+rec 2026-12-18T13:10:00Z "$(win 100.0 $soon)" >> "$BS/rollout-k.jsonl"; x 3 "both records full" "CODEX IS STOPPED" bash "$CX" read "$R" k8 "$W"
+bash "$CX" account main >/dev/null; bash "$CX" resume >/dev/null; rm "$BS/rollout-k.jsonl"; rec 2026-12-18T13:20:00Z "$(win 5.0 $soon)" > "$BS/rollout-k.jsonl"; rec 2026-12-18T13:30:00Z "$(win 100.0 $soon)" >> "$F"
+x 0 "limits moves to the backup at a full main record" "Runs now use the backup account" bash "$CX" limits; x 0 "account backup by hand, already there" "runs use the backup account" bash "$CX" account backup
+rm -rf "$BK"; x 0 "a backup folder that went away" "Runs use the main account" bash "$CX" account; rm -f "$H/codex-on-backup.md" "$H/codex-stopped.md" "$H/codex-resumed.txt"
+printf "${good}codex_reports: plus\n" > "$H/plans.md"; rm "$F"; rec 2026-12-18T14:00:00Z "$(win 20.0 $soon)" > "$F"
 # Every reference file the skill names exists, and every one that exists is named.
 SK="$(dirname "$CX")"; for f in $(grep -o 'references/[a-z-]*\.md' "$SK/SKILL.md" | sort -u); do n=$((n+1)); [ -f "$SK/$f" ] || { echo "FAIL: SKILL.md names $f, which is missing"; fail=1; }; done
 for f in "$SK"/references/*.md; do n=$((n+1)); grep -q "references/$(basename "$f")" "$SK/SKILL.md" || { echo "FAIL: SKILL.md never names $(basename "$f")"; fail=1; }; done
