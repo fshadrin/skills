@@ -328,9 +328,9 @@ is_full() { windows "$1" | grep -E '"used_percent":[1-9][0-9][0-9]'; }
 # are equally full), the latest reset of all, and the latest one that has passed (0 if none). The last record before a
 # limit is often just under 100% (98%, say), so the fullest window is the one that ran out, not only one that reads 100%.
 resets() {
-  windows "$1" | sed -n 's/.*"used_percent":\([0-9.]*\).*"resets_at":\([0-9][0-9]*\).*/0\1 \2/p' | LC_ALL=C awk -v now="$now" '
+  windows "$1" | sed -n 's/.*"used_percent":\([0-9.]*\).*"resets_at":\([0-9][0-9]*\).*/0\1 \2/p' | LC_ALL=C awk -v now="$now" -v past=0 '
     { u = $1 + 0; if (u > 100) u = 100; if (NR == 1 || u > top || (u == top && $2 + 0 > full + 0)) { top = u; full = $2 }
-      if ($2 + 0 > last + 0) last = $2; if ($2 + 0 <= now + 0 && $2 + 0 > past + 0) past = $2 } END { if (NR) print full, last, past == "" ? 0 : past }'
+      if ($2 + 0 > last + 0) last = $2; if ($2 + 0 <= now + 0 && $2 + 0 > past + 0) past = $2 } END { if (NR) print full, last, past }'
 }
 # look <account>: that account's newest usage record, as rec, with its step and report. The account in use stays.
 look() { local was=$acct; use "$1"; rec=$(reading); assess "$rec"; use "$was"; }
