@@ -54,6 +54,18 @@ list() { # list <folder> <date field>: one line per change
   done
   [ "$found" = 1 ] || echo "- none"
 }
+in_project() { # in_project <path>: the path from the project folder down, or nothing for a file outside it
+  # Folders are compared as folders, not as text: Windows writes one folder as D:/Projects, d:/projects and /d/Projects.
+  local p=$1 rel=""
+  case "$p" in ?:*) p=${p//\\//} ;; esac
+  while :; do
+    case "$p" in */*) ;; *) return 0 ;; esac
+    rel="${p##*/}${rel:+/$rel}"; p=${p%/*}
+    [ -n "$p" ] || return 0
+    [ ! "$p" -ef "$root" ] || { echo "$rel"; return 0; }
+  done
+}
+git_store() { (cd "$1" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P); } # shared by all worktrees of a repository
 find_change() { # find_change <folder> <id>
   case "$2" in ''|*/*|*\\*|.*) die "'$2' is not a change id" ;; esac
   [ -f "$D/$1/$2/change.md" ] || die "no change $2 in $1. See: dr.sh pending"
@@ -292,14 +304,20 @@ approve)
   grep -q '^(the lesson behind it' "$C/change.md" && die "change.md of $id still has its placeholder text. Fill it in first."
   # --in <folder>: the project's files are written into another checkout of it (a Git worktree on its own
   # branch), for a project whose rules keep the main checkout untouched. Files outside the project go where staged.
+  targets="$C/targets"; rm -f "$C/targets.in"
   if [ "${2:-}" = --in ]; then
     [ -d "${3:-}" ] || die "usage: dr.sh approve $id --in <folder>: the folder must exist"
-    into=$(cd "$3" && pwd -P); [ "$into" != "$root" ] || die "--in names the project folder itself. Leave it out, or name another checkout."
+    into=$(cd "$3" && pwd -P)
+    [ ! "$into" -ef "$root" ] || die "--in names the project folder itself. Leave it out, or name another checkout."
+    store=$(git_store "$root"); other=$(git_store "$into"); top=$(git -C "$into" rev-parse --show-toplevel 2>/dev/null)
+    [ -n "$store" ] && [ -n "$other" ] && [ "$store" -ef "$other" ] && [ "$top" -ef "$into" ] || die "$3 is not the top folder of a Git worktree of this project, so nothing was applied."
     while IFS=$'\t' read -r k abs; do
       [ -n "$k" ] || continue
-      case "$abs" in "$root"/*) abs="$into/${abs#"$root"/}" ;; esac
-      printf '%s\t%s\n' "$k" "$abs"
-    done < "$C/targets" > "$C/targets.in" && mv "$C/targets.in" "$C/targets" || die "cannot rewrite the targets of $id"
+      rel=$(in_project "$abs")
+      case "/$rel/" in */../*) die "$abs is written with .. in it, so its place in $3 is not certain. Reject $id and stage it again with a plain path." ;; esac
+      printf '%s\t%s\n' "$k" "${rel:+$into/}${rel:-$abs}"
+    done < "$C/targets" > "$C/targets.in" || die "cannot work out the targets of $id"
+    targets="$C/targets.in"   # takes the place of targets only once the files are written
   elif [ -n "${2:-}" ]; then die "usage: dr.sh approve <id> [--in <folder>]"; fi
   # Nothing is written unless every file can be: a file that changed since it was staged stops the whole change.
   while IFS=$'\t' read -r k abs; do
@@ -309,12 +327,13 @@ approve)
     else [ ! -e "$abs" ] || die "$abs did not exist when $id was staged and exists now, so nothing was applied."; fi
     [ -s "$C/new/$k" ] || die "the staged copy for $abs is empty. Write it in $C/new/$k first."
     ! cmp -s "$C/new/$k" "$C/base/$k" 2>/dev/null || die "the staged copy for $abs is the same as the file now. Edit $C/new/$k first."
-  done < "$C/targets"
+  done < "$targets"
   while IFS=$'\t' read -r k abs; do
     [ -n "$k" ] || continue
     mkdir -p "$(dirname "$abs")" && cp "$C/new/$k" "$abs" || die "could not write $abs. Files before it in $id were written: check them."
     echo "written: $abs"
-  done < "$C/targets"
+  done < "$targets"
+  [ "$targets" = "$C/targets" ] || mv "$targets" "$C/targets" || die "the files of $id are written, but its record is not: cannot rewrite $C/targets"
   printf '\napproved: %s\n' "$today" >> "$C/change.md"
   mv "$C" "$D/open/$id" || die "cannot move $id to open"
   event approved "$id" "$(field "$D/open/$id" kind)" "$(field "$D/open/$id" title)"

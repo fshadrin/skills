@@ -45,14 +45,22 @@ say() { printf '{"type":"user","sessionId":"%s","cwd":"%s","timestamp":"%s","mes
   say s1 "$here" "<wake><message from=\\\"human\\\" author=\\\"A\\\">no, relayed words</message><system-note>not typed either</system-note></wake>"
   printf '{"type":"user","sessionId":"s1","cwd":"%s","timestamp":"2020-01-01T00:00:00.000Z","message":{"role":"user","content":"no, long ago"}}\n' "$here"; } > "$S/one.jsonl"
 # A large line of this project (a file that was read) keeps its place in the counts, and words inside it are not taken for a refusal.
-big=$(printf 'x%.0s' $(seq 1 9000)); { use s1 "$here" z; res s1 "$here" z "$big The user doesn't want to proceed with this tool use. \\ud83d\\ude00 end" false; } >> "$S/one.jsonl"
-cyr=$(printf 'я%.0s' $(seq 1 3000)); { use s1 "$here" y; res s1 "$here" y "x$cyr" false; use s1 "$here" w; res s1 "$here" w "$cyr" false; } >> "$S/one.jsonl"   # a cut must not fall inside a character
+# Large lines of this project (a file that was read). Each result here is an error of a tool of its own, so a line that
+# is lost shows as a missing name: a cut inside a character, an escape or a surrogate pair makes a line unreadable.
+big=$(printf 'x%.0s' $(seq 1 9000)); cyr=$(printf 'я%.0s' $(seq 1 3000)); esc=$(printf '\\\\ud83d%.0s' $(seq 1 1500)); emo=$(printf '\\ud83d\\ude00%.0s' $(seq 1 1500))
+long() { printf '{"type":"assistant","sessionId":"s1","cwd":"%s","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s1","name":"%s","input":{}},{"type":"tool_use","id":"%s2","name":"%s","input":{}}]}}\n' "$here" "$ts" "$1" "$1" "$1" "$1"; res s1 "$here" "${1}1" "$2" true; res s1 "$here" "${1}2" "$2" true; }
+{ long Ascii "$big The user doesn't want to proceed with this tool use."; long Quoted "The log says: the edit was rejected. $big"
+  for i in 1 2 3 4 5 6; do long "Esc$i" "${big:0:$i}$esc"; done; for i in 0 1; do long "Cyr$i" "${big:0:$i}$cyr"; long "Emo$i" "${big:0:$i}$emo"; done
+  say s1 "$here" "<wake><system-note>$big</system-note><message from=\\\"human\\\" author=\\\"A\\\">no, a long correction $big</message></wake>"; } > "$HOME/long.jsonl"
 { use s2 "$here" d; res s2 "$here" d "The user doesn't want to proceed with this tool use." true; } > "$S/two.jsonl"
 { use s3 "$T/elsewhere" e; res s3 "$T/elsewhere" e "Exit code 9" true; say s3 "$T/elsewhere" "no, wrong project"; } > "$HOME/.claude/projects/other/three.jsonl"
 out=$(bash "$DR" collect)
-for want in "Sessions: 2. Messages typed by the user: 3. Tool calls: 7, failed: 2. Interrupted by the user: 1. Actions the user refused: 1." 'Bash `npm test`: 2 times. Last error: Exit code 1 TypeError: again' "- use pnpm here, not npm" "- no, relayed words"; do
+for want in "Sessions: 2. Messages typed by the user: 3. Tool calls: 4, failed: 2. Interrupted by the user: 1. Actions the user refused: 1." 'Bash `npm test`: 2 times. Last error: Exit code 1 TypeError: again' "- use pnpm here, not npm" "- no, relayed words"; do
   n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $(sed -n '/Claude Code sessions/,/^## Git/p' <<< "$out")"; fail=1; }; done
 for unwanted in "long ago" "wrong project" "not typed" "<wake>"; do n=$((n + 1)); ! grep -qF -- "$unwanted" <<< "$out" || { echo "FAIL: collect shows '$unwanted'"; fail=1; }; done
+cp "$HOME/long.jsonl" "$S/long.jsonl"; out=$(bash "$DR" collect); rm "$S/long.jsonl" "$HOME/long.jsonl"
+for want in "Messages typed by the user: 4. Tool calls: 28, failed: 26. Interrupted by the user: 1. Actions the user refused: 1." "- no, a long correction"; do
+  n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect over long lines lacks '$want' -> $(sed -n '/Claude Code sessions/,/^## Git/p' <<< "$out" | cut -c1-300)"; fail=1; }; done
 
 t ok "an idea" "idea kept" bash "$DR" idea "Check the lock file in CI"
 t ok "collect lists the idea" "1. $(date -u +%Y-%m-%d) Check the lock file in CI" bash "$DR" collect
@@ -100,7 +108,7 @@ n=$((n + 1)); bash "$DR" collect | grep -q "First review here" && { echo "FAIL: 
 t ok "close as done" "closed as done" bash "$DR" close "$id" done "the rule is in RULES.md and the tests ran before the next push"
 n=$((n + 1)); grep -qF "repo one: [rule] Run the tests, before pushing. Why: Tests catch what reading misses." "$H/_shared/proven.md" || { echo "FAIL: the proven change was not shared -> $(cat "$H/_shared/proven.md" 2>&1)"; fail=1; }
 t ok "weekly trend" "Fixes and reverts among commits: 25% (no earlier week yet)" bash "$DR" weekly
-t ok "weekly trend of sessions" "Failed tool calls in sessions: 28%" bash "$DR" weekly
+t ok "weekly trend of sessions" "Failed tool calls in sessions: 50%" bash "$DR" weekly
 t ok "weekly" "Changes staged: 1. Approved: 1. Rejected: 0. Proven and closed: 1." bash "$DR" weekly
 t ok "weekly counts the review" "Reviews: 1 (0 with no change proposed). Lessons kept: 1." bash "$DR" weekly
 DAILY_REVIEW_MORE=1 t ok "a second change when asked for" "only marks it approved" env DAILY_REVIEW_MORE=1 bash "$DR" propose other "Update the tool"
@@ -156,11 +164,28 @@ DAILY_REVIEW_MORE=1 bash "$DR" propose rule "A rule for a branch" RULES.md > /de
 sed -i.bak 's/^(the lesson behind it.*/Because./' "$Cw/change.md"; echo "rule for the branch" >> "$Cw/new/1"; mainbefore=$(cat RULES.md)
 t no "approve --in without a folder" "the folder must exist" bash "$DR" approve "$idw" --in "$T/nowhere"
 t no "approve --in the project itself" "names the project folder itself" bash "$DR" approve "$idw" --in .
+# The project folder under another name, a folder that is no checkout of it, and a folder inside a checkout are refused.
+ln -s "$T/repo one" "$T/alias" 2> /dev/null; [ ! "$T/alias" -ef "$T/repo one" ] || t no "approve --in an alias of the project" "names the project folder itself" bash "$DR" approve "$idw" --in "$T/alias"
+[ ! "$T/REPO ONE" -ef "$T/repo one" ] || t no "approve --in the project in other letters" "names the project folder itself" bash "$DR" approve "$idw" --in "$T/REPO ONE"
+mkdir -p "$T/loose" "$T/wt/inner"; cp RULES.md "$T/loose/"; git init -q "$T/stranger"; cp RULES.md "$T/stranger/"
+for bad in loose stranger wt/inner; do t no "approve --in $bad" "not the top folder of a Git worktree of this project" bash "$DR" approve "$idw" --in "$T/$bad"; done
+# A refusal leaves the change as it was staged: the next try with another folder goes to that folder.
+git worktree add -q "$T/wt2" -b wt2-branch; echo "changed there" >> "$T/wt2/RULES.md"
+t no "approve --in a worktree whose file differs" "changed since" bash "$DR" approve "$idw" --in "$T/wt2"
 t ok "approve --in a worktree" "applied" bash "$DR" approve "$idw" --in "$T/wt"
 is "the main checkout is untouched" "$(cat RULES.md)" "$mainbefore"
 n=$((n + 1)); grep -q "rule for the branch" "$T/wt/RULES.md" || { echo "FAIL: the worktree did not get the change"; fail=1; }
+n=$((n + 1)); ! grep -q "rule for the branch" "$T/wt2/RULES.md" || { echo "FAIL: the first worktree got the change"; fail=1; }
 t ok "undo in the worktree" "taken back" bash "$DR" undo "$idw" "not wanted"
 is "the worktree file is back" "$(cat "$T/wt/RULES.md")" "$mainbefore"
+# A file staged under another spelling of the project folder still goes into the worktree, not the main checkout.
+if [ "$T/alias" -ef "$T/repo one" ]; then
+  DAILY_REVIEW_MORE=1 bash "$DR" propose rule "Another spelling" "$T/alias/RULES.md" > /dev/null; ida=$(ls "$R/pending"); Ca="$R/pending/$ida"
+  sed -i.bak 's/^(the lesson behind it.*/Because./' "$Ca/change.md"; echo "spelled otherwise" >> "$Ca/new/1"
+  t ok "approve --in, another spelling" "applied" bash "$DR" approve "$ida" --in "$T/wt"
+  is "the main checkout is untouched again" "$(cat RULES.md)" "$mainbefore"
+  n=$((n + 1)); grep -q "spelled otherwise" "$T/wt/RULES.md" || { echo "FAIL: the worktree did not get the other spelling"; fail=1; }
+fi
 
 # The session line: silent where the project is not set up, one line where it is.
 HOOK="$(dirname "$DR")/../../hooks/session-line.sh"

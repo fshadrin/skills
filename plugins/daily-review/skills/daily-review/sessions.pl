@@ -13,7 +13,14 @@ sub mine { my $c = norm(shift // return 0); for my $r (@roots) { return 1 if $c 
 sub line { my $t = shift // ''; $t =~ s/\s+/ /g; $t =~ s/^ //; length($t) > $_[0] ? substr($t, 0, $_[0]) . '...' : $t }
 sub text { my $c = shift; return $c unless ref $c; join ' ', map { ref $_ eq 'HASH' ? ($_->{text} // (ref $_->{content} ? text($_->{content}) : $_->{content}) // '') : '' } @$c }
 
-sub cut { $_[0] =~ /^((?:[^"\\]|\\(?:u[0-9a-fA-F]{4}|.)){0,1500})/ or return ''; my $p = $1; $p =~ s/[\xC0-\xFF][\x80-\xBF]*\z//; $p =~ s/\\u[dD][89abAB][0-9a-fA-F]{2}$//; $p }   # never ends inside a character
+# The start of a long JSON string, taken in whole characters: a UTF-8 character, an escape or a surrogate pair is
+# never cut in two, because a line with half of one does not decode and would be lost.
+my $char = qr/[^"\\\x80-\xFF]|[\xC0-\xFF][\x80-\xBF]*|\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\[^u]/;
+sub cut {
+  my $s = shift;   # a copy: the caller passes $1, which the next match would change
+  return $s if $s =~ /from=\\"human\\"|author=\\"user\\"/;   # carries a person's message, which may stand anywhere in it
+  $s =~ /^((?:$char){0,1500})/ ? $1 : '';
+}
 binmode STDOUT, ":encoding(UTF-8)";
 my $json = JSON::PP->new->utf8; my $cut = 0;
 if ($since =~ /^(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)/) { require Time::Local; $cut = Time::Local::timegm($6, $5, $4, $3, $2 - 1, $1) - 86400 }
@@ -36,7 +43,7 @@ for my $f (sort @records) {
     while ($l =~ /"cwd":"((?:[^"\\]|\\.)*)"/g) { my $c = $1; $c =~ s/\\(.)/$1/g; if (mine($c)) { $here = 1; last } }
     next unless $here;
     # A line of this project can be large (a file that was read, a long command output) and the pure-Perl decoder
-    # is slow on it, so first every long string is cut to its start, which is all that is used here, and a line
+    # is slow on it, so first every long string that carries no person's message is cut to its start, which is all that is used here, and a line
     # all of whose times are before the period is skipped.
     if (length($l) > 8000) { $l =~ s/"((?:[^"\\]|\\.)*+)"/length($1) > 4000 ? '"' . cut($1) . '"' : $&/ge }
     my $new = 0; pos($l) = 0; while ($l =~ /"timestamp":"([^"]*)"/g) { if ($1 ge $since) { $new = 1; last } }
@@ -57,7 +64,7 @@ for my $f (sort @records) {
       next unless ref $b eq 'HASH';
       if (($b->{type} // '') eq 'tool_result') {
         my $t = text($b->{content});
-        if (substr($t, 0, 400) =~ /doesn't want to (?:proceed|take this action)|was rejected/) { $refused++; $stopped = 1 }
+        if ($t =~ /^\s*The user doesn't want to (?:proceed with this tool use|take this action)/) { $refused++; $stopped = 1 }
         elsif ($b->{is_error}) { $errors++; my $k = $call{$b->{tool_use_id} // ''} // 'tool'; $fails{$k}++; $last{$k} = line($t, 140) }
       } elsif (($b->{type} // '') eq 'text') { $said .= $b->{text} // '' }
     }

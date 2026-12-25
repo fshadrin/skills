@@ -2,12 +2,12 @@
 
 What changed in each version of daily-review, newest first. Dates are the day the version reached `main` (UTC).
 
-## 0.1.2 (2026-12-23)
+## 0.1.2 (2026-12-25)
 
 Fixes from the first day of scheduled runs.
 
 - Collecting facts no longer takes minutes in a project with large session records: long strings are cut before a line is parsed, and a line from before the period is skipped unparsed. On one computer the session read had taken 886 of a run's 910 seconds.
-- `dr.sh approve <id> --in <folder>` writes a change into another checkout of the project (a Git worktree on its own branch), for projects whose rules keep the main checkout untouched. Undo works there too.
+- `dr.sh approve <id> --in <folder>` writes a change into another checkout of the project (a Git worktree on its own branch), for projects whose rules keep the main checkout untouched. Undo works there too. The folder must be a worktree of this project, folders are compared as folders and not by spelling, and a refused try changes nothing.
 - Collect says when the checkout is behind its remote branch, so a change is not staged from out-of-date files.
 - A refusal or an interruption is counted only where a message starts with it, not where a file that was read holds the same words.
 - `/daily-review:setup` says what an unattended run needs: its project folder, and permission to run the script without asking.
