@@ -11,6 +11,7 @@
 #        dr.sh pending                               list the changes that wait for the user
 #        dr.sh diff <id>                             show a staged change
 #        dr.sh approve <id>                          apply a staged change (only after the user's yes)
+#        dr.sh approve <id> --in <folder>            the same, written into another checkout of the project (a worktree)
 #        dr.sh reject <id> ["<why>"]                 drop a staged change
 #        dr.sh close <id> done|dropped "<evidence>"  finish an applied change once it is proven in effect, or give it up
 #        dr.sh undo <id> "<why>"                     take an applied change back: the files return to what they were
@@ -53,6 +54,18 @@ list() { # list <folder> <date field>: one line per change
   done
   [ "$found" = 1 ] || echo "- none"
 }
+in_project() { # in_project <path>: the path from the project folder down, or nothing for a file outside it
+  # Folders are compared as folders, not as text: Windows writes one folder as D:/Projects, d:/projects and /d/Projects.
+  local p=$1 rel=""
+  case "$p" in ?:*) p=${p//\\//} ;; esac
+  while :; do
+    case "$p" in */*) ;; *) return 0 ;; esac
+    rel="${p##*/}${rel:+/$rel}"; p=${p%/*}
+    [ -n "$p" ] || return 0
+    [ ! "$p" -ef "$root" ] || { echo "$rel"; return 0; }
+  done
+}
+git_store() { (cd "$1" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P); } # shared by all worktrees of a repository
 find_change() { # find_change <folder> <id>
   case "$2" in ''|*/*|*\\*|.*) die "'$2' is not a change id" ;; esac
   [ -f "$D/$1/$2/change.md" ] || die "no change $2 in $1. See: dr.sh pending"
@@ -141,6 +154,8 @@ collect)
       # is the day's work too.
       here=$(git -C "$root" rev-list --count --since="$iso" HEAD 2>/dev/null || echo 0)
       n=$(git -C "$root" rev-list --count --since="$iso" --branches HEAD 2>/dev/null || echo 0); commits=$n
+      behind=$(git -C "$root" rev-list --count 'HEAD..@{upstream}' 2>/dev/null || echo 0)
+      [ "$behind" = 0 ] || echo "This checkout is $behind commits behind its remote branch as last fetched: files read here may be out of date. Stage a change from current files."
       echo "Commits: $n on all local branches, $here of them on the checked-out one. Uncommitted files: $(git -C "$root" status --porcelain 2>/dev/null | wc -l | tr -d ' '). Branch: $(git -C "$root" rev-parse --abbrev-ref HEAD 2>/dev/null)."
       if [ "$n" != 0 ]; then
         fixes=$(git -C "$root" log --branches HEAD --since="$iso" --pretty=%s 2>/dev/null | grep -ciE '^(revert|fix|hotfix)')
@@ -287,6 +302,23 @@ diff)
 approve)
   need_setup; find_change pending "${1:-}"; id=$1
   grep -q '^(the lesson behind it' "$C/change.md" && die "change.md of $id still has its placeholder text. Fill it in first."
+  # --in <folder>: the project's files are written into another checkout of it (a Git worktree on its own
+  # branch), for a project whose rules keep the main checkout untouched. Files outside the project go where staged.
+  targets="$C/targets"; rm -f "$C/targets.in"
+  if [ "${2:-}" = --in ]; then
+    [ -d "${3:-}" ] || die "usage: dr.sh approve $id --in <folder>: the folder must exist"
+    into=$(cd "$3" && pwd -P)
+    [ ! "$into" -ef "$root" ] || die "--in names the project folder itself. Leave it out, or name another checkout."
+    store=$(git_store "$root"); other=$(git_store "$into"); top=$(git -C "$into" rev-parse --show-toplevel 2>/dev/null)
+    [ -n "$store" ] && [ -n "$other" ] && [ "$store" -ef "$other" ] && [ "$top" -ef "$into" ] || die "$3 is not the top folder of a Git worktree of this project, so nothing was applied."
+    while IFS=$'\t' read -r k abs; do
+      [ -n "$k" ] || continue
+      rel=$(in_project "$abs")
+      case "/$rel/" in */../*) die "$abs is written with .. in it, so its place in $3 is not certain. Reject $id and stage it again with a plain path." ;; esac
+      printf '%s\t%s\n' "$k" "${rel:+$into/}${rel:-$abs}"
+    done < "$C/targets" > "$C/targets.in" || die "cannot work out the targets of $id"
+    targets="$C/targets.in"   # takes the place of targets only once the files are written
+  elif [ -n "${2:-}" ]; then die "usage: dr.sh approve <id> [--in <folder>]"; fi
   # Nothing is written unless every file can be: a file that changed since it was staged stops the whole change.
   while IFS=$'\t' read -r k abs; do
     [ -n "$k" ] || continue
@@ -295,12 +327,13 @@ approve)
     else [ ! -e "$abs" ] || die "$abs did not exist when $id was staged and exists now, so nothing was applied."; fi
     [ -s "$C/new/$k" ] || die "the staged copy for $abs is empty. Write it in $C/new/$k first."
     ! cmp -s "$C/new/$k" "$C/base/$k" 2>/dev/null || die "the staged copy for $abs is the same as the file now. Edit $C/new/$k first."
-  done < "$C/targets"
+  done < "$targets"
   while IFS=$'\t' read -r k abs; do
     [ -n "$k" ] || continue
     mkdir -p "$(dirname "$abs")" && cp "$C/new/$k" "$abs" || die "could not write $abs. Files before it in $id were written: check them."
     echo "written: $abs"
-  done < "$C/targets"
+  done < "$targets"
+  [ "$targets" = "$C/targets" ] || mv "$targets" "$C/targets" || die "the files of $id are written, but its record is not: cannot rewrite $C/targets"
   printf '\napproved: %s\n' "$today" >> "$C/change.md"
   mv "$C" "$D/open/$id" || die "cannot move $id to open"
   event approved "$id" "$(field "$D/open/$id" kind)" "$(field "$D/open/$id" title)"
