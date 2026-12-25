@@ -9,7 +9,7 @@ What changed in each version of codex-handoff, newest first. Dates are the day t
 - The brief has two new lines: "Cases" (twice, late, in another order, interrupted, old data, half there) and "Must agree with" (other places that hold the same rule, number or text). A task is split only where its parts can be built and checked separately.
 - Each fix round asks for the cause of every problem, the same fault elsewhere in the change, and a test that fails without the fix, from the first round on.
 - The four rules above are text for Claude. The script doesn't count plan checks or the expected size.
-- Fixed: in a session that was resumed after a plugin update, a plain `codex` command could hang without end, because the stand-ins of the two versions handed over to each other. `cx.sh` was not affected.
+- Fixed: in a session that was resumed after a plugin update, a plain `codex` command could hang without end, because the stand-ins of two versions handed over to each other. The current version now skips other stand-ins, and the session start keeps its own first on the PATH. `cx.sh` was not affected.
 
 ## 1.9.2 (2026-12-25)
 

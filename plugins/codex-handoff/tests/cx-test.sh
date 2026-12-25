@@ -391,6 +391,10 @@ n=$((n+1)); out=$(PATH="$(dirname "$(command -v bash)"):$(dirname "$(command -v 
 # its own folder; in either order the real codex must be reached, and they must not call each other without end.
 mkdir -p "$T/older" "$T/newer"; cp "$G/bin/codex" "$T/newer/codex"; grep -v '"# A stand-in for the codex program' "$G/bin/codex" > "$T/older/codex"; chmod +x "$T/older/codex" "$T/newer/codex"
 for two in "$T/older:$T/newer" "$T/newer:$T/older"; do n=$((n+1)); out=$(PATH="$two:$T/real:$PATH" perl -e 'alarm 20; exec @ARGV' bash -c 'codex --version' 2>&1); [ $? = 7 ] && [ "$out" = "REAL --version" ] || { echo "FAIL: two stand-ins on PATH ($two) -> $out"; fail=1; }; done
+# Older lines written after this version's line, as after a downgrade and back: the next session start puts this version first again.
+mkdir -p "$T/v1/hooks/bin" "$T/v2/hooks/bin"; cp "$T/older/codex" "$T/v1/hooks/bin/"; cp "$T/older/codex" "$T/v2/hooks/bin/"; E2="$T/env two"; grep 'hooks/bin' "$E" > "$E2"
+for v in v1 v2; do printf "export PATH='%s':\"\$PATH\"\n" "$T/$v/hooks/bin" >> "$E2"; done; for i in 1 2; do echo '{}' | CLAUDE_ENV_FILE="$E2" bash "$G/session-line.sh" > /dev/null; done
+n=$((n+1)); out=$(PATH="$T/real:$PATH" E2="$E2" perl -e 'alarm 20; exec @ARGV' bash -c '. "$E2"; codex --version' 2>&1); [ $? = 7 ] && [ "$out" = "REAL --version" ] && [ "$(wc -l < "$E2")" -eq 4 ] || { echo "FAIL: two older stand-ins written after this one -> $out; $(cat "$E2")"; fail=1; }
 rm "$H/codex-stopped.md"; rm -f "$H"/codex-resumed.txt
 printf 'date,task\n2026-12-18T07:36Z,t,r,read,xhigh,m,9,0,yes,ok,17%%,19%%,n/a,n/a,codex,b,l,s\n' > "$H/runs-log.csv"; sl "the week after the last run" "Codex's week was at 19% used after the last logged run (2026-12-18T07:36Z)"
 printf 'date,task\n2026-12-18T07:36Z,t,r,read,xhigh,m,9,0,yes,ok,n/a,n/a,40%%,44%%,codex,b,l,s\n' > "$H/runs-log.csv"; sl "the 5-hour window when there is no week" "5-hour window was at 44% used"

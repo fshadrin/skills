@@ -5,7 +5,7 @@
 # set up codex-handoff (plans.md) or Codex is stopped.
 home="${CODEX_HANDOFF_HOME:-$HOME/codex-handoff}"
 cat > /dev/null 2>&1
-# Puts the stand-in codex (hooks/bin) first on PATH for the Bash commands of this session, once. The stand-in refuses a
+# Puts the stand-in codex (hooks/bin) first on PATH for the Bash commands of this session. The stand-in refuses a
 # Codex run while Codex is stopped and otherwise hands over to the real codex. Claude Code runs this file's lines
 # before each Bash command. PowerShell commands don't get the PATH: codex-guard.sh covers those.
 bin="${BASH_SOURCE[0]%/*}/bin"; bin=$(cd "$bin" 2> /dev/null && pwd)
@@ -13,7 +13,8 @@ if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "$bin" ] && [ -f "$bin/codex" ]; then
   [ -x "$bin/codex" ] || chmod +x "$bin/codex" 2> /dev/null
   case "$bin" in
     *\'*) ;;  # a folder name with a quote in it is left alone
-    *) grep -qF "'$bin'" "$CLAUDE_ENV_FILE" 2> /dev/null || printf 'export PATH=%s:"$PATH"\n' "'$bin'" >> "$CLAUDE_ENV_FILE" ;;
+    # Last, not only present: an older version's line after it would put that version's stand-in first.
+    *) grep -F "/hooks/bin':" "$CLAUDE_ENV_FILE" 2> /dev/null | tail -n 1 | grep -qF "'$bin'" || printf 'export PATH=%s:"$PATH"\n' "'$bin'" >> "$CLAUDE_ENV_FILE" ;;
   esac
 fi
 plans=; [ ! -f "$home/plans.md" ] || plans=$(tr -d '\r' < "$home/plans.md" 2> /dev/null)
