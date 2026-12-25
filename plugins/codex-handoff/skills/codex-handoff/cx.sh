@@ -323,22 +323,30 @@ advice() {
 }
 # A reached limit is saved, so that no later run starts until the user has decided. A passed reset time never clears it.
 unsaved=
-# When a used-up account has room again by its record: the reset time of the window that is full, or where none is, the latest.
 is_full() { windows "$1" | grep -E '"used_percent":[1-9][0-9][0-9]'; }
-last_reset() { local w; w=$(is_full "$1") || w=$(windows "$1"); sed -n 's/.*"resets_at":\([0-9][0-9]*\).*/\1/p' <<< "$w" | sort -n | tail -n 1; }
+# resets <reading>: three times from a used-up account's record: the reset of its fullest window (the later one when two
+# are equally full), the latest reset of all, and the latest one that has passed (0 if none). The last record before a
+# limit is often just under 100% (98%, say), so the fullest window is the one that ran out, not only one that reads 100%.
+resets() {
+  windows "$1" | sed -n 's/.*"used_percent":\([0-9.]*\).*"resets_at":\([0-9][0-9]*\).*/0\1 \2/p' | LC_ALL=C awk -v now="$now" -v past=0 '
+    { u = $1 + 0; if (u > 100) u = 100; if (NR == 1 || u > top || (u == top && $2 + 0 > full + 0)) { top = u; full = $2 }
+      if ($2 + 0 > last + 0) last = $2; if ($2 + 0 <= now + 0 && $2 + 0 > past + 0) past = $2 } END { if (NR) print full, last, past }'
+}
 # look <account>: that account's newest usage record, as rec, with its step and report. The account in use stays.
 look() { local was=$acct; use "$1"; rec=$(reading); assess "$rec"; use "$was"; }
 # room <account>: can runs use it? Sets rec, step and report. No while its record shows the limit, or a run found it to
-# be out and no newer record shows room. Yes again once the reset time in the record passed 5 minutes ago or more:
-# the next run is the test. If that one finds it still out, the same reset time doesn't count again ("tried").
+# be out and no newer record shows room. Yes again once the fullest window's reset time passed 5 minutes ago or more:
+# the next run is the test. If that one finds it still out, a reset time up to then doesn't count again ("tried"), and
+# the latest reset time in the record is the next to count.
 room() {
-  look "$1"; local mark="$home/codex-out-$1.txt" last
+  look "$1"; local mark="$home/codex-out-$1.txt" full last past r tried
   [ -z "$rec" ] || [ "$rec" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ] || return 0
   if [ -s "$mark" ]; then
     case "$step" in 0|1|2|3) [ "${rec:-none}" = "$(sed -n 's/^record: //p' "$mark")" ] || return 0 ;; esac
   elif [ "$step" != 4 ] && ! is_full "$rec" >/dev/null; then return 0; fi
-  last=$(last_reset "$rec")
-  [ -n "$last" ] && [ "$last" -le $((now - 300)) ] && [ "$last" != "$(sed -n 's/^tried: //p' "$mark" 2>/dev/null)" ]
+  read -r full last past <<< "$(resets "$rec")"; tried=$(sed -n 's/^tried: //p' "$mark" 2>/dev/null)
+  for r in $full $last; do [ "$r" -gt $((now - 300)) ] || [ "$r" -le "${tried:-0}" ] || return 0; done
+  return 1
 }
 # pick: use the account that comes first if it has room, else the other. Fails when neither has room.
 pick() {
@@ -349,10 +357,10 @@ pick() {
 spare() { [ "$two" = yes ] || return 1; local s=$step r=$report c=$rec ok=1; if room "$(other "$acct")"; then case "$step" in 0|1|2) ok=0 ;; *) [ -n "$rec" ] || ok=0 ;; esac; fi; step=$s; report=$r; rec=$c; return $ok; }
 # The limit of the account in use is reached: note it, and see whether the other one has room. If not, Codex is stopped.
 out_of() {
-  local why=$1 last; switched=
+  local why=$1 full last past; switched=
   if [ "$two" = yes ]; then
-    last=$(last_reset "$2"); [ -n "$last" ] && [ "$last" -le "$now" ] || last=
-    printf 'Out since %s: %s\ntried: %s\nrecord: %s\n' "$(date -u +%Y-%m-%dT%H:%MZ)" "$1" "$last" "${2:-none}" 2>/dev/null > "$home/codex-out-$acct.txt"
+    read -r full last past <<< "$(resets "$2")"
+    printf 'Out since %s: %s\ntried: %s\nrecord: %s\n' "$(date -u +%Y-%m-%dT%H:%MZ)" "$1" "${past:-0}" "${2:-none}" 2>/dev/null > "$home/codex-out-$acct.txt"
     [ "$2" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ] || rm -f "$home/codex-resumed.txt" 2>/dev/null
     if room "$(other "$acct")"; then switched=yes; return 0; fi
     why="$1, and the $(other "$acct") account has no room either"
