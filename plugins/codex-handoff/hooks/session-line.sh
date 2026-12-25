@@ -11,10 +11,20 @@ cat > /dev/null 2>&1
 bin="${BASH_SOURCE[0]%/*}/bin"; bin=$(cd "$bin" 2> /dev/null && pwd)
 if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "$bin" ] && [ -f "$bin/codex" ]; then
   [ -x "$bin/codex" ] || chmod +x "$bin/codex" 2> /dev/null
+  # Claude Code keeps one such file per place in its list of session-start hooks. When that list changes, a resumed
+  # session writes to another file, and the old one stays and is still read. So the line also goes into each file
+  # beside this one that holds a line of this plugin. It is only ever added: another hook may be writing there too.
+  # In each file it has to be the last of these lines, not only present: an older version's line after it would put
+  # that version's stand-in first, and two of the older stand-ins call each other without end.
+  env=$CLAUDE_ENV_FILE; case "${OSTYPE:-}" in msys*|cygwin*) env=${env//\\//} ;; esac
+  case "$env" in */*) dir=${env%/*} ;; *) dir=. ;; esac
   case "$bin" in
     *\'*) ;;  # a folder name with a quote in it is left alone
-    # Last, not only present: an older version's line after it would put that version's stand-in first.
-    *) grep -F "/hooks/bin':" "$CLAUDE_ENV_FILE" 2> /dev/null | tail -n 1 | grep -qF "'$bin'" || printf 'export PATH=%s:"$PATH"\n' "'$bin'" >> "$CLAUDE_ENV_FILE" ;;
+    *) for f in "$env" "$dir"/sessionstart-hook-*.sh; do
+         last=$(grep "^export PATH='.*/hooks/bin':" "$f" 2> /dev/null | tail -n 1)
+         [ -n "$last" ] || [ "$f" = "$env" ] || continue
+         case "$last" in *"'$bin'"*) ;; *) printf 'export PATH=%s:"$PATH"\n' "'$bin'" >> "$f" ;; esac
+       done ;;
   esac
 fi
 plans=; [ ! -f "$home/plans.md" ] || plans=$(tr -d '\r' < "$home/plans.md" 2> /dev/null)
