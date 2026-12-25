@@ -21,13 +21,17 @@ if [ -e "$stop" ]; then
     exit 3
   fi
 fi
-# The real codex: the first one on PATH outside this folder.
+# The real codex: the first one on PATH that is not a stand-in. A resumed session can have the folders of two plugin
+# versions on PATH; without this check the two stand-ins would call each other without end.
 self=$(cd "${BASH_SOURCE[0]%/*}" 2> /dev/null && pwd -P)
 IFS=:; for d in $PATH; do
   [ -n "$d" ] || continue
   [ "$(cd "$d" 2> /dev/null && pwd -P)" != "$self" ] || continue
   for f in codex.exe codex.cmd codex; do
-    if [ -f "$d/$f" ] && [ -x "$d/$f" ]; then unset IFS; exec "$d/$f" "$@"; fi
+    [ -f "$d/$f" ] && [ -x "$d/$f" ] || continue
+    line=; [ "$f" != codex ] || { read -r _; read -r line; } 2> /dev/null < "$d/$f"
+    case "$line" in "# A stand-in for the codex program."*) continue ;; esac
+    unset IFS; exec "$d/$f" "$@"
   done
 done
 unset IFS

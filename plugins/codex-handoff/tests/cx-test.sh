@@ -387,6 +387,10 @@ sd 7 "REAL login status" login status
 n=$((n+1)); out=$(PATH="$T/real:$PATH"; . "$E"; bash -c 'if true; then codex exec "from a nested shell"; fi' 2>&1); [ $? = 3 ] || { echo "FAIL: the stand-in also answers inside a nested shell -> $out"; fail=1; }
 mv "$H/codex-stopped.md" "$T/stop.md"; sd 7 "REAL exec a b c" exec "a b" c; mv "$T/stop.md" "$H/codex-stopped.md"
 n=$((n+1)); out=$(PATH="$(dirname "$(command -v bash)"):$(dirname "$(command -v sed)")"; . "$E"; mv "$H/codex-stopped.md" "$T/stop.md"; codex exec x 2>&1; echo "rc=$?"; mv "$T/stop.md" "$H/codex-stopped.md"); grep -q "was not found on PATH" <<< "$out" && grep -q "rc=127" <<< "$out" || { echo "FAIL: stand-in without a real codex -> $out"; fail=1; }
+# Two plugin versions on PATH at once, as in a session resumed after an update. The older one hands over to any codex outside
+# its own folder; in either order the real codex must be reached, and they must not call each other without end.
+mkdir -p "$T/older" "$T/newer"; cp "$G/bin/codex" "$T/newer/codex"; grep -v '"# A stand-in for the codex program' "$G/bin/codex" > "$T/older/codex"; chmod +x "$T/older/codex" "$T/newer/codex"
+for two in "$T/older:$T/newer" "$T/newer:$T/older"; do n=$((n+1)); out=$(PATH="$two:$T/real:$PATH" perl -e 'alarm 20; exec @ARGV' bash -c 'codex --version' 2>&1); [ $? = 7 ] && [ "$out" = "REAL --version" ] || { echo "FAIL: two stand-ins on PATH ($two) -> $out"; fail=1; }; done
 rm "$H/codex-stopped.md"; rm -f "$H"/codex-resumed.txt
 printf 'date,task\n2026-12-18T07:36Z,t,r,read,xhigh,m,9,0,yes,ok,17%%,19%%,n/a,n/a,codex,b,l,s\n' > "$H/runs-log.csv"; sl "the week after the last run" "Codex's week was at 19% used after the last logged run (2026-12-18T07:36Z)"
 printf 'date,task\n2026-12-18T07:36Z,t,r,read,xhigh,m,9,0,yes,ok,n/a,n/a,40%%,44%%,codex,b,l,s\n' > "$H/runs-log.csv"; sl "the 5-hour window when there is no week" "5-hour window was at 44% used"
