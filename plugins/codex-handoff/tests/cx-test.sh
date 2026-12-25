@@ -308,7 +308,7 @@ LIMITIN=main LIMITHIT=$HIT x 0 "main still out after its reset time: the run goe
 t ok "the same reset time is not tried twice" bash "$CX" read "$R" m6 "$W"; logged "a second try for the same reset time" ",m6,read,.*,backup$"
 usage main 3.0 $soon; t ok "a newer main record with room" bash "$CX" read "$R" m7 "$W"; logged "not back on main" ",m7,read,.*,main$"
 # codex_first: backup, and the user's own choice above it
-fresh; two "codex_first: backup\n"; pl "the second account first" "The backup account comes first, and runs use the backup account now"; t ok "a run with the second account first" bash "$CX" read "$R" o1 "$W"; logged "not on the backup" ",o1,read,.*,backup$"
+fresh; two "codex_first: backup\n"; pl "the second account first" "The backup account comes first, and runs use the backup account now"; sed 's/"plus"/"other_plan"/g' "$BS/rollout-k.jsonl" > "$T/k" && mv "$T/k" "$BS/rollout-k.jsonl"; pl "another plan on the second account is no change of plan" "plans: ok"; t ok "a run with the second account first" bash "$CX" read "$R" o1 "$W"; logged "not on the backup" ",o1,read,.*,backup$"
 LIMITIN=backup LIMITHIT=$HIT x 0 "a limit on the second account: the run goes on with main" "went on with the main account" bash "$CX" read "$R" o2 "$W"; logged "not on main" ",o2,read,.*,main$"
 usage backup 1.0 $soon; t ok "the second account has room again" bash "$CX" read "$R" o3 "$W"; logged "not back on the backup" ",o3,read,.*,backup$"
 x 0 "the user's own choice" "the main account comes first now" bash "$CX" account main; t ok "a run after it" bash "$CX" read "$R" o4 "$W"; logged "the choice was not followed" ",o4,read,.*,main$"
