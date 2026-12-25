@@ -248,7 +248,7 @@ is() { n=$((n+1)); local d=$1; shift; "$@" >/dev/null 2>&1 || { echo "FAIL: $d";
 # usage <main|backup> <percent> <reset time>: that account's usage record, always newer than the last one.
 hour=1000; usage() { local f=$F; [ "$1" = main ] || f="$BS/rollout-k.jsonl"; hour=$((hour+1)); rec "2026-12-18T${hour:0:2}:${hour:2:2}:00Z" "$(win $2 $3)" >> "$f"; }
 fresh() { rm -f "$H"/codex-out-*.txt "$H/codex-account.txt" "$H/codex-stopped.md" "$H/codex-resumed.txt"; usage main 20.0 $soon; usage backup 5.0 $soon; }
-for b in k1 k2 k3 k4 k5 k6 k7 k8 k9 m1 m2 m3 m4 m5 m6 m7 m8 o1 o2 o3 o4 o5 o6 o7 o8 o9; do echo "brief of $b" > "$R/$b-brief.md"; done
+for b in k1 k2 k3 k4 k5 k6 k7 k8 k9 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 o1 o2 o3 o4 o5 o6 o7 o8 o9; do echo "brief of $b" > "$R/$b-brief.md"; done
 printf "${good}codex_reports: plus\ncodex_backup: relative/folder\n" > "$H/plans.md"; pl "a backup folder that is not a full path" "must be a full path"
 printf "${good}codex_reports: plus\ncodex_backup: $T/none\n" > "$H/plans.md"; pl "a backup folder that does not exist" "does not exist"
 printf "${good}codex_reports: plus\ncodex_backup: $HOME/.codex\n" > "$H/plans.md"; pl "the main folder as backup" "the main account's own Codex folder"
@@ -306,6 +306,13 @@ rec 2026-12-18T19:00:00Z "$(win 50.0 $soon)" "$(win 100.0 $(( $(date +%s) - 600 
 rec 2026-12-18T19:01:00Z "$(win 100.0 $(( $(date +%s) - 600 )))" >> "$F"; hour=1910
 LIMITIN=main LIMITHIT=$HIT x 0 "main still out after its reset time: the run goes on with the backup" "went on with the backup account" bash "$CX" read "$R" m5 "$W"; logged "main was tried" ",m5-part1,read,.*,main$" 2
 t ok "the same reset time is not tried twice" bash "$CX" read "$R" m6 "$W"; logged "a second try for the same reset time" ",m6,read,.*,backup$"
+# The usual case: the last record before the limit reads 98% of the 5 hours. Its reset counts, not the week's. passed <new 5 hours' reset> <new week's>: time goes by, the record and the mark stay.
+five=$(( $(date +%s) + 9000 )); passed() { for f in "$F" "$H/codex-out-main.txt"; do sed "s/\"resets_at\":$five}/\"resets_at\":$1}/; s/\"resets_at\":$week}/\"resets_at\":$2}/" "$f" > "$T/k" && cat "$T/k" > "$f"; done; five=$1; week=$2; }
+fresh; week=$((soon + 1)); rec 2026-12-18T19:30:00Z "$(win 98.0 $five 300)" "$(win 47.0 $week)" >> "$F"; hour=1931
+LIMITIN=main LIMITHIT=$HIT x 0 "a limit at 98% of the 5 hours" "went on with the backup account" bash "$CX" read "$R" m9 "$W"; x 0 "out until the 5 hours reset" "account: backup" bash "$CX" account
+passed $(( $(date +%s) - 600 )) $week; x 0 "back once the 5 hours have reset, with the week not over" "account: main" bash "$CX" account
+LIMITIN=main LIMITHIT=$HIT x 0 "still out after that reset" "went on with the backup account" bash "$CX" read "$R" m10 "$W"; x 0 "that reset is not tried twice" "account: backup" bash "$CX" account
+passed $five $(( $(date +%s) - 400 )); x 0 "but the week's reset counts after it" "account: main" bash "$CX" account; fresh; hour=1940
 usage main 3.0 $soon; t ok "a newer main record with room" bash "$CX" read "$R" m7 "$W"; logged "not back on main" ",m7,read,.*,main$"
 # codex_first: backup, and the user's own choice above it
 fresh; two "codex_first: backup\n"; pl "the second account first" "The backup account comes first, and runs use the backup account now"; sed 's/"plus"/"other_plan"/g' "$BS/rollout-k.jsonl" > "$T/k" && mv "$T/k" "$BS/rollout-k.jsonl"; pl "another plan on the second account is no change of plan" "plans: ok"; t ok "a run with the second account first" bash "$CX" read "$R" o1 "$W"; logged "not on the backup" ",o1,read,.*,backup$"

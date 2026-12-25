@@ -2,6 +2,10 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.9.2 (2026-12-25)
+
+- With a second ChatGPT account: an account that hit its 5-hour limit is used again once those 5 hours have reset. Before, that only worked when its last usage record read a full 100%. At 98%, for example, the account stayed out until its week reset.
+
 ## 1.9.1 (2026-12-24)
 
 - With a second ChatGPT account that comes first and has another plan, `cx.sh plans` no longer says that the user's plans changed. The plan saved in `plans.md` is compared with the main account's.
