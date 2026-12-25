@@ -181,7 +181,7 @@ Both the Claude plan and the ChatGPT plan have usage limits, and either can run 
 
 ## 2. Prepare
 
-1. **Batch.** One task is one Codex job holding every related requirement. Never one small step per run. Split it only where the parts can be built and checked separately, and then each part is a task of its own. Make the worktree before the first run and point read-only runs at it too. The exception is a project without a Git commit yet (step 4). A `read` run may use the same project's main checkout when the project's rules need that (a judge, for example); the script refuses if it holds env files.
+1. **Batch.** One task is one Codex job holding every related requirement. Never one small step per run. Split it only where the parts can be built and checked separately, and then each part is a task of its own. With more than about 10 separate requirements, look for such a split before the build; if there is none, say so to the user. (A starting number: in one set of 93 tasks, those with three or more repairs had a median of 20 requirements, those with none had 9.) Make the worktree before the first run and point read-only runs at it too. The exception is a project without a Git commit yet (step 4). A `read` run may use the same project's main checkout when the project's rules need that (a judge, for example); the script refuses if it holds env files.
 2. **Uncommitted work.** First run `git -C "$P" rev-parse --show-prefix`. If it prints anything, the folder sits inside a bigger repo: stop and ask the user which one is the project, because Codex would get all of it. If the project has no Git commit yet, go to step 4. Otherwise run `git status --short` in it. The worktree starts from the last commit, so if the task depends on uncommitted changes, stop and ask the user to commit them first, or to let Claude do it.
 3. **Secrets, before anything is created or run.** Never copy a real `.env` or live keys into a worktree or a run folder: Codex, install scripts and logs could read them. The worktree would also include any that are committed, so the script in the next step checks the exact commit first and stops if it finds one. Then tell the user. Use the example file or made-up test values. If the task can't be tested without a real key, ask the user.
 4. **Worktree and run folder.** They live in `codex-handoff` in the user's home folder, never inside OneDrive, iCloud or Dropbox. A user can move them with two optional settings (environment variables, full paths): `CODEX_HANDOFF_HOME` moves the whole folder (runs and log), `CODEX_HANDOFF_WORKTREES` moves only the worktrees. The commands below and the script follow them; never hard-code `~/codex-handoff`. Keep Codex's output out of the repo. If there is no project repo yet (a logo, a one-off design), ask the user where it should live before any `build` run.
@@ -213,6 +213,7 @@ Both the Claude plan and the ChatGPT plan have usage limits, and either can run 
 Short and complete. Point to files; don't paste them. Never put secrets in it.
 
 - **Goal:** one sentence on what the user will see.
+- **Requirements:** numbered, one thing each, so that none gets lost and the report can answer each one.
 - **Acceptance checks:** observable and testable.
 - **Cases:** what must happen when it comes twice, late, in another order, is interrupted, meets old data or is only half there. Only the ones that can happen here, each with the result expected; take them from the plan where it lists them. If the right result isn't known, settle it before the build instead of leaving it to the builder.
 - **Must agree with:** the other places that hold the same rule, number or text (code, tests, docs, settings, another language), so that the change reaches all of them. Leave it out when there are none.
@@ -222,7 +223,7 @@ Short and complete. Point to files; don't paste them. Never put secrets in it.
 - **Limits:** what not to touch, plus the project rules that apply. No new dependencies unless named. Stay in scope. Don't commit, push, deploy, send anything outside, spend money or use real accounts.
 - **Tests:** run only the tests related to the change, each in one-shot mode (no watch mode) with a time limit. Claude runs the full check.
 - **Freedom:** what the builder may decide alone. Name the outcome, not the method, unless the method matters. Ask it to say so if it sees a better way, rather than quietly following a weak brief or quietly changing the scope.
-- **Report:** files changed, tests run with results, choices made and why, weakest part of the work, anything left open.
+- **Report:** one line for every numbered requirement, case and "must agree with" place: where it was done and what was run or looked at to see it work, or "not done" or "not checked" with the reason. Then files changed, tests run with results, choices made and why, weakest part of the work, anything left open.
 
 ## 4. Run
 
@@ -270,7 +271,7 @@ Every command gets a time limit, including Claude's own test runs. After every C
 
 Codex's report is a claim, not evidence. Read full diffs and real output; for passing test logs, the exit code and counts are enough.
 
-1. **Check the real change.** In the worktree, run `git status --short --untracked-files=all`, `git log --oneline <base>..HEAD` (empty, or only Claude's own commits) and `git diff <base>`, with the commit saved in `base.txt`, and read every new untracked file. An empty change means nothing was built: investigate before reporting.
+1. **Check the real change.** Hold the report's list against the brief first: a line that is missing, "not done" or "not checked" is looked at before any reviewer starts. In the worktree, run `git status --short --untracked-files=all`, `git log --oneline <base>..HEAD` (empty, or only Claude's own commits) and `git diff <base>`, with the commit saved in `base.txt`, and read every new untracked file. An empty change means nothing was built: investigate before reporting.
 2. **Run the full check yourself** (the checks listed in step 2). Every command gets a time limit, Claude's own test runs included, and the test runner's own timeout too where it has one; after a timeout, clear stuck processes as `references/failures.md` says before anything else.
 3. **Use it.** Run the changed thing the way a person would and walk through each acceptance check, plus the edge cases most likely to break: empty, very long, wrong, repeated, slow, offline. For UI, look at the rendered result at desktop and phone sizes. Say plainly which checks couldn't be run.
 4. **Test the tests.** For a bug fix, the new test must fail on the old code. For new logic, add independent tests (play 2).
@@ -284,7 +285,11 @@ Codex's report is a claim, not evidence. Read full diffs and real output; for pa
 
 Put every confirmed problem into one numbered list. **Whoever built it fixes it.** If Codex did, the list goes in `fix-brief.md` for a `fix` run (step 4) with the build's session ID, in the same worktree; show the user `fix.md` too. If Claude did, Claude fixes it.
 
-**Ask for the cause from the first round on.** For each problem, whoever fixes it gives the cause, looks for the same fault elsewhere in this change and fixes it there too, and adds a test that fails without the fix, or says why a test isn't possible. The same fault outside this change is reported, not fixed, so that the round stays small. Put this in the brief of every round (`fix-brief.md`, `fix-2-brief.md`, and so on), next to the list. Then verify again as in step 6; a fresh session in the same reviewer role checks each blocking finding and its fix.
+**Ask for the cause from the first round on.** For each problem, whoever fixes it gives the cause, looks for the same fault elsewhere in this change and fixes it there too, and adds a test that fails without the fix, or says why a test isn't possible. The same fault outside this change is reported, not fixed, so that the round stays small. Put this in the brief of every round (`fix-brief.md`, `fix-2-brief.md`, and so on), next to the list.
+
+**Keep a repair from needing a repair.** Every fix brief also lists what earlier rounds fixed, each with its test, to be run again before the report. When a finding is about a rule that an earlier round already changed, the builder first writes down every state that rule has to handle, with the right result for each, and turns that list into tests; only then does it change the code. If the right result for a state isn't known, that goes to the user or the plan, not into another patch.
+
+Then verify again as in step 6; a fresh session in the same reviewer role checks each blocking finding and its fix.
 
 **A follow-up review checks the fix, not the whole change again.** Its brief gives the goal in one line, the earlier findings by number with what was done about each, and the fix round's own diff (`git diff <commit before the round>..HEAD`; commit the round first). It asks for two things only: is each finding really fixed, and did the fix break anything in the lines it touched or in what calls them. It says that the rest of the change was reviewed already and is out of scope. The script runs a review named `review-2` or later at `high` effort; put `CX_EFFORT=xhigh` in front where the fix itself changed risky logic. If a fix round changed the design and not only the reported lines, say so and give that review the whole diff again as a first review would get it: it still counts as a review run.
 
