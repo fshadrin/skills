@@ -79,6 +79,7 @@ These one-line records are what the next review learns from.
 ## When the user answers
 
 - Yes: `dr.sh approve <id>`. It refuses if a file changed since staging; then stage it again from the current file. It writes the files and commits nothing: say which files were written, and commit only if the user asks. For kind `other`, do the change now, with the user.
+- Yes, in a project whose rules keep the main checkout untouched or ask for a branch for every change: make a worktree on a new branch from the current remote branch, then `dr.sh approve <id> --in <that folder>`. The project's files are written there and the main checkout stays as it was. Commit or open a pull request only as the project's rules and the user allow. Read the project's rules for this before the first approve.
 - No: `dr.sh reject <id> "<why>"`. Do not propose the same change again unless new facts appear.
 - "Take it back", for a change already applied: `dr.sh undo <id> "<why>"`. The files return to what they were.
 - "Show me": `dr.sh diff <id>`.
