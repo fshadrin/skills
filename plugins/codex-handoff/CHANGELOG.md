@@ -2,7 +2,15 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
-## 1.10.0 (2026-12-25)
+## 1.11.0 (2026-12-26)
+
+- **The report is checked by the script.** A brief for a `build` or `fix` run now has a line such as `Answer each: 1-9, C1-C4` that names its numbered points. The script tells Codex to end its report with one line per point (done or not, the files, what was run to see it), and says after the run which points have no answer, aren't done or name no check. Without that line the run is refused before it costs anything; `Answer each: none` is for work that can't be answered point by point. The script reads the form of the answers. Whether they are true is still for Claude to check.
+- **A wrong finding may be skipped.** In a fix round Codex may answer `skipped` with the evidence, instead of changing code that was right. Claude judges that evidence.
+- **A repair changes nothing else.** The script saves each fix round's own changes as `<name>-changes.diff` and names every changed file that no answer names. Claude reads that diff before the review and takes out what belongs to no finding.
+- A review or plan-check brief may have an "Answer each" line too. It isn't required there.
+- `runs-log.csv` has two new columns: `version`, the plugin version that ran, and `answers`, such as `7/9`. Earlier lines get `n/a`.
+
+## 1.10.0 (2026-12-26)
 
 - At most two plan checks per task. If the second still says `STOP`, Claude takes the open points to the user instead of asking for another. Before, plan checks had no limit. Except for Big decisions and risky changes, points that are only about input the task rules out are noted as out of scope and the work goes on.
 - The one-line summary at the start names how many Codex runs the task should take. At twice that number Claude stops, says what was spent and what is open, and waits for the user.

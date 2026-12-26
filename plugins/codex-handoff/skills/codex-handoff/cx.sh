@@ -13,7 +13,11 @@
 #        [CX_EFFORT=medium|high|xhigh|max] [CX_MODEL=name] [CX_ROUNDS=1|2|3] [CX_EXTRA_ROUND=<this run's name>] [CX_LOW_OK=<the task's run folder name>] [CX_BUDGET=<mode>] [CX_LEAD=<mode>] cx.sh build|read|fix <run-folder> <name> <work-folder> [session-id, for fix]
 # Run folders live in ~/codex-handoff/runs and worktrees in ~/codex-handoff/worktrees.
 # CODEX_HANDOFF_HOME moves the whole folder; CODEX_HANDOFF_WORKTREES moves only the worktrees. Both must be full paths.
-# Reads <run-folder>/<name>-brief.md. Writes <name>-run.txt (mode and work folder), <name>.md (the answer), <name>.jsonl, <name>-stderr.txt, <name>-exit.txt.
+# Reads <run-folder>/<name>-brief.md. A build or fix brief has a line "Answer each: 1-9, C1-C4" that names every numbered
+# point (or "Answer each: none"). Codex is told to answer each one in a fixed form, and the script says which have no
+# answer, aren't done or name no check. After a fix it also names the changed files that no answer names, and keeps the
+# round's own diff in <name>-changes.diff. <name>-prompt.md is what Codex was given: the brief and the form.
+# Writes <name>-run.txt (mode and work folder), <name>.md (the answer), <name>.jsonl, <name>-stderr.txt, <name>-exit.txt.
 # Adds one line per run to runs-log.csv in the codex-handoff folder, with the tokens the run used where Codex's
 # session file gives them.
 # Exit 3 means this run did not succeed and Codex is stopped: its usage limit was reached, and codex-stopped.md blocks
@@ -115,6 +119,91 @@ if [ -n "$backup" ]; then
     use "$pref"
   else case "${1:-}" in build|read|fix|limits) echo "cx: the second account can't be used: $why. Runs use the main account only. Tell the user" >&2 ;; esac; fi
 fi
+# The answer form. form ids <brief>: the points its "Answer each:" line names, one line, or "none", or nothing without
+# such a line; fails with the reason when the line can't be read. form text <mode> <points>: what Codex is told.
+# form check <mode> <points> <answer> <changed files>: "<answered well>/<all>", then what to look at.
+form() { perl -e '
+  use strict; my $cmd = shift;
+  sub lines { my $f = shift; open(my $h, "<", $f) or return (); my @l = <$h>; s/[\r\n]+$// for @l; return @l; }
+  my %good = (build => "done", fix => "fixed", read => "ok");
+  my %rest = (build => ["not done", "not checked"], fix => ["skipped", "not checked"], read => ["problem", "not checked"]);
+  if ($cmd eq "ids") {
+    my @named = map { /^[\s>*_-]*answer each[*_]*\s*:[*_]*\s*(.*?)[\s*_.]*$/i ? $1 : () } lines(shift);
+    exit 0 unless @named;
+    if (@named > 1) { print "the brief has more than one \"Answer each:\" line: put all points in one"; exit 1 }
+    my $v = $named[0]; $v =~ s/\xe2\x80[\x92-\x94]/-/g; $v =~ s/`//g;
+    if (lc $v eq "none") { print "none"; exit 0 }
+    my (@ids, %seen);
+    for my $p (split /\s*(?:,|;|\band\b)\s*/, $v) {
+      next if $p eq "";
+      my @x;
+      if ($p =~ /^([A-Za-z0-9.]*?)(\d+)\s*(?:-|to)\s*([A-Za-z0-9.]*?)(\d+)$/ && ($3 eq "" || lc $3 eq lc $1) && $2 <= $4 && $4 - $2 < 100) { @x = map { "$1$_" } $2 .. $4 }
+      elsif ($p =~ /^([A-Z])\s*(?:-|to)\s*([A-Z])$/ && $1 le $2) { @x = $1 .. $2 }
+      elsif ($p =~ /^[A-Za-z0-9.]+$/ && $p =~ /\d|^[A-Za-z]$/) { @x = ($p) }
+      else { print "the \"Answer each:\" line may only name points, such as \"1-9, C1-C4\", or \"none\". Not understood: $p"; exit 1 }
+      for (@x) { push @ids, $_ unless $seen{lc $_}++ }
+    }
+    if (!@ids || @ids > 100) { print "the \"Answer each:\" line must name 1 to 100 points"; exit 1 }
+    print join(" ", @ids); exit 0;
+  }
+  my ($mode, $points) = (shift, shift); my @ids = split / /, $points;
+  if ($cmd eq "text") {
+    my $say = join ", ", $good{$mode}, @{$rest{$mode}};
+    print "\n\n---\n\n**The end of your answer has a fixed form, which a program reads.** After everything else, write the line ANSWERS and then one line for each of these points, in this order: ", join(", ", @ids), ".\n\n";
+    print "    ANSWERS\n    <point> | <one of: $say> | <files, separated by commas> | <what was run or looked at to see it, with its result; or the reason>\n\n";
+    if ($mode eq "read") { print "`ok` only for what you saw to be right yourself, `problem` where something is wrong (name the finding), `not checked` with the reason. Name the files you looked at. A verdict line, if one is asked for, still comes last.\n" }
+    else {
+      print "Before you write them, go back to each point in the brief and look at your own change again. `$good{$mode}` is only for a point that is complete and that you saw work; `not checked` is for one that is written but that you could not see work. An honest `$rest{$mode}[0]` or `not checked` is worth more than a wrong `$good{$mode}`. Give the files with their path from the top of the repository.\n";
+      if ($mode eq "fix") {
+        print "\n**A finding can be wrong.** If one is, or if its repair would break something the task asks for, leave the code as it is and answer `skipped` with the evidence. Skipping because it is hard is `not checked` or a question, never `skipped`.\n";
+        print "\n**Change nothing that no finding needs.** Every file you change stands in the line of the finding it belongs to, tests too. If a file had to change for another reason, add a line `other | changed | <files> | <why>` after the points. The program compares these lines with what really changed.\n";
+      }
+    }
+    exit 0;
+  }
+  my ($answer, $changes) = @ARGV; my @l = lines($answer); my $from = 0;
+  for my $i (0 .. $#l) { $from = $i + 1 if $l[$i] =~ /^[\s#>*_`]*ANSWERS[\s*_`:]*$/ }
+  my (%a, %twice, @files); my %known = map { lc $_ => 1 } @ids;
+  for (@l[$from .. $#l]) {
+    s/^[\s>]*(?:[-*]\s+)?\|?\s*//; next unless /\|/;
+    my ($id, $st, $f, $why) = map { s/^[\s*_`]+|[\s*_`]+$//g; $_ } split /\|/, $_, 4;
+    next unless defined $st; $id = lc $id; $id =~ s/^(?:point\s+|#)//; $id =~ s/[.:)*_`]+$//; $why = "" unless defined $why; $why =~ s/[\s|]+$//; $f = "" unless defined $f;
+    if ($id eq "other") { push @files, $f; next }
+    next unless $known{$id};
+    $twice{$id} = 1 if $a{$id}; $a{$id} = [lc $st, $f, $why]; push @files, $f;
+  }
+  my (@none, @odd, @bare, %is); my $well = 0;
+  for my $id (@ids) {
+    my $x = $a{lc $id}; if (!$x) { push @none, $id; next }
+    my ($st, undef, $why) = @$x; my $empty = $why !~ /[A-Za-z0-9\x80-\xff]/ || $why =~ m{^(?:n/?a|none|-)$}i;
+    if ($twice{lc $id} || !grep { $_ eq $st } $good{$mode}, @{$rest{$mode}}) { push @odd, $id }
+    elsif ($empty) { push @bare, $id }
+    elsif ($st eq $good{$mode}) { $well++ }
+    else { push @{$is{$st}}, $id }
+  }
+  print "$well/", scalar @ids, "\n";
+  my @say; push @say, "no answer: " . join(", ", @none) if @none;
+  for (@{$rest{$mode}}) { push @say, "$_: " . join(", ", @{$is{$_}}) if $is{$_} }
+  push @say, "answered without a check or a reason: " . join(", ", @bare) if @bare;
+  push @say, "answered twice or in another form: " . join(", ", @odd) if @odd;
+  print "cx: answers: $well of ", scalar @ids, " points $good{$mode}", (@say ? ". LOOK AT THESE FIRST, before any review: " . join("; ", @say) : ", each with a check named. That is a claim, not evidence"), "\n";
+  if ($mode eq "fix" && -e $changes) {
+    my @c = grep { length } lines($changes); my %named;
+    for my $t (map { s/\[[^\]]*\]\(<?([^)>]*)>?\)/$1/g; split /[,;]|<br>/ } @files) {
+      $t =~ s/^[\s*_`(]+|[\s*_`)]+$//g; $t =~ s/\s+\([^)]*\)$//; $t =~ s{\\}{/}g; $t =~ s/(?::\d+(?:-\d+)?)+$//; $t =~ s{^\./}{}; next if $t eq "";
+      my $re = join "[^/]*", map { quotemeta } split /\*/, $t, -1;
+      my @exact = grep { /^$re$/i } @c;
+      if (@exact) { $named{$_} = 1 for @exact; next }
+      # A shortened path counts only when it can mean one changed file; a full path may have the folder in front.
+      my @end = grep { m{/$re$}i || lc(substr($t, -length("/$_"))) eq lc "/$_" } @c;
+      if (@end == 1 || $t =~ /\*/) { $named{$_} = 1 for @end }
+    }
+    my @un = grep { !$named{$_} } @c;
+    if (@un) { my $more = @un > 20 ? " and " . (@un - 20) . " more" : ""; splice @un, 20 if @un > 20;
+      print "cx: CHANGED, BUT NO ANSWER NAMES IT: ", join(", ", @un), "$more. Read these in the round\x27s diff: keep only what a finding needs\n" }
+    elsif (@c) { print "cx: every file this round changed is named by an answer (", scalar @c, ")\n" }
+    else { print "cx: this round changed no file\n" }
+  }' "$@"; }
 # Codex's files are JSON, so they are read with a JSON parser (perl's JSON::PP), never by matching text: a tool's
 # output or a conversation can hold the same words. js reading: the newest usage record, by its own time, among the
 # files named on standard input, as "<time> <the fields below>". js events <file>: a run's own events, one per line.
@@ -611,8 +700,11 @@ case "$name" in ''|[.-]*|*[!A-Za-z0-9._-]*) die "run name may only use letters, 
 run=$(cd "$run" 2>/dev/null && here) || die "no such run folder: $2"
 brief="$run/$name-brief.md"
 [ -s "$brief" ] || die "missing or empty brief: $brief"
+points=$(form ids "$brief" 2>&1) || die "$points"
+[ "$mode" = read ] || [ -n "$points" ] || die "the brief has no line that names its numbered points, so the report could not be checked: number the requirements, cases or findings and add a line such as 'Answer each: 1-9, C1-C4' to $brief. For work that can't be answered point by point: 'Answer each: none'"
+[ "$points" != none ] || points=
 under "$run" "$home/runs" || under "$run" "$homel/runs" || die "run folder must be under $home/runs: $run"
-for f in .jsonl .md -stderr.txt -exit.txt -run.txt -part1.jsonl; do [ ! -e "$run/$name$f" ] || die "'$name' was already used in this run folder: pick a new name"; done
+for f in .jsonl .md -stderr.txt -exit.txt -run.txt -part1.jsonl -prompt.md -changes.diff -changes.txt; do [ ! -e "$run/$name$f" ] || die "'$name' was already used in this run folder: pick a new name"; done
 # Codex refuses to write through a link (a Windows junction), so its own files go by the folder's real path.
 out=$(real "$run") || die "cannot open $run"
 cd "$work" || die "no such folder: $work"
@@ -692,31 +784,37 @@ bring() {
       print $l or exit 1;
     }' "$src" 2>/dev/null > "$dst.cx-new" && touch -r "$src" "$dst.cx-new" && mv "$dst.cx-new" "$dst" || { rm -f "$dst.cx-new" 2>/dev/null; return 1; }
 }
+# The files in the worktree as they are now, new ones too, as a Git tree. The branch, the index and the files stay as
+# they are. Env files are left out.
+tree_now() {
+  local idx tree; idx=$(mktemp) || return 1
+  cp "$(git rev-parse --git-path index)" "$idx" 2>/dev/null || rm -f "$idx"
+  GIT_INDEX_FILE=$idx git add -A -- . ':(exclude,glob)**/.env' ':(exclude,glob)**/.env.*' ':(exclude,glob)**/.dev.vars*' 2>/dev/null &&
+    tree=$(GIT_INDEX_FILE=$idx git write-tree 2>/dev/null) || tree=
+  rm -f "$idx"; [ -n "$tree" ] && echo "$tree"
+}
 # Work a cut-off run left in the worktree, new files too, is kept as a commit under refs/codex-handoff/. The branch,
 # the index and the files stay as they are. Env files are left out.
 snapshot() {
   [ "$mode" != read ] || return 0
-  local idx tree c ref; idx=$(mktemp) || return 0; ref="refs/codex-handoff/$(basename "$run")/$name"
-  cp "$(git rev-parse --git-path index)" "$idx" 2>/dev/null || rm -f "$idx"
-  if GIT_INDEX_FILE=$idx git add -A -- . ':(exclude,glob)**/.env' ':(exclude,glob)**/.env.*' ':(exclude,glob)**/.dev.vars*' 2>/dev/null &&
-    tree=$(GIT_INDEX_FILE=$idx git write-tree 2>/dev/null) &&
+  local tree c ref; ref="refs/codex-handoff/$(basename "$run")/$name"
+  if tree=$(tree_now) &&
     c=$(git -c user.name=codex-handoff -c user.email=codex-handoff@localhost commit-tree "$tree" -p HEAD -m "codex-handoff: $name when it was cut off" 2>/dev/null) &&
     git update-ref "$ref" "$c" 2>/dev/null; then echo "cx: the work so far is in the worktree, and saved as $ref" >&2
   else echo "cx: the work so far is in the worktree. A saved copy of it could not be made" >&2; fi
-  rm -f "$idx"
 }
 # What a run is told that goes on for a cut-off one: with "same" in the same conversation, else in a new one.
 carry_brief() {
   echo "The work was cut off by a usage limit and goes on now. Nothing about the task has changed."
   [ "$mode" = read ] || echo "What was done so far is in this folder: look at git status and the diff first. In a few lines, say what is done, what is missing and what comes next. Keep finished work, don't redo it."
   echo "If it is unclear whether a step was completed, check its result before you do it again. Then finish the task and give the complete answer the brief asks for, not only what is new."
-  [ "$1" = same ] || { printf '\nThe conversation of the cut-off run is not available. Its last messages:\n\n'; js said "$run/$name-part1.jsonl"; [ "$mode" != fix ] || echo "This is a fix of earlier work in this folder. The earlier briefs and answers are in $run (read them, don't change them)."; printf '\nThe brief:\n\n'; cat "$brief"; }
+  [ "$1" = same ] || { printf '\nThe conversation of the cut-off run is not available. Its last messages:\n\n'; js said "$run/$name-part1.jsonl"; [ "$mode" != fix ] || echo "This is a fix of earlier work in this folder. The earlier briefs and answers are in $run (read them, don't change them)."; printf '\nThe brief:\n\n'; cat "$given"; }
 }
-log="$home/runs-log.csv"; head="date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session,tokens,claude,account"
+log="$home/runs-log.csv"; head="date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session,tokens,claude,account,version,answers"
 flat() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
 log_run() {  # log_run <name in the log>
-  # A log from before the tokens, the claude or the account column gets it now, with n/a for the runs already there.
-  for col in tokens claude account; do
+  # A log from before one of these columns gets it now, with n/a for the runs already there.
+  for col in tokens claude account version answers; do
     [ -s "$log" ] || break; was=$(head -n 1 "$log" | tr -d '\r')
     case "$head" in "$was,$col"|"$was,$col,"*) { tr -d '\r' < "$log" | sed "1s/\$/,$col/; 2,\$s/\$/,n\\/a/" > "$log.new" && mv "$log.new" "$log"; } 2>/dev/null || rm -f "$log.new" ;; esac
   done
@@ -744,10 +842,13 @@ log_run() {  # log_run <name in the log>
         mv "$log.new" "$log" && rm -f "$old"; } 2>/dev/null || rm -f "$log.new"
     done
   fi
-  echo "$(date -u +%Y-%m-%dT%H:%MZ),$(flat "$(basename "$run")"),$1,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid,${tokens:-n/a},$(flat "${CX_CLAUDE:-n/a}"),$acct$more" >> "$log" ||
+  echo "$(date -u +%Y-%m-%dT%H:%MZ),$(flat "$(basename "$run")"),$1,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid,${tokens:-n/a},$(flat "${CX_CLAUDE:-n/a}"),$acct,$version,$answers$more" >> "$log" ||
     echo "cx: could not write $log" >&2
 }
 model=${CX_MODEL:-gpt-6.3-astra}
+# The plugin version this script belongs to, so that tasks built with different versions can be compared.
+version=$(sed -n 's/.*"version"[^"]*"\([^"]*\)".*/\1/p' "$(dirname "$0")/../../.claude-plugin/plugin.json" 2>/dev/null | head -n 1); version=${version:-n/a}
+answers=n/a
 # launch <session to resume, or nothing> <file with what Codex is told> <seconds>: one Codex process, and what came of it.
 launch() {
   # The provider is set here so that one in the user's own settings can't take over.
@@ -798,8 +899,11 @@ fi
 signed_in
 [ "$two" = no ] || [ "$mode" != fix ] || bring "$session" || die "session $session was run on the $(other "$acct") account and its file can't be read, so it can't go on here. Give the fix as a build run with a brief that names the review's findings, and count it as a fix round"
 echo "$mode $work" > "$run/$name-run.txt" && [ -s "$run/$name-run.txt" ] || die "cannot write $run/$name-run.txt, so this round could not be counted"
+given=$brief; before_tree=
+if [ -n "$points" ]; then given="$run/$name-prompt.md"; { cat "$brief"; form text "$mode" "$points"; } > "$given" || die "cannot write $given"; fi
+[ "$mode" != fix ] || before_tree=$(tree_now)
 begun=$(date +%s)
-launch "$session" "$brief" "$limit"
+launch "$session" "$given" "$limit"
 [ "$result" != limit ] || snapshot
 cut=
 if [ "$result" = limit ] && [ -n "$switched" ]; then
@@ -835,8 +939,23 @@ if [ "$result" = limit ] && [ -n "$switched" ]; then
   fi
 fi
 echo "$rc" > "$run/$name-exit.txt"
+# Did the report answer every point, and did a fix change only what its answers name? A paid run is not refused for
+# its report: what is missing is said, and Claude looks there first.
+checked=
+if [ "$mode" = fix ] && [ "$result" != limit ]; then
+  if [ -n "$before_tree" ] && after_tree=$(tree_now); then
+    git diff --no-ext-diff --no-textconv --no-renames "$before_tree" "$after_tree" > "$run/$name-changes.diff" 2>/dev/null
+    git diff --no-ext-diff --no-renames --name-only -z "$before_tree" "$after_tree" 2>/dev/null | tr '\n\0' '?\n' > "$run/$name-changes.txt"
+    [ ! -s "$run/$name-changes.diff" ] || checked="cx: this round's own diff: $run/$name-changes.diff$nl"
+  else checked="cx: what this round changed could not be recorded: compare it by hand$nl"; fi
+fi
+if [ -n "$points" ] && [ "$result" = ok ]; then
+  said=$(form check "$mode" "$points" "$run/$name.md" "$run/$name-changes.txt")
+  answers=$(head -n 1 <<< "$said"); answers=${answers:-n/a}; checked="$checked$(tail -n +2 <<< "$said")$nl"
+fi
 log_run "$name"
 echo "exit=$rc finished=$done effort=$effort session=$sid week=$week_before->$(used "$after" 10080) tokens=${tokens:-n/a}$([ "$two" = no ] || echo " account=$acct")"
+printf '%s' "$checked"
 # Once Codex is stopped, only the stop is said: the usage step's advice would contradict it.
 [ -n "$unsaved" ] || [ -e "$stopfile" ] || [ -n "$switched" ] || echo "cx: $(advice "$step" "$after")"
 # A run that finished its work keeps its good result, also when Codex is stopped or the stop could not be saved.
