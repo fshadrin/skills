@@ -170,7 +170,8 @@ form() { perl -e '
     next unless defined $st; $id = lc $id; $id =~ s/^(?:point\s+|#)//; $id =~ s/[.:)*_`]+$//; $why = "" unless defined $why; $why =~ s/[\s|]+$//; $f = "" unless defined $f;
     if ($id eq "other") { push @files, $f; next }
     next unless $known{$id};
-    $twice{$id} = 1 if $a{$id}; $a{$id} = [lc $st, $f, $why]; push @files, $f;
+    $twice{$id} = 1 if $a{$id}; $a{$id} = [lc $st, $f, $why];
+    push @files, $f unless lc $st eq "skipped"; # a skipped finding explains no change
   }
   my (@none, @odd, @bare, %is); my $well = 0;
   for my $id (@ids) {
