@@ -287,7 +287,7 @@ Put every confirmed problem into one numbered list. **Whoever built it fixes it.
 
 **Ask for the cause from the first round on.** For each problem, whoever fixes it gives the cause, looks for the same fault elsewhere in this change and fixes it there too, and adds a test that fails without the fix, or says why a test isn't possible. The same fault outside this change is reported, not fixed, so that the round stays small. Put this in the brief of every round (`fix-brief.md`, `fix-2-brief.md`, and so on), next to the list.
 
-**Keep a repair from needing a repair.** Every fix brief also lists what earlier rounds fixed, each with its test, to be run again before the report. When a finding is about a rule that an earlier round already changed, the builder first writes down every state that rule has to handle, with the right result for each, and turns that list into tests; only then does it change the code. If the right result for a state isn't known, that goes to the user or the plan, not into another patch.
+**Keep a repair from needing a repair.** Every fix brief also lists what earlier rounds fixed, each with its test, to be run again before the report. Where a fix has no test, the brief names the check that was done by hand, and that is repeated. When a finding is about a rule that an earlier round already changed, the builder first writes down every state that rule has to handle, with the right result for each, and turns that list into tests; only then does it change the code. If the right result for a state isn't known, that goes to the user or the plan, not into another patch.
 
 Then verify again as in step 6; a fresh session in the same reviewer role checks each blocking finding and its fix.
 

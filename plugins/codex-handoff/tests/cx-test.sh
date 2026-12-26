@@ -402,6 +402,18 @@ printf "export PATH='%s':\"\$PATH\"\n" "$T/v1/hooks/bin" "$T/v2/hooks/bin" > "$E
 for i in 1 2; do echo '{}' | CLAUDE_ENV_FILE="$EV/sessionstart-hook-10.sh" bash "$G/session-line.sh" > /dev/null; done
 for two in "9 10" "10 9"; do n=$((n+1)); out=$(PATH="$T/real:$PATH" EV="$EV" two="$two" perl -e 'alarm 20; exec @ARGV' bash -c 'for i in $two; do . "$EV/sessionstart-hook-$i.sh"; done; codex --version' 2>&1); [ $? = 7 ] && [ "$out" = "REAL --version" ] || { echo "FAIL: stand-in with two env files, read in the order $two -> $out"; fail=1; }; done
 n=$((n+1)); out=$(cat "$EV"/*-9.sh | wc -l | tr -d ' ')/$(cat "$EV"/*-10.sh | wc -l | tr -d ' ')/$(cat "$EV"/*-1.sh); [ "$out" = "3/3/export OTHER=1" ] || { echo "FAIL: one line added per env file of this plugin, none to others -> $out"; fail=1; }
+# States of such a file: its last line unfinished (a comment, a value), a folder of the same name from another plugin, a
+# folder that is gone, Windows line ends, read-only. Nothing is damaged, nothing is said, and a second start adds nothing.
+old="export PATH='$T/v1/hooks/bin':\"\$PATH\""; two="$old"$'\n'"export PATH='$T/v2/hooks/bin':\"\$PATH\""; mkdir -p "$T/other/hooks/bin"; echo x > "$T/other/hooks/bin/tool"; rm "$EV"/*
+printf '%s\n# end' "$two" > "$EV/sessionstart-hook-1.sh"; printf '%s\nexport OTHER=1' "$two" > "$EV/sessionstart-hook-2.sh"
+printf "export PATH='%s':\"\$PATH\"\n" "$T/other/hooks/bin" > "$EV/sessionstart-hook-3.sh"; printf "export PATH='%s':\"\$PATH\"\n" "$T/gone/hooks/bin" > "$EV/sessionstart-hook-4.sh"
+printf '%s\r\n' "$old" > "$EV/sessionstart-hook-5.sh"; printf '%s\n' "$old" > "$EV/sessionstart-hook-6.sh"; chmod 444 "$EV/sessionstart-hook-6.sh"; printf 'export MINE=1' > "$EV/sessionstart-hook-7.sh"
+cp "$EV/sessionstart-hook-3.sh" "$T/three"; cp "$EV/sessionstart-hook-4.sh" "$T/four"
+for i in 1 2; do n=$((n+1)); out=$(echo '{}' | CLAUDE_ENV_FILE="$EV/sessionstart-hook-7.sh" bash "$G/session-line.sh" 2>&1); grep -qiE 'denied|session-line|no such' <<< "$out" && { echo "FAIL: the session start names an env file it can't use -> $out"; fail=1; }; [ $i = 2 ] || cat "$EV"/*.sh > "$T/first"; done
+n=$((n+1)); cat "$EV"/*.sh | cmp -s - "$T/first" || { echo "FAIL: a second session start changes the env files"; fail=1; }
+n=$((n+1)); cmp -s "$EV/sessionstart-hook-3.sh" "$T/three" && cmp -s "$EV/sessionstart-hook-4.sh" "$T/four" || { echo "FAIL: a file without a stand-in was changed"; fail=1; }
+for i in 1 2 7; do n=$((n+1)); out=$(PATH="$T/real:$PATH" F="$EV/sessionstart-hook-$i.sh" perl -e 'alarm 20; exec @ARGV' bash -c '. "$F"; echo "${OTHER:-}${MINE:-}"; codex --version' 2>&1); case "$i" in 1) want=$'\n'"REAL --version" ;; *) want="1"$'\n'"REAL --version" ;; esac; [ "$out" = "$want" ] || { echo "FAIL: env file $i with an unfinished last line -> $out"; fail=1; }; done
+n=$((n+1)); grep -c 'hooks/bin' "$EV/sessionstart-hook-5.sh" | grep -qx 2 || { echo "FAIL: an env file with Windows line ends"; fail=1; }; chmod 644 "$EV/sessionstart-hook-6.sh"
 rm "$H/codex-stopped.md"; rm -f "$H"/codex-resumed.txt
 printf 'date,task\n2026-12-18T07:36Z,t,r,read,xhigh,m,9,0,yes,ok,17%%,19%%,n/a,n/a,codex,b,l,s\n' > "$H/runs-log.csv"; sl "the week after the last run" "Codex's week was at 19% used after the last logged run (2026-12-18T07:36Z)"
 printf 'date,task\n2026-12-18T07:36Z,t,r,read,xhigh,m,9,0,yes,ok,n/a,n/a,40%%,44%%,codex,b,l,s\n' > "$H/runs-log.csv"; sl "the 5-hour window when there is no week" "5-hour window was at 44% used"
