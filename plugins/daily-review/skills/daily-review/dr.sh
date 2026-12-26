@@ -30,7 +30,11 @@ now=$(date -u +%s); today=$(date -u +%Y-%m-%d)
 
 root=$(git rev-parse --show-toplevel 2>/dev/null) || root=$(pwd -P)
 case "$root" in ?:*) root=$(cd "$root" && pwd) ;; esac
-isgit=0; git -C "$root" rev-parse --git-dir > /dev/null 2>&1 && isgit=1
+isgit=0; repo=$root; git -C "$root" rev-parse --git-dir > /dev/null 2>&1 && isgit=1
+if [ "$isgit" = 0 ]; then  # a folder that holds its one repository one level down; with several, none is guessed
+  k=0; for g in "$root"/*/.git; do [ ! -e "$g" ] || { k=$((k + 1)); repo=${g%/.git}; }; done
+  [ "$k" = 1 ] && isgit=1 || repo=$root
+fi
 project=${DAILY_REVIEW_PROJECT:-$(basename "$root")}
 case "$project" in ''|.|..|_shared|*/*|*\\*) die "the project name '$project' cannot be used as a folder name. Set DAILY_REVIEW_PROJECT." ;; esac
 home=${DAILY_REVIEW_HOME:-$HOME/daily-review}; home=${home%/}; D="$home/$project"
@@ -80,7 +84,7 @@ init)
   echo "date,event,id,kind,title" > "$D/history.csv"
   : > "$D/lessons.md"; : > "$D/notes.md"; : > "$D/decisions.md"; : > "$D/ideas.md"
   echo "daily-review: set up for '$project' in $D"
-  echo "Project folder: $root ($([ $isgit = 1 ] && echo "Git repository" || echo "no Git, so facts come from changed files"))"
+  echo "Project folder: $root ($([ $isgit = 1 ] && echo "Git repository${repo#"$root"}" || echo "no Git, so facts come from changed files"))"
   ;;
 
 status)
@@ -150,37 +154,38 @@ collect)
     commits=0; fixes=0; ciruns=0; cifailed=0
     if [ "$isgit" = 1 ]; then
       echo; echo "## Git"
+      [ "$repo" = "$root" ] || echo "Repository: ${repo#"$root"/}"
       # Every local branch is counted, not only the checked-out one: work on review branches and in worktrees
       # is the day's work too.
-      here=$(git -C "$root" rev-list --count --since="$iso" HEAD 2>/dev/null || echo 0)
-      n=$(git -C "$root" rev-list --count --since="$iso" --branches HEAD 2>/dev/null || echo 0); commits=$n
-      behind=$(git -C "$root" rev-list --count 'HEAD..@{upstream}' 2>/dev/null || echo 0)
+      here=$(git -C "$repo" rev-list --count --since="$iso" HEAD 2>/dev/null || echo 0)
+      n=$(git -C "$repo" rev-list --count --since="$iso" --branches HEAD 2>/dev/null || echo 0); commits=$n
+      behind=$(git -C "$repo" rev-list --count 'HEAD..@{upstream}' 2>/dev/null || echo 0)
       [ "$behind" = 0 ] || echo "This checkout is $behind commits behind its remote branch as last fetched: files read here may be out of date. Stage a change from current files."
-      echo "Commits: $n on all local branches, $here of them on the checked-out one. Uncommitted files: $(git -C "$root" status --porcelain 2>/dev/null | wc -l | tr -d ' '). Branch: $(git -C "$root" rev-parse --abbrev-ref HEAD 2>/dev/null)."
+      echo "Commits: $n on all local branches, $here of them on the checked-out one. Uncommitted files: $(git -C "$repo" status --porcelain 2>/dev/null | wc -l | tr -d ' '). Branch: $(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null)."
       if [ "$n" != 0 ]; then
-        fixes=$(git -C "$root" log --branches HEAD --since="$iso" --pretty=%s 2>/dev/null | grep -ciE '^(revert|fix|hotfix)')
+        fixes=$(git -C "$repo" log --branches HEAD --since="$iso" --pretty=%s 2>/dev/null | grep -ciE '^(revert|fix|hotfix)')
         echo "Reverts and fixes among them: $fixes."
-        git -C "$root" log --branches HEAD --since="$iso" --date=format:'%m-%d %H:%M' --pretty='- %h %ad %s' -40 2>/dev/null
+        git -C "$repo" log --branches HEAD --since="$iso" --date=format:'%m-%d %H:%M' --pretty='- %h %ad %s' -40 2>/dev/null
         if [ "$n" != "$here" ]; then
           echo "Branches with commits in the period:"
-          git -C "$root" for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null | while IFS= read -r br; do
-            k=$(git -C "$root" rev-list --count --since="$iso" "$br" 2>/dev/null || echo 0)
+          git -C "$repo" for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null | while IFS= read -r br; do
+            k=$(git -C "$repo" rev-list --count --since="$iso" "$br" 2>/dev/null || echo 0)
             [ "$k" = 0 ] || echo "- $br: $k"
           done | head -15
         fi
         echo "Files changed most often:"
-        git -C "$root" log --branches HEAD --since="$iso" --name-only --pretty=format: 2>/dev/null | grep . | sort | uniq -c | sort -rn | head -10 | sed 's/^ */- /'
+        git -C "$repo" log --branches HEAD --since="$iso" --name-only --pretty=format: 2>/dev/null | grep . | sort | uniq -c | sort -rn | head -10 | sed 's/^ */- /'
       fi
-      url=$(git -C "$root" remote get-url origin 2>/dev/null)
+      url=$(git -C "$repo" remote get-url origin 2>/dev/null)
       case "$url" in *github.com*)
         echo; echo "## GitHub"
         if ! command -v gh > /dev/null 2>&1; then echo "Not read: the gh tool is not installed."
         else
-          prs=$(cd "$root" && GH_PROMPT_DISABLED=1 gh pr list --state merged --limit 30 --json number,title,mergedAt --jq ".[] | select(.mergedAt >= \"$iso\") | \"- #\(.number) \(.title)\"" 2>/dev/null) || prs=FAILED
+          prs=$(cd "$repo" && GH_PROMPT_DISABLED=1 gh pr list --state merged --limit 30 --json number,title,mergedAt --jq ".[] | select(.mergedAt >= \"$iso\") | \"- #\(.number) \(.title)\"" 2>/dev/null) || prs=FAILED
           if [ "$prs" = FAILED ]; then echo "Not read: gh could not list pull requests (not signed in, or no access)."
           else
             echo "Merged pull requests:"; printf '%s\n' "${prs:-- none}"
-            runs=$(cd "$root" && GH_PROMPT_DISABLED=1 gh run list --limit 60 --json conclusion,workflowName,headBranch,createdAt --jq ".[] | select(.createdAt >= \"$iso\") | \"\(.conclusion) \(.workflowName) on \(.headBranch)\"" 2>/dev/null) || runs=
+            runs=$(cd "$repo" && GH_PROMPT_DISABLED=1 gh run list --limit 60 --json conclusion,workflowName,headBranch,createdAt --jq ".[] | select(.createdAt >= \"$iso\") | \"\(.conclusion) \(.workflowName) on \(.headBranch)\"" 2>/dev/null) || runs=
             total=$(grep -c . <<< "$runs"); failed=$(grep -c '^failure ' <<< "$runs")
             echo "CI runs: $total, failed: $failed."; ciruns=$total; cifailed=$failed
             [ "$failed" = 0 ] || grep '^failure ' <<< "$runs" | sort | uniq -c | sed 's/^ */- /' | head -10
@@ -206,8 +211,10 @@ collect)
     }
     stale() { # how far a document lags behind the work, where Git can tell
       [ "$isgit" = 1 ] || return 0
-      c=$(git -C "$root" log -1 --format=%H -- "$1" 2>/dev/null); [ -n "$c" ] || { echo " (not committed)"; return 0; }
-      echo " (last changed $(( (now - $(git -C "$root" log -1 --format=%ct "$c")) / 86400 )) days ago, $(git -C "$root" rev-list --count "$c..HEAD" 2>/dev/null) commits since)"
+      doc=${1#./}
+      [ "$repo" = "$root" ] || case "$doc" in "${repo#"$root"/}"/*) doc=${doc#"${repo#"$root"/}"/} ;; *) echo " (outside the repository)"; return 0 ;; esac
+      c=$(git -C "$repo" log -1 --format=%H -- "$doc" 2>/dev/null); [ -n "$c" ] || { echo " (not committed)"; return 0; }
+      echo " (last changed $(( (now - $(git -C "$repo" log -1 --format=%ct "$c")) / 86400 )) days ago, $(git -C "$repo" rev-list --count "$c..HEAD" 2>/dev/null) commits since)"
     }
     missing=0
     f=$(has README.md README README.txt readme.md) && echo "- What the project is: $f$(stale "$f")" || { echo "- What the project is: MISSING (no README)"; missing=$((missing + 1)); }

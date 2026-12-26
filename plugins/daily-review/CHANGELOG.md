@@ -2,6 +2,11 @@
 
 What changed in each version of daily-review, newest first. Dates are the day the version reached `main` (UTC).
 
+## 0.1.3 (2026-12-26)
+
+- Collecting facts is faster again in a project with very large session records: a line's time is checked before its long strings are touched, and those are found with a quicker pattern. On a test set with half its lines in the period, the session read went from 16 seconds to under 1, with the same output.
+- A project folder that is not a Git repository but holds exactly one, one level down, gets that repository's Git and GitHub facts. With several, none is guessed.
+
 ## 0.1.2 (2026-12-25)
 
 Fixes from the first day of scheduled runs.

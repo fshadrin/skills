@@ -47,9 +47,11 @@ say() { printf '{"type":"user","sessionId":"%s","cwd":"%s","timestamp":"%s","mes
 # A large line of this project (a file that was read) keeps its place in the counts, and words inside it are not taken for a refusal.
 # Large lines of this project (a file that was read). Each result here is an error of a tool of its own, so a line that
 # is lost shows as a missing name: a cut inside a character, an escape or a surrogate pair makes a line unreadable.
-big=$(printf 'x%.0s' $(seq 1 9000)); cyr=$(printf 'я%.0s' $(seq 1 3000)); esc=$(printf '\\\\ud83d%.0s' $(seq 1 1500)); emo=$(printf '\\ud83d\\ude00%.0s' $(seq 1 1500))
+big=$(printf 'x%.0s' $(seq 1 9000)); cyr=$(printf 'я%.0s' $(seq 1 3000)); esc=$(printf '\\\\ud83d%.0s' $(seq 1 1500)); many=$(printf 'a\\n\\"%.0s' $(seq 1 70000)); emo=$(printf '\\ud83d\\ude00%.0s' $(seq 1 1500))
 long() { printf '{"type":"assistant","sessionId":"s1","cwd":"%s","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s1","name":"%s","input":{}},{"type":"tool_use","id":"%s2","name":"%s","input":{}}]}}\n' "$here" "$ts" "$1" "$1" "$1" "$1"; res s1 "$here" "${1}1" "$2" true; res s1 "$here" "${1}2" "$2" true; }
 { long Ascii "$big The user doesn't want to proceed with this tool use."; long Quoted "The log says: the edit was rejected. $big"
+  long Many "$many"
+  long Order "$big" | sed 's/^\(.*\)\("cwd":"[^"]*",\)\("timestamp":"[^"]*",\)/\1\3\2/'   # the time may stand before the folder
   for i in 1 2 3 4 5 6; do long "Esc$i" "${big:0:$i}$esc"; done; for i in 0 1; do long "Cyr$i" "${big:0:$i}$cyr"; long "Emo$i" "${big:0:$i}$emo"; done
   say s1 "$here" "<wake><system-note>$big</system-note><message from=\\\"human\\\" author=\\\"A\\\">no, a long correction $big</message></wake>"; } > "$HOME/long.jsonl"
 { use s2 "$here" d; res s2 "$here" d "The user doesn't want to proceed with this tool use." true; } > "$S/two.jsonl"
@@ -59,7 +61,7 @@ for want in "Sessions: 2. Messages typed by the user: 3. Tool calls: 4, failed: 
   n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $(sed -n '/Claude Code sessions/,/^## Git/p' <<< "$out")"; fail=1; }; done
 for unwanted in "long ago" "wrong project" "not typed" "<wake>"; do n=$((n + 1)); ! grep -qF -- "$unwanted" <<< "$out" || { echo "FAIL: collect shows '$unwanted'"; fail=1; }; done
 cp "$HOME/long.jsonl" "$S/long.jsonl"; out=$(bash "$DR" collect); rm "$S/long.jsonl" "$HOME/long.jsonl"
-for want in "Messages typed by the user: 4. Tool calls: 28, failed: 26. Interrupted by the user: 1. Actions the user refused: 1." "- no, a long correction"; do
+for want in "Messages typed by the user: 4. Tool calls: 32, failed: 30. Interrupted by the user: 1. Actions the user refused: 1." "- no, a long correction"; do
   n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect over long lines lacks '$want' -> $(sed -n '/Claude Code sessions/,/^## Git/p' <<< "$out" | cut -c1-300)"; fail=1; }; done
 
 t ok "an idea" "idea kept" bash "$DR" idea "Check the lock file in CI"
@@ -186,6 +188,15 @@ if [ "$T/alias" -ef "$T/repo one" ]; then
   is "the main checkout is untouched again" "$(cat RULES.md)" "$mainbefore"
   n=$((n + 1)); grep -q "spelled otherwise" "$T/wt/RULES.md" || { echo "FAIL: the worktree did not get the other spelling"; fail=1; }
 fi
+
+# A project folder that holds its one repository one level down: its commits count. With two, none is guessed.
+mkdir -p "$T/holder"; git init -q "$T/holder/code"; cd "$T/holder/code"; git config user.name t; git config user.email t@example.com; git config core.autocrlf false
+echo doc > README.md; git add .; git commit -q -m "inner work"; cd "$T/holder"; echo top > AGENTS.md; bash "$DR" init > /dev/null
+out=$(bash "$DR" collect)
+for want in "Repository: code" "Commits: 1 on all local branches" "inner work" "code/README.md (last changed 0 days ago, 0 commits since)" "AGENTS.md (outside the repository)"; do
+  n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect one level up lacks '$want' -> $out"; fail=1; }; done
+git init -q "$T/holder/second"; out=$(bash "$DR" collect); n=$((n + 1)); ! grep -q "^Commits:" <<< "$out" || { echo "FAIL: a repository was guessed among two"; fail=1; }
+cd "$T/repo one"
 
 # The session line: silent where the project is not set up, one line where it is.
 HOOK="$(dirname "$DR")/../../hooks/session-line.sh"
