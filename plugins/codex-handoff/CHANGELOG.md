@@ -2,6 +2,17 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.10.0 (2026-12-25)
+
+- At most two plan checks per task. If the second still says `STOP`, Claude takes the open points to the user instead of asking for another. Before, plan checks had no limit. Except for Big decisions and risky changes, points that are only about input the task rules out are noted as out of scope and the work goes on.
+- The one-line summary at the start names how many Codex runs the task should take. At twice that number Claude stops, says what was spent and what is open, and waits for the user.
+- The brief has two new lines: "Cases" (twice, late, in another order, interrupted, old data, half there) and "Must agree with" (other places that hold the same rule, number or text). A task is split only where its parts can be built and checked separately.
+- Each fix round asks for the cause of every problem, the same fault elsewhere in the change, and a test that fails without the fix, from the first round on.
+- The brief numbers its requirements, and the builder's report answers each one: where it was done and how it was checked, or that it wasn't. Claude holds that list against the brief before any review. With more than about 10 requirements, Claude looks for a way to split the task.
+- Every fix brief lists what earlier rounds fixed, with their tests or checks, to be run again. When the same rule is repaired a second time, the builder first lists every state the rule must handle.
+- The rules above are text for Claude. The script doesn't count plan checks or the expected size.
+- Fixed: in a session that was resumed after a plugin update, a plain `codex` command could hang without end, because the stand-ins of two versions handed over to each other. The current version now skips other stand-ins, and the session start keeps its own first on the PATH, also when Claude Code has more than one environment file for the session. Known limit: an old environment file that can't be written stays as it is, so there the hang is still possible. `cx.sh` was not affected.
+
 ## 1.9.2 (2026-12-25)
 
 - With a second ChatGPT account: an account that hit its 5-hour limit is used again once those 5 hours have reset. Before, that only worked when its last usage record read a full 100%. At 98%, for example, the account stayed out until its week reset.

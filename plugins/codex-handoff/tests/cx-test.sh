@@ -387,6 +387,33 @@ sd 7 "REAL login status" login status
 n=$((n+1)); out=$(PATH="$T/real:$PATH"; . "$E"; bash -c 'if true; then codex exec "from a nested shell"; fi' 2>&1); [ $? = 3 ] || { echo "FAIL: the stand-in also answers inside a nested shell -> $out"; fail=1; }
 mv "$H/codex-stopped.md" "$T/stop.md"; sd 7 "REAL exec a b c" exec "a b" c; mv "$T/stop.md" "$H/codex-stopped.md"
 n=$((n+1)); out=$(PATH="$(dirname "$(command -v bash)"):$(dirname "$(command -v sed)")"; . "$E"; mv "$H/codex-stopped.md" "$T/stop.md"; codex exec x 2>&1; echo "rc=$?"; mv "$T/stop.md" "$H/codex-stopped.md"); grep -q "was not found on PATH" <<< "$out" && grep -q "rc=127" <<< "$out" || { echo "FAIL: stand-in without a real codex -> $out"; fail=1; }
+# Two plugin versions on PATH at once, as in a session resumed after an update. The older one hands over to any codex outside
+# its own folder; in either order the real codex must be reached, and they must not call each other without end.
+mkdir -p "$T/older" "$T/newer"; cp "$G/bin/codex" "$T/newer/codex"; grep -v '"# A stand-in for the codex program' "$G/bin/codex" > "$T/older/codex"; chmod +x "$T/older/codex" "$T/newer/codex"
+for two in "$T/older:$T/newer" "$T/newer:$T/older"; do n=$((n+1)); out=$(PATH="$two:$T/real:$PATH" perl -e 'alarm 20; exec @ARGV' bash -c 'codex --version' 2>&1); [ $? = 7 ] && [ "$out" = "REAL --version" ] || { echo "FAIL: two stand-ins on PATH ($two) -> $out"; fail=1; }; done
+# Older lines written after this version's line, as after a downgrade and back: the next session start puts this version first again.
+mkdir -p "$T/v1/hooks/bin" "$T/v2/hooks/bin"; cp "$T/older/codex" "$T/v1/hooks/bin/"; cp "$T/older/codex" "$T/v2/hooks/bin/"; E2="$T/env two"; grep 'hooks/bin' "$E" > "$E2"
+for v in v1 v2; do printf "export PATH='%s':\"\$PATH\"\n" "$T/$v/hooks/bin" >> "$E2"; done; for i in 1 2; do echo '{}' | CLAUDE_ENV_FILE="$E2" bash "$G/session-line.sh" > /dev/null; done
+n=$((n+1)); out=$(PATH="$T/real:$PATH" E2="$E2" perl -e 'alarm 20; exec @ARGV' bash -c '. "$E2"; codex --version' 2>&1); [ $? = 7 ] && [ "$out" = "REAL --version" ] && [ "$(wc -l < "$E2")" -eq 4 ] || { echo "FAIL: two older stand-ins written after this one -> $out; $(cat "$E2")"; fail=1; }
+# The same with two env files of one session, as after a change in the number of session-start hooks: the stale one is
+# read before or after the current one. A file without a line of this plugin stays as it is.
+EV="$T/session env"; mkdir -p "$EV"; echo 'export OTHER=1' > "$EV/sessionstart-hook-1.sh"
+printf "export PATH='%s':\"\$PATH\"\n" "$T/v1/hooks/bin" "$T/v2/hooks/bin" > "$EV/sessionstart-hook-9.sh"; printf "export PATH='%s':\"\$PATH\"\n" "$T/v2/hooks/bin" "$T/v1/hooks/bin" > "$EV/sessionstart-hook-10.sh"
+for i in 1 2; do echo '{}' | CLAUDE_ENV_FILE="$EV/sessionstart-hook-10.sh" bash "$G/session-line.sh" > /dev/null; done
+for two in "9 10" "10 9"; do n=$((n+1)); out=$(PATH="$T/real:$PATH" EV="$EV" two="$two" perl -e 'alarm 20; exec @ARGV' bash -c 'for i in $two; do . "$EV/sessionstart-hook-$i.sh"; done; codex --version' 2>&1); [ $? = 7 ] && [ "$out" = "REAL --version" ] || { echo "FAIL: stand-in with two env files, read in the order $two -> $out"; fail=1; }; done
+n=$((n+1)); out=$(cat "$EV"/*-9.sh | wc -l | tr -d ' ')/$(cat "$EV"/*-10.sh | wc -l | tr -d ' ')/$(cat "$EV"/*-1.sh); [ "$out" = "3/3/export OTHER=1" ] || { echo "FAIL: one line added per env file of this plugin, none to others -> $out"; fail=1; }
+# States of such a file: its last line unfinished (a comment, a value), a folder of the same name from another plugin, a
+# folder that is gone, Windows line ends, read-only. Nothing is damaged, nothing is said, and a second start adds nothing.
+old="export PATH='$T/v1/hooks/bin':\"\$PATH\""; two="$old"$'\n'"export PATH='$T/v2/hooks/bin':\"\$PATH\""; mkdir -p "$T/other/hooks/bin"; echo x > "$T/other/hooks/bin/tool"; rm "$EV"/*
+printf '%s\n# end' "$two" > "$EV/sessionstart-hook-1.sh"; printf '%s\nexport OTHER=1' "$two" > "$EV/sessionstart-hook-2.sh"
+printf "export PATH='%s':\"\$PATH\"\n" "$T/other/hooks/bin" > "$EV/sessionstart-hook-3.sh"; printf "export PATH='%s':\"\$PATH\"\n" "$T/gone/hooks/bin" > "$EV/sessionstart-hook-4.sh"
+printf '%s\r\n' "$old" > "$EV/sessionstart-hook-5.sh"; printf '%s\n' "$old" > "$EV/sessionstart-hook-6.sh"; chmod 444 "$EV/sessionstart-hook-6.sh"; printf 'export MINE=1' > "$EV/sessionstart-hook-7.sh"
+cp "$EV/sessionstart-hook-3.sh" "$T/three"; cp "$EV/sessionstart-hook-4.sh" "$T/four"
+for i in 1 2; do n=$((n+1)); out=$(echo '{}' | CLAUDE_ENV_FILE="$EV/sessionstart-hook-7.sh" bash "$G/session-line.sh" 2>&1); grep -qiE 'denied|session-line|no such' <<< "$out" && { echo "FAIL: the session start names an env file it can't use -> $out"; fail=1; }; [ $i = 2 ] || cat "$EV"/*.sh > "$T/first"; done
+n=$((n+1)); cat "$EV"/*.sh | cmp -s - "$T/first" || { echo "FAIL: a second session start changes the env files"; fail=1; }
+n=$((n+1)); cmp -s "$EV/sessionstart-hook-3.sh" "$T/three" && cmp -s "$EV/sessionstart-hook-4.sh" "$T/four" || { echo "FAIL: a file without a stand-in was changed"; fail=1; }
+for i in 1 2 7; do n=$((n+1)); out=$(PATH="$T/real:$PATH" F="$EV/sessionstart-hook-$i.sh" perl -e 'alarm 20; exec @ARGV' bash -c '. "$F"; echo "${OTHER:-}${MINE:-}"; codex --version' 2>&1); case "$i" in 1) want=$'\n'"REAL --version" ;; *) want="1"$'\n'"REAL --version" ;; esac; [ "$out" = "$want" ] || { echo "FAIL: env file $i with an unfinished last line -> $out"; fail=1; }; done
+n=$((n+1)); grep -c 'hooks/bin' "$EV/sessionstart-hook-5.sh" | grep -qx 2 || { echo "FAIL: an env file with Windows line ends"; fail=1; }; chmod 644 "$EV/sessionstart-hook-6.sh"
 rm "$H/codex-stopped.md"; rm -f "$H"/codex-resumed.txt
 printf 'date,task\n2026-12-18T07:36Z,t,r,read,xhigh,m,9,0,yes,ok,17%%,19%%,n/a,n/a,codex,b,l,s\n' > "$H/runs-log.csv"; sl "the week after the last run" "Codex's week was at 19% used after the last logged run (2026-12-18T07:36Z)"
 printf 'date,task\n2026-12-18T07:36Z,t,r,read,xhigh,m,9,0,yes,ok,n/a,n/a,40%%,44%%,codex,b,l,s\n' > "$H/runs-log.csv"; sl "the 5-hour window when there is no week" "5-hour window was at 44% used"

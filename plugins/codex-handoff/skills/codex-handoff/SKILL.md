@@ -24,7 +24,9 @@ Extra usage goes where it can change the outcome: competing ideas, testing the r
 
 If the project, the target or a key fact is missing from the request, ask one short question before any run.
 
-Settle these in order, then do the work as **one** workflow. Tell the user the result in one line ("Max quality, Big: Codex and I each propose an approach, then Codex builds").
+Settle these in order, then do the work as **one** workflow. Tell the user the result in one line ("Max quality, Big: Codex and I each propose an approach, then Codex builds, about 5 Codex runs").
+
+**Name the expected size in that line:** how many Codex runs the task should take, all of them counted (plan, plan checks, build, reviews, fixes). In Lead, name one for the mission plan with its checks, then one for each batch. When the task has used twice that number and isn't finished, start no further Codex run: tell the user what was spent (runs, and tokens from `runs-log.csv`), what is done and what is still open, and wait for their answer. If they say go on, name a new size. If the task itself changes, or work planned without Codex turns out to need it, name a new size before the next run and say why; never raise it only because the runs are used up. The limits on plan checks and fix rounds hold as well, whichever comes first.
 
 1. **Project rules.** Read the project's AGENTS.md, whatever it points to for current authority, and the project's memory. **Project rules beat this skill.** Pull out who may build, review or judge, the required approvals and verdicts, the evidence to keep, and limits on subagents, engine calls, data, spending, pushes and merges. Add those gates to the workflow even where this skill asks for less, and copy the limits into the brief.
    - Use only the roles the project allows. Where it names Codex as the judge, one fresh Judge session does the review. Don't run a second one to stand in for a barred Claude reviewer.
@@ -41,7 +43,7 @@ Settle these in order, then do the work as **one** workflow. Tell the user the r
 
 1. **Project rules** decide who may hold each role. Project limits cover every row below, including tests, fixes and fallbacks. If extra writers are barred, ask Codex for independent test cases in a `read` run where that is allowed, have the authorised builder add them, and let Claude try the result itself.
 2. **Codex stopped.** While `cx.sh limits` says Codex is stopped, nothing below sends work to Codex ("Limit reached" in step 5).
-3. **Max quality's gates** for big, risky and creative work: both models' own views, a `GO` from both on the final plan of a Big decision before building, and both reviews. No mode, model or usage step removes them.
+3. **Max quality's gates** for big, risky and creative work: both models' own views, a `GO` from both on the final plan of a Big decision before building (or the user's own decision on the points still open after the second plan check), and both reviews. No mode, model or usage step removes them.
 4. **What the user said in this conversation** about modes or who does what. It beats a saved project default, and a project default beats the user's own `plans.md`.
 5. **This session's Claude model** ("Which Claude is running") decides which of Claude's roles the session does itself and which go to a subagent on `claude_model`.
 6. **The saved lead and budget modes** fill every role still open. The lead mode decides who plans, builds and writes tests, and in Supervisor and Planner who reviews. The budget mode decides the rest.
@@ -106,7 +108,7 @@ Set the same way ("use lead mode for this project"). With none named, use the pr
 | **Planner** | Challenges Codex's plan once, builds everything itself, writes and runs the tests | Plans ordinary work whose approach isn't obvious, without building it, and reviews every diff bigger than a small edit |
 | **Lead** | Checks the plan against the user's goal, verifies, tests, reports, commits | Plans the mission and builds most of it |
 
-**Supervisor:** before multi-file work, Claude writes a short plan to `$R/agreed-plan.md` and gets a `plan-check` verdict (a `read` run that returns numbered findings, blocking ones first, and ends with `VERDICT: GO` or `VERDICT: STOP`). A real change to the plan afterwards needs a new verdict. For new logic, Codex supplies independent test cases in a `read` run and Claude writes them. On Big choices Codex still gives its own proposal first, as in "Decide together". After building, a fresh Codex review (step 6), and in Max quality a fresh Claude review too. A `STOP` or any blocking problem means Claude fixes it or takes it to the user with both views. Claude never overrides a veto on its own.
+**Supervisor:** before multi-file work, Claude writes a short plan to `$R/agreed-plan.md` and gets a `plan-check` verdict (a `read` run that returns numbered findings, blocking ones first, and ends with `VERDICT: GO` or `VERDICT: STOP`). A real change to the plan afterwards needs a new verdict. **At most two plan checks per task** (`plan-check`, `plan-check-2`), the ones after a change included. If the second still says `STOP`, or the plan needs a third, no further check starts: Claude takes the open points to the user with both views. One exception, for this plan check only and never for a Big decision or a risky change, even where the user waived Max quality: when every open point is only about input that the task or its spec rules out, Claude writes those points in `$R/agreed-plan.md` as out of scope, names them in the report and builds. A plan the user changed gets a new count of two, under the next free numbers (`plan-check-3`, `plan-check-4`). For new logic, Codex supplies independent test cases in a `read` run and Claude writes them. On Big choices Codex still gives its own proposal first, as in "Decide together". After building, a fresh Codex review (step 6), and in Max quality a fresh Claude review too. A `STOP` or any blocking problem means Claude fixes it or takes it to the user with both views. Claude never overrides a veto on its own; the exception above covers the second plan check, never a review after building.
 
 **In every lead mode, a plan or a verdict is never the user's approval.** Changing the goal, spending, deploying, destructive steps and anything that can't be undone stay theirs: ask before building.
 
@@ -179,7 +181,7 @@ Both the Claude plan and the ChatGPT plan have usage limits, and either can run 
 
 ## 2. Prepare
 
-1. **Batch.** One task is one Codex job holding every related requirement. Never one small step per run. Make the worktree before the first run and point read-only runs at it too. The exception is a project without a Git commit yet (step 4). A `read` run may use the same project's main checkout when the project's rules need that (a judge, for example); the script refuses if it holds env files.
+1. **Batch.** One task is one Codex job holding every related requirement. Never one small step per run. Split it only where the parts can be built and checked separately, and then each part is a task of its own. With more than about 10 separate requirements, look for such a split before the build; if there is none, say so to the user. (A starting number: in one set of 93 tasks, those with three or more repairs had a median of 20 requirements, those with none had 9.) Make the worktree before the first run and point read-only runs at it too. The exception is a project without a Git commit yet (step 4). A `read` run may use the same project's main checkout when the project's rules need that (a judge, for example); the script refuses if it holds env files.
 2. **Uncommitted work.** First run `git -C "$P" rev-parse --show-prefix`. If it prints anything, the folder sits inside a bigger repo: stop and ask the user which one is the project, because Codex would get all of it. If the project has no Git commit yet, go to step 4. Otherwise run `git status --short` in it. The worktree starts from the last commit, so if the task depends on uncommitted changes, stop and ask the user to commit them first, or to let Claude do it.
 3. **Secrets, before anything is created or run.** Never copy a real `.env` or live keys into a worktree or a run folder: Codex, install scripts and logs could read them. The worktree would also include any that are committed, so the script in the next step checks the exact commit first and stops if it finds one. Then tell the user. Use the example file or made-up test values. If the task can't be tested without a real key, ask the user.
 4. **Worktree and run folder.** They live in `codex-handoff` in the user's home folder, never inside OneDrive, iCloud or Dropbox. A user can move them with two optional settings (environment variables, full paths): `CODEX_HANDOFF_HOME` moves the whole folder (runs and log), `CODEX_HANDOFF_WORKTREES` moves only the worktrees. The commands below and the script follow them; never hard-code `~/codex-handoff`. Keep Codex's output out of the repo. If there is no project repo yet (a logo, a one-off design), ask the user where it should live before any `build` run.
@@ -211,14 +213,17 @@ Both the Claude plan and the ChatGPT plan have usage limits, and either can run 
 Short and complete. Point to files; don't paste them. Never put secrets in it.
 
 - **Goal:** one sentence on what the user will see.
+- **Requirements:** numbered, one thing each, so that none gets lost and the report can answer each one.
 - **Acceptance checks:** observable and testable.
+- **Cases:** what must happen when it comes twice, late, in another order, is interrupted, meets old data or is only half there. Only the ones that can happen here, each with the result expected; take them from the plan where it lists them. If the right result isn't known, settle it before the build instead of leaving it to the builder.
+- **Must agree with:** the other places that hold the same rule, number or text (code, tests, docs, settings, another language), so that the change reaches all of them. Leave it out when there are none.
 - **Why:** who it's for and what matters most, so the builder can make good choices where the brief is silent.
 - **Where:** the files or areas to start from, and the project's AGENTS.md.
 - **Lessons:** the lines of this project's lessons file (step 8), if it has one, as checks the work must pass. They are what reviews of earlier tasks here found, so the first build shouldn't repeat them.
 - **Limits:** what not to touch, plus the project rules that apply. No new dependencies unless named. Stay in scope. Don't commit, push, deploy, send anything outside, spend money or use real accounts.
 - **Tests:** run only the tests related to the change, each in one-shot mode (no watch mode) with a time limit. Claude runs the full check.
 - **Freedom:** what the builder may decide alone. Name the outcome, not the method, unless the method matters. Ask it to say so if it sees a better way, rather than quietly following a weak brief or quietly changing the scope.
-- **Report:** files changed, tests run with results, choices made and why, weakest part of the work, anything left open.
+- **Report:** one line for every numbered requirement, case and "must agree with" place: where it was done and what was run or looked at to see it work, or "not done" or "not checked" with the reason. Then files changed, tests run with results, choices made and why, weakest part of the work, anything left open.
 
 ## 4. Run
 
@@ -266,7 +271,7 @@ Every command gets a time limit, including Claude's own test runs. After every C
 
 Codex's report is a claim, not evidence. Read full diffs and real output; for passing test logs, the exit code and counts are enough.
 
-1. **Check the real change.** In the worktree, run `git status --short --untracked-files=all`, `git log --oneline <base>..HEAD` (empty, or only Claude's own commits) and `git diff <base>`, with the commit saved in `base.txt`, and read every new untracked file. An empty change means nothing was built: investigate before reporting.
+1. **Check the real change.** Hold the report's list against the brief first: a line that is missing, "not done" or "not checked" is looked at before any reviewer starts. In the worktree, run `git status --short --untracked-files=all`, `git log --oneline <base>..HEAD` (empty, or only Claude's own commits) and `git diff <base>`, with the commit saved in `base.txt`, and read every new untracked file. An empty change means nothing was built: investigate before reporting.
 2. **Run the full check yourself** (the checks listed in step 2). Every command gets a time limit, Claude's own test runs included, and the test runner's own timeout too where it has one; after a timeout, clear stuck processes as `references/failures.md` says before anything else.
 3. **Use it.** Run the changed thing the way a person would and walk through each acceptance check, plus the edge cases most likely to break: empty, very long, wrong, repeated, slow, offline. For UI, look at the rendered result at desktop and phone sizes. Say plainly which checks couldn't be run.
 4. **Test the tests.** For a bug fix, the new test must fail on the old code. For new logic, add independent tests (play 2).
@@ -278,7 +283,13 @@ Codex's report is a claim, not evidence. Read full diffs and real output; for pa
 
 ## 7. Fix rounds
 
-Put every confirmed problem into one numbered list. **Whoever built it fixes it.** If Codex did, the list goes in `fix-brief.md` for a `fix` run (step 4) with the build's session ID, in the same worktree; show the user `fix.md` too. If Claude did, Claude fixes it. Then verify again as in step 6; a fresh session in the same reviewer role checks each blocking finding and its fix.
+Put every confirmed problem into one numbered list. **Whoever built it fixes it.** If Codex did, the list goes in `fix-brief.md` for a `fix` run (step 4) with the build's session ID, in the same worktree; show the user `fix.md` too. If Claude did, Claude fixes it.
+
+**Ask for the cause from the first round on.** For each problem, whoever fixes it gives the cause, looks for the same fault elsewhere in this change and fixes it there too, and adds a test that fails without the fix, or says why a test isn't possible. The same fault outside this change is reported, not fixed, so that the round stays small. Put this in the brief of every round (`fix-brief.md`, `fix-2-brief.md`, and so on), next to the list.
+
+**Keep a repair from needing a repair.** Every fix brief also lists what earlier rounds fixed, each with its test, to be run again before the report. Where a fix has no test, the brief names the check that was done by hand, and that is repeated. When a finding is about a rule that an earlier round already changed, the builder first writes down every state that rule has to handle, with the right result for each, and turns that list into tests; only then does it change the code. If the right result for a state isn't known, that goes to the user or the plan, not into another patch.
+
+Then verify again as in step 6; a fresh session in the same reviewer role checks each blocking finding and its fix.
 
 **A follow-up review checks the fix, not the whole change again.** Its brief gives the goal in one line, the earlier findings by number with what was done about each, and the fix round's own diff (`git diff <commit before the round>..HEAD`; commit the round first). It asks for two things only: is each finding really fixed, and did the fix break anything in the lines it touched or in what calls them. It says that the rest of the change was reviewed already and is out of scope. The script runs a review named `review-2` or later at `high` effort; put `CX_EFFORT=xhigh` in front where the fix itself changed risky logic. If a fix round changed the design and not only the reported lines, say so and give that review the whole diff again as a first review would get it: it still counts as a review run.
 
