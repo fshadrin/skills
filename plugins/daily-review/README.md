@@ -63,7 +63,7 @@ Every connector, plugin and skill that is switched on adds text to the start of 
 - what is in use, how often, and when last
 - about how many tokens each one adds to the start of a chat (an estimate from the length of its text)
 
-It switches nothing off. The daily review says when this report is due: once a month, or a week after the last one when a plugin was added. The rule is borrowed from Microsoft's TokenEconomizer.
+It switches nothing off. The daily review says when this report is due: once a month, or a week after the last one when a plugin was added. Without a scheduled review, Claude mentions the monthly one in a chat. The rule is borrowed from Microsoft's TokenEconomizer.
 
 ## Lessons travel between projects
 

@@ -276,4 +276,10 @@ printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"; unset CLAUDE_CONFIG_DIR; cd "$T/
 HOOK="$(dirname "$DR")/../../hooks/session-line.sh"
 cd "$T/other"; is "the session line in a project that is not set up" "$(echo '{}' | bash "$HOOK")" ""
 cd "$T/repo one"; t ok "the session line" "daily-review" bash -c "echo '{}' | bash '$HOOK'"
+# It also says when the report on unused tools is due, so that this does not hang on a scheduled review. Once a week at most.
+due="report on unused tools is due"; line() { out=$(echo '{}' | bash "$HOOK" 2>&1); n=$((n + 1)); grep -qF "$due" <<< "$out"; }
+rm -f "$H/_shared/tools-last" "$H/_shared/tools-told"; line || { echo "FAIL: the session line does not say that the report was never made -> $out"; fail=1; }
+! line || { echo "FAIL: the session line says it twice in a week"; fail=1; }
+ago 31; echo $(( $(date -u +%s) - 8 * 86400 )) > "$H/_shared/tools-told"; line || { echo "FAIL: the session line does not say it again after a week -> $out"; fail=1; }
+rm "$H/_shared/tools-told"; ago 29; ! line || { echo "FAIL: the session line says it before a month has passed"; fail=1; }
 rm -rf "$T"; [ "$fail" = 0 ] && echo "dr-test: $n checks passed" || { echo "dr-test: FAILED"; exit 1; }
