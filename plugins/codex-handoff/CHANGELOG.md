@@ -2,6 +2,12 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.14.0 (2026-12-29)
+
+- **Every finished task is recorded, whoever built it.** `cx.sh piece start` and `cx.sh piece done` write one line per task to `pieces.csv`: the modes, who built and reviewed it, the first review's findings, the repairs, the time, and the tokens Codex and Claude used. `runs-log.csv` knows only Codex's runs, so work Claude built couldn't be compared with work Codex built.
+- Claude's tokens are added up from the session's own record on the computer, its subagents' included. Only the token counts are read. The figure is marked as shared when the same session worked on more than one task at that time, and is `n/a` when another session started the task.
+- Claude runs both commands itself. A task without a start isn't recorded afterwards.
+
 ## 1.13.0 (2026-12-29)
 
 - **See whether Codex is working, in every chat.** While Codex works on anything, a line above the message box names the project, the job, how long it has been going and its helpers. **Details** opens the control panel, **Hide** removes the line from that chat.
