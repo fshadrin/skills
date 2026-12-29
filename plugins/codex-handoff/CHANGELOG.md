@@ -6,7 +6,8 @@ What changed in each version of codex-handoff, newest first. Dates are the day t
 
 - **Codex can use its week faster when Claude is the one running out.** A new optional line in `plans.md`, `codex_run_to: 70`, lets Codex run ahead of pace until that percentage of its week is used. From there the pace rule applies again, and the stops at 85% and 100% are unchanged. Before, Codex stopped building or planning as soon as it was 10 points ahead of the clock, which moved work to Claude even when Claude's plan was the one under pressure.
 - **Two lanes: Codex can build the clear jobs.** With `clear_jobs: codex`, Codex builds a clear job whole from one brief, and one fresh Claude subagent checks it by running it. Jobs that need the conversation, a window or a device stay with Claude, and so does everything when Codex isn't at step 0. Big, risky and creative work is unchanged. That this saves Claude usage is expected, not measured: `pieces.csv` records these jobs, so it can be checked.
-- Without the two lines nothing changes. Taking a line out undoes it.
+- **Less handling of Codex, in every mode.** While a run is going, Claude makes no status calls and doesn't read its log; it reads the report once at the end. A new task gets a new session. In one measured morning, calls that dealt with Codex were up to 46% of Claude's use on a computer, most of that for storing and re-reading long conversations.
+- Without the two lines in `plans.md` the first two points change nothing. Taking a line out undoes it.
 
 ## 1.15.0 (2026-12-29)
 
