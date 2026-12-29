@@ -214,18 +214,18 @@ offer() { # offer <session> <deferred tool names> <skills>: the lists Claude Cod
 typed() { for k in $(seq 1 "$2"); do row user "$1" '"message":{"role":"user","content":"please do it"}'; done; }
 used() { row assistant "$1" '"message":{"role":"assistant","content":[{"type":"tool_use","id":"'"$2"'","name":"'"$3"'","input":'"$4"'}],"usage":{"input_tokens":2,"cache_creation_input_tokens":1000,"cache_read_input_tokens":500}}'; }
 D1='"mcp__claude_ai_Mail__send","mcp__claude_ai_Mail__read","mcp__0a1b2c3d-1111-2222-3333-444455556666__draw","mcp__plugin_legal_box__get","mcp__shared__go","mcp__claude_ai_Blocked_One__go","mcp__ccd_window__go","mcp__claude_ai_Twin__a","mcp__claude_ai_Twin__b","mcp__claude_ai_Twin__c","mcp__99999999-1111-2222-3333-444455556666__a","mcp__99999999-1111-2222-3333-444455556666__b","mcp__99999999-1111-2222-3333-444455556666__c"'
-K1="legal:brief drawing:sketch typed:run bare:only helper:x flow:y hooked:z built-in mine rare:one off:one removed:one anthropic-skills:pdf"
+K1="legal:brief drawing:sketch typed:run bare:only helper:x flow:y hooked:z built-in mine rare:one off:one removed:one anthropic-skills:pdf bundled:one"
 where=$(native "$T/app"); mkdir -p "$CLAUDE_CONFIG_DIR/skills/mine"; echo x > "$CLAUDE_CONFIG_DIR/skills/mine/SKILL.md"
 for i in 1 2 3; do day=0$i; { offer "a$i" "$D1" "$K1 gone:away"; typed "a$i" 4; } > "$P/app/a$i.jsonl"; done
 day=04; { offer a4 "$D1" "$K1"; typed a4 1
-  used a4 u1 mcp__shared__go '{}'; used a4 u7 mcp__99999999-1111-2222-3333-444455556666__a '{}'; used a4 u2 Skill '{"skill":"only"}'; used a4 u3 Workflow '{"name":"flow:y"}'
+  used a4 u1 mcp__shared__go '{}'; used a4 u7 mcp__99999999-1111-2222-3333-444455556666__a '{}'; used a4 u8 Skill '{"skill":"off:one"}'; used a4 u2 Skill '{"skill":"only"}'; used a4 u3 Workflow '{"name":"flow:y"}'
   row user a4 '"message":{"role":"user","content":"<command-name>/typed:run</command-name>"}'
   used a4 u4 Bash '{"command":"echo \"name\":\"mcp__big__do\" legal:brief"}'
   used a4 u5 Bash '{"command":"cat /c/x/plugins/cache/shop/legal/1.0/skills/brief/SKILL.md"}'; } > "$P/app/a4.jsonl"
 mkdir -p "$P/app/a4/subagents"; used a4 u6 Agent '{"subagent_type":"helper:worker"}' > "$P/app/a4/subagents/agent-1.jsonl"
 cp "$P/app/a4.jsonl" "$P/app/a4-copy.jsonl"; touch "$P/app/a4-copy.jsonl"
 where=$(native "$T/site"); for i in 1 2 3 4 5; do day=1$i; { offer "s$i" '"mcp__shared__go"' "rare:one"; typed "s$i" 1; } > "$P/site/s$i.jsonl"; done
-where=$(native "$T/new"); day=20; { offer n1 '"mcp__fresh__go"' "fresh:one"; typed n1 30; } > "$P/new/n1.jsonl"
+where=$(native "$T/new"); day=20; { offer n1 '"mcp__fresh__go"' "fresh:one bundled:one"; typed n1 30; } > "$P/new/n1.jsonl"
 for x in alpha beta; do mkdir -p "$P/$x"; where=/somewhere/$x; for i in 1 2 3; do day=0$i; { offer "$x$i" "\"mcp__only_${x}__go\"" "rare:one"; typed "$x$i" 4; } > "$P/$x/$i.jsonl"; done; done   # folders that are not set up
 where=/somewhere/gamma; mkdir "$P/gamma"; { offer g1 '"mcp__once__go"' "rare:one"; typed g1 6; } > "$P/gamma/g1.jsonl"; cp "$P/gamma/g1.jsonl" "$P/gamma/g2.jsonl"   # one chat, copied
 mkdir -p "$T/inst/hooked/hooks" "$T/inst/silent"; echo '{}' > "$T/inst/hooked/hooks/hooks.json"
@@ -258,7 +258,8 @@ has "In use" "connector shared: 1 time, last on 2026-01-04"   # a copied chat re
 has "In use" "plugin typed: 1 time"; has "In use" "plugin helper: 1 time"; has "In use" "plugin flow: 1 time"; has "In use" "plugin bare: 1 time"
 has "Cannot be judged" "silent"; has "In use" "connector Twin: 1 time"   # the desktop app writes an id where the terminal writes a name
 has "Parts of the Claude app" "ccd_window"; has "Parts of the Claude app" "anthropic-skills"
-for x in "plugin off" "plugin removed" "connector Blocked One"; do has "Already off" "$x"; done
+has "$C" "plugin bundled"   # comes with the app: it is in no list of plugins, but the newest chat has it
+for x in "plugin off (used 1 time, last on 2026-01-04)" "plugin removed" "connector Blocked One"; do has "Already off" "$x"; done
 has "Size of a new chat" "app: 1,502 tokens"
 n=$((n + 1)); [ -s "$H/_shared/tools-$(date -u +%Y-%m-%d).md" ] || { echo "FAIL: the report on tools was not saved"; fail=1; }
 is "the report writes nothing where it runs" "$(ls "$T/plain")" "$(ls "$T/plain" | grep -v tools)"

@@ -18,7 +18,8 @@ sub count { my ($n, $w) = @_; num($n) . " $w" . ($n == 1 ? '' : 's') }
 
 my (%folder, %known, %root, %called);
 my (%on, %off);   # one plugin can be installed twice, from two catalogs: one of them switched on is enough
-for (rows($plugins)) { my ($n, $p, $s) = split /\t/; $known{$n} = 1; if ($s eq 'on') { $on{$n} = 1; $folder{$n} = $p } else { $folder{$n} //= $p } }
+my (%listed, %latest);
+for (rows($plugins)) { my ($n, $p, $s) = split /\t/; $known{$n} = $listed{$n} = 1; if ($s eq 'on') { $on{$n} = 1; $folder{$n} = $p } else { $folder{$n} //= $p } }
 sub short { my $s = shift; $s =~ s/^claude[._ ]ai[_ ]// ? $s =~ tr/_/ /r : $s }   # claude.ai Mail and claude_ai_Mail: Mail
 for my $f ("$config/settings.json", "$managed/managed-settings.json", glob(qq("$managed/managed-settings.d/*.json"))) {
   my $s = eval { JSON::PP->new->utf8->decode(join "\n", rows($f)) }; my $d = ref $s eq 'HASH' ? $s->{deniedMcpServers} : undef;
@@ -26,7 +27,7 @@ for my $f ("$config/settings.json", "$managed/managed-settings.json", glob(qq("$
 }
 # Parts of the Claude app itself: they are offered like connectors, and there is nothing to switch off.
 my $app = qr/^(?:connector (?:ccd_\w+|mcp-registry|visualize|terminal|Claude_Browser|claude-in-chrome|computer-use|scheduled-tasks|hearthbot|claude-code-remote|claude-artifacts|remote-devices)|plugin anthropic-skills)$/;
-sub isoff { my $i = shift; return 0 if $i =~ $app; return $off{'connector ' . lc plain($1)} if $i =~ /^connector (.+)/; $i =~ /^plugin (.+)/ && %known && %on && !$on{$1} }
+sub isoff { my $i = shift; return 0 if $i =~ $app; return $off{'connector ' . lc plain($1)} if $i =~ /^connector (.+)/; $i =~ /^plugin (.+)/ && %on && !$on{$1} && ($listed{$1} || !$latest{$i}) }   # a plugin that comes with the app is in no list, so there the newest chat decides
 for (rows($projects)) { my ($n, $p) = split /\t/; $root{$n} = $p }
 for (rows($names)) { $called{$1} = $2 if /^\W*([0-9a-f]{8})[0-9a-f-]*"?[\s:=]+"?([^"]*[^"\s,])/ }
 my %byfolder = map { norm($folder{$_}) => $_ } keys %folder;
@@ -140,7 +141,9 @@ for my $c (values %chat) {
 }
 
 # What the newest chat of each project was offered, and the length of that text in it.
-my (%now, %chars); my $json = JSON::PP->new->utf8; my $out = JSON::PP->new->canonical;
+my (%now, %chars); my ($newest) = sort { $b->{at} cmp $a->{at} } values %newest;
+%latest = map { $_ => 1 } grep { defined } map { item($newest, split /\t/) } keys %{$newest->{offered}} if $newest;
+my $json = JSON::PP->new->utf8; my $out = JSON::PP->new->canonical;
 for my $p (keys %project) {
   my $c = $newest{$p} or next; my (%len, %tool);
   $now{$_}{$p} = 1 for grep { defined } map { item($c, split /\t/) } keys %{$c->{offered}};
@@ -179,7 +182,7 @@ sub label { my $p = shift; return $p if $root{$p}; my ($s) = $p =~ m{([^/]+)$}; 
 sub names { join ', ', sort map { label($_) } @_ }
 my $chats = grep { $_->{own} || !$_->{at} } values %chat; my (@never, @partly, @young, @in, @gone, @idle); my $total = 0;
 for my $i (@now) {
-  if (isoff($i)) { push @gone, $i; next }
+  if (isoff($i)) { push @gone, $i . ($used{$i} ? ' (used ' . count(sum($used{$i}), 'time') . ', last on ' . ($last{$i} || 'an unknown day') . ')' : ''); next }
   if (!$used{$i}) {
     if ($i =~ $app) { push @idle, $i =~ s/^\S+ //r; next }
     my ($n, $m) = (sum($offered{$i}), sum($messages{$i}));
