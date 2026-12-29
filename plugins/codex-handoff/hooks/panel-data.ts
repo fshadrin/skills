@@ -1,7 +1,7 @@
 // Reads what the script prints and the files it keeps. Nothing here touches the computer: text in, values out.
 import type { AccountUsage, Records, Run, Usage } from '../types'
 
-export const BUDGETS = ['Codex-first', 'Claude-first', 'Best value', 'Max quality'] as const
+export const BUDGETS = ['Codex-first', 'Claude-first', 'Best value', 'Two lanes', 'Max quality'] as const
 export const LEADS = ['Auto', 'Supervisor', 'Planner', 'Lead'] as const
 
 const num = (text: string | undefined): number | null =>

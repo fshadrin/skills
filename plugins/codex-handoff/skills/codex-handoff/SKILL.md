@@ -1,6 +1,6 @@
 ---
 name: codex-handoff
-description: Use when a coding task is big enough to hand to Codex (OpenAI's coding agent, running GPT 6.3), such as a feature, a multi-file change or a hard fix; when a decision is big or hard to undo and needs a second strong opinion; or when design, content, images or video deserve several creative options before one is picked. Also use when the user says which Claude or ChatGPT plan they have or which runs out first, or names a budget or lead mode (Codex-first, Claude-first, max quality, best value, supervisor, planner, "use lead mode for X"), and for a second opinion when stuck, independent tests, fact checks and web research, blind judging, draft and critique, red team, skill and prompt review, and images or code-rendered video made by Codex. Always use for consequential decisions, risky changes and creative work, whatever the size of the edit, including changes to a character's voice or behaviour. Skip only routine, low-risk edits with one obvious answer.
+description: Use when a coding task is big enough to hand to Codex (OpenAI's coding agent, running GPT 6.3), such as a feature, a multi-file change or a hard fix; when a decision is big or hard to undo and needs a second strong opinion; or when design, content, images or video deserve several creative options before one is picked. Also use when the user says which Claude or ChatGPT plan they have or which runs out first, or names a budget or lead mode (Codex-first, Claude-first, two lanes, max quality, best value, supervisor, planner, "use lead mode for X"), and for a second opinion when stuck, independent tests, fact checks and web research, blind judging, draft and critique, red team, skill and prompt review, and images or code-rendered video made by Codex. Always use for consequential decisions, risky changes and creative work, whatever the size of the edit, including changes to a character's voice or behaviour. Skip only routine, low-risk edits with one obvious answer.
 ---
 
 # Codex hand-off
@@ -83,17 +83,19 @@ The split also follows the Claude model this session runs on, without being aske
 
 For the rest, the user picks a mode with a line such as "use max quality" or "Claude-first for this project". It lasts for that conversation. If they say "always", save it as the project's default in that project's memory; if they say "everywhere", save it in `plans.md`. A line that starts with `codex-handoff panel:` carries what the user pressed in the control panel (`/codex-panel`): treat it as their own words here. With nothing named, use the project's default, then the modes in `plans.md`, then **Codex-first**.
 
-| | **Codex-first** | **Claude-first** | **Best value** | **Max quality** (always for big, risky and creative) |
-|---|---|---|---|---|
-| For | Spending Codex usage, sparing Claude's | Spending Claude usage, sparing Codex's | The most result per unit of usage | The best result, whatever it uses |
-| Plans | Codex, as part of the build | Claude | Codex, as part of the build | Big: "Decide together". Otherwise Codex, with Claude's challenge |
-| Builds | Codex, including medium tasks | Claude | Codex | Codex. Claude when Codex is the tighter plan |
-| Research, diagnosis | Codex | Claude | Codex | Both when it matters |
-| Tests for new logic | A fresh Codex session | A fresh Claude subagent | The builder; Claude adds the missing edge cases | The model that didn't build it |
-| Independent review | Fresh Codex | Fresh Claude | None beyond Claude's own check, when this session runs Opus or stronger | Fresh Claude and fresh Codex |
-| Creative options | | | | Both make them, both judge blind |
-| Fix rounds | Up to 3 | Up to 3 | 1 (`CX_ROUNDS=1`) | Up to 3 |
-| Codex's effort | Script defaults; `medium` for simple lookups | Script defaults; `medium` for simple lookups | `medium` | `xhigh`; `max` for the hardest decision |
+| | **Codex-first** | **Claude-first** | **Best value** | **Two lanes** | **Max quality** (always for big, risky and creative) |
+|---|---|---|---|---|---|
+| For | Spending Codex usage, sparing Claude's | Spending Claude usage, sparing Codex's | The most result per unit of usage | Two large plans: both build at once | The best result, whatever it uses |
+| Plans | Codex, as part of the build | Claude | Codex, as part of the build | Whoever builds the piece | Big: "Decide together". Otherwise Codex, with Claude's challenge |
+| Builds | Codex, including medium tasks | Claude | Codex | Both, each its own piece | Codex. Claude when Codex is the tighter plan |
+| Research, diagnosis | Codex | Claude | Codex | Codex | Both when it matters |
+| Tests for new logic | A fresh Codex session | A fresh Claude subagent | The builder; Claude adds the missing edge cases | The model that didn't build it | The model that didn't build it |
+| Independent review | Fresh Codex | Fresh Claude | None beyond Claude's own check, when this session runs Opus or stronger | The model that didn't build it, fresh | Fresh Claude and fresh Codex |
+| Creative options | | | | | Both make them, both judge blind |
+| Fix rounds | Up to 3 | Up to 3 | 1 (`CX_ROUNDS=1`) | Up to 3; a stuck one goes to the other model | Up to 3 |
+| Codex's effort | Script defaults; `medium` for simple lookups | Script defaults; `medium` for simple lookups | `medium` | `medium`; `high` for builds | `xhigh`; `max` for the hardest decision |
+
+**Two lanes:** read `references/two-lanes.md` before the work is cut into pieces. It says what goes to which model, how many pieces run at once, how Codex's pace opens and closes its lane, and when the other model takes over a repair. It needs the lead mode Auto.
 
 **In every budget mode:** safety and project rules hold, and Claude reads the diff and runs the checks itself (step 6). Risky changes always get an independent review. Choices that are hard to undo always need both models to agree, or the user's recorded decision. The fix-round limit is a hard stop (step 7).
 
@@ -284,7 +286,7 @@ Codex's report is a claim, not evidence. Read full diffs and real output; for pa
 
 ## 7. Fix rounds
 
-Put every confirmed problem into one numbered list. **Whoever built it fixes it.** If Codex did, the list goes in `fix-brief.md` for a `fix` run (step 4) with the build's session ID, in the same worktree; show the user `fix.md` too. If Claude did, Claude fixes it.
+Put every confirmed problem into one numbered list. **Whoever built it fixes it** (in Two lanes a problem that survived two rounds goes to the other model). If Codex did, the list goes in `fix-brief.md` for a `fix` run (step 4) with the build's session ID, in the same worktree; show the user `fix.md` too. If Claude did, Claude fixes it.
 
 **Number the findings `F1`, `F2` and so on, with the line `Answer each: F1-F5` (step 3).** The script asks for one answer per finding: `fixed`, `skipped` or `not checked`. Codex may skip a finding that is wrong, or whose repair would break something the task asks for, if it gives the evidence. Judge that evidence yourself. If it holds, record the finding as wrong and don't send it again; if it doesn't, send it back with the reason. Tests and checks from earlier rounds that are to be run again get their own points.
 
@@ -298,7 +300,7 @@ Then verify again as in step 6; a fresh session in the same reviewer role checks
 
 **A follow-up review checks the fix, not the whole change again.** Its brief gives the goal in one line, the earlier findings by number with what was done about each, and the fix round's own diff (`git diff <commit before the round>..HEAD`; commit the round first; after a `fix` run it is also in `<name>-changes.diff`, as long as nothing was changed since). It asks for two things only: is each finding really fixed, and did the fix break anything in the lines it touched or in what calls them. It says that the rest of the change was reviewed already and is out of scope. The script runs a review named `review-2` or later at `high` effort; put `CX_EFFORT=xhigh` in front where the fix itself changed risky logic. If a fix round changed the design and not only the reported lines, say so and give that review the whole diff again as a first review would get it: it still counts as a review run.
 
-The budget table sets the number of rounds. Keep going only while each one clearly makes progress. If the same problem survives two, the session is stuck: stop patching and use play 1 in a fresh Codex session, or rethink the approach. When two rounds in a row patch the same rule in different places, the rule lives in the wrong place: move it rather than patch a third time.
+The budget table sets the number of rounds. Keep going only while each one clearly makes progress. **If the same problem survives two rounds, no code changes until a new approach is written and checked,** in every mode. Whoever makes the next repair writes in `$R/approach.md`, in a few sentences: the real cause, why both repairs missed it, what will be done instead, and how that will be shown to work. A fresh session that took no part in the build or the repairs checks that text against the findings and the code (a `read` run named `approach-check`, or a fresh Claude where Codex wrote it or may not run) and ends with `VERDICT: GO` or `VERDICT: STOP`. One check: after a `STOP`, take both views to the user. If nobody can name the cause, use play 1 in a fresh session first. The check is no fix round, but it counts toward the task's expected size. When two rounds in a row patch the same rule in different places, the rule lives in the wrong place: move it rather than patch a third time.
 
 **The limit is a hard stop.** After the last round the table allows, no further fix round starts, by Codex or by Claude, until the user answers. The one review that checks a fix round belongs to that round, the last one included, and no review follows it. Tell them what is still open, what each round changed, and the options: rethink the approach, one more round, accept it with the open points, or drop it. Big, risky and creative work stays in Max quality. A leftover that fits the Small level isn't a round: on ordinary work Claude may finish it, where the project allows it. The script enforces the limit for Codex runs: it counts 3 rounds (`CX_ROUNDS=1` or `2` in front of `bash` for a mode with fewer), and allows one more only with `CX_EXTRA_ROUND=<that run's name>`, after the user's OK for that round.
 
