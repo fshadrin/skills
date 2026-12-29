@@ -13,11 +13,19 @@ Part of the codex-handoff skill. `SKILL.md` in the folder above says when to rea
   budget: Codex-first | Claude-first | Best value | Two lanes | Max quality
   lead: Auto | Supervisor | Planner | Lead
   codex_out: ask | carry-on
+  codex_run_to: <a whole number from 1 to 84>
+  clear_jobs: claude | codex
   codex_backup: <full path of a second Codex folder>
   codex_first: main | backup
   ```
 
   `codex_out` is optional and says what happens to ordinary work when Codex's limit is reached. With `ask`, or without the line, everything waits for the user. With `carry-on`, ordinary work that is not in Max quality goes on with Claude alone and is marked "Not reviewed by Codex"; Big, risky and creative work, and any task in Max quality, still waits. The line counts only when it is there exactly once. Save `carry-on` only when the user chose it in their own words.
+
+  `codex_run_to` is optional: the percentage of its week up to which Codex may run ahead of pace. Below it, steps 1 and 2 don't apply; from it on they do again, and steps 3 and 4 never change. It fits when Claude's week runs out faster than Codex's. Offer about 70, so that enough is left to review risky work, and say that Codex can then be used up before its week ends: never count on an early reset. Taking the line out brings the pace rule back at once.
+
+  `clear_jobs` is optional and used only in Two lanes: who builds a clear job. Without the line it is Claude. `codex` moves these jobs to Codex to spare Claude's usage; `references/two-lanes.md` says how.
+
+  Save either line only when the user asked to spare Claude or to use more of Codex, and tell them how to undo it.
 
   `codex_backup` is optional too: a second ChatGPT account of the user's own that takes over when the first one's limit is reached. `codex_first: backup` has runs use that second account first, and the main one when it is out. Leave both lines out unless the user asks for it, and follow `references/backup-account.md` before saving it.
 

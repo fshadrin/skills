@@ -11,7 +11,7 @@ It works with the lead mode **Auto**. Supervisor, Planner and Lead name one buil
 - **A piece** is a task of its own (step 2) that can be built, checked and merged without waiting for another open piece. Two open pieces never change the same files. Where they meet (an interface, a data format, a shared rule), that part is agreed and written down first, and both briefs point to it.
 - **If the work can't be cut like that,** use one lane: Claude builds, Codex reviews. Two builders on one tangled change cost more than one.
 - **Small work** isn't a piece. Claude does it.
-- **A clear job stays whole,** and Claude builds it alone. See "Clear jobs" below.
+- **A clear job stays whole,** and one model builds it alone: Claude, or Codex where the user chose that. See "Clear jobs" below.
 
 | Claude's lane | Codex's lane |
 |---|---|
@@ -31,12 +31,22 @@ A job is clear only when all five answers are yes. **With any no or doubt, it is
 4. Is it neither big, risky nor creative, as `SKILL.md` defines those?
 5. Is the cause known, if it is a repair?
 
-Say in one line that you treat the job as clear. Then:
+Say in one line that you treat the job as clear. Claude builds it, unless `plans.md` says `clear_jobs: codex` or the user says so ("Codex builds it" below). Then:
 
 - Claude builds it whole, tests included. No plan run, no separate run for test cases, and no cutting to fill Codex's lane.
 - One review by Codex on the finished diff (section 5).
 - If a question turns up on the way that would change one of the answers, the job stops being clear: say so and go on with the rest of this file.
 - Record it as step 8 says, with `clear-job` as the last word, so that these jobs can be compared with the others.
+
+**Codex builds it,** to spare Claude's usage, when all of this holds: `cx.sh limits` says step 0, a brief can describe the job completely without this conversation, and its checks run in Codex's worktree without a window or a device. Otherwise Claude builds it as above. Small work stays Claude's. Then:
+
+- One brief, one `build` run for the whole job, tests included. No plan run.
+- Don't watch it, ask it how it is doing or read its log. Claude reads its report when it ends.
+- One check by a fresh Claude subagent that gets the goal, the diff and the commands, and nothing of this conversation. It must **run** things: the project's tests, and a few cases of its own that the brief implies and the tests leave out. Reading the diff is not enough. It answers with its findings only. This is the independent review, and it also stands for step 6's own reading of the diff. No Codex review.
+- Codex repairs the confirmed findings in one round, and the same subagent runs the failed cases again. A problem that is still there goes to Claude, and the job no longer counts as clear.
+- Record it as step 8 says, with `clear-job` as the last word: `pieces.csv` names the builder.
+
+Whether this saves Claude usage isn't proven. It can only do so if Claude's part stays this short.
 
 Codex's lane stays open for work beside it: another job that would otherwise wait, or a long one with many similar files.
 

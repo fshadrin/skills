@@ -353,9 +353,15 @@ used() {
   w=$(windows "$1" | grep "\"window_minutes\":$2[,}]" | head -n 1); u=$(field used_percent "$w"); r=$(field resets_at "$w")
   if [ -n "$u" ] && [ -n "$r" ] && [ "$r" -gt "$now" ]; then echo "$(ceil "$u")%"; else echo n/a; fi
 }
+# run_to: the percentage of a week up to which the user lets Codex run ahead of pace (codex_run_to in plans.md), or
+# nothing. A line that is there twice or holds anything but 1 to 84 doesn't count, so the pace rule stays.
+run_to() {
+  [ -f "$home/plans.md" ] && [ "$(tr -d '\r' < "$home/plans.md" | grep -ciE '^[[:space:]]*codex_run_to[[:space:]]*:')" = 1 ] || return 0
+  plan codex_run_to | grep -xE '[1-9]|[1-7][0-9]|8[0-4]'
+}
 # assess <reading>: sets step (0 to 4, or unknown) and report (the lines to show). Each window is judged on its own.
 assess() {
-  step=0; report=; live=0; stale=0; tighter=$(plan tighter | tr 'A-Z' 'a-z')
+  step=0; report=; live=0; stale=0; lifted=; upto=$(run_to); tighter=$(plan tighter | tr 'A-Z' 'a-z')
   [ "$parser" = yes ] || { step=unknown; report="  Codex's usage can't be read: perl with its JSON::PP module is not installed$nl"; return 0; }
   [ -n "$1" ] || { step=unknown; report="  No usage record from the last 8 days in $sessions$nl"; return 0; }
   case "$1" in unread*) step=unknown; report="  Codex's session files could not all be read (a compressed file needs the zstd program), and no usage record was found in the rest$nl"; return 0 ;; esac
@@ -378,6 +384,7 @@ assess() {
     s=0
     if [ "$m" -ge 1440 ]; then  # pace only means something for a window of a day or more
       [ $((u - gone)) -lt 10 ] || s=1; [ $((u - gone)) -lt 20 ] || s=2
+      if [ "$s" -gt 0 ] && [ -n "$upto" ] && [ "$u" -lt "$upto" ]; then s=0; lifted=$upto; fi
     fi
     [ "$u" -lt 85 ] || s=3; [ "$full" -lt 100 ] || s=4  # only a full 100 is the limit, and only that is shown as 100
     [ "$s" -le "$step" ] || step=$s
@@ -402,7 +409,8 @@ advice() {
   case "$1" in 1|2|3) if spare; then echo "step $1 on the $acct account, but the $(other "$acct") account has room and takes over: use the roles that were chosen"; return; fi ;; esac
   case "$1" in
     unknown) echo "step unknown: say that Codex's usage is unknown, and ask before a Big task or a long run" ;;
-    0) echo "step 0: on pace. Use the roles that were chosen" ;;
+    0) if [ -n "$lifted" ]; then echo "step 0: ahead of pace, which plans.md allows until $lifted% is used (codex_run_to). Use the roles that were chosen"
+       else echo "step 0: on pace. Use the roles that were chosen"; fi ;;
     1) if [ "$tighter" = claude ]; then echo "step 1: Codex is ahead of pace, but Claude is the tighter plan. Ask the user before moving work to Claude"
        elif [ "$(tr 'A-Z' 'a-z' <<< "${CX_LEAD:-$(plan lead)}")" = planner ]; then echo "step 1: ahead of pace. Codex stops planning work that is not in Max quality: Claude plans it. Its reviews and its part in Big decisions stay"
        else echo "step 1: ahead of pace. Codex stops building work that is not in Max quality. Its reviews and its part in Big decisions stay"; fi ;;
@@ -478,7 +486,7 @@ plans() {
     echo "cx: plans: not set. Ask the user which Claude and ChatGPT plans they have and which runs out first, let them choose the modes, then save $home/plans.md"; return 0
   fi
   bad=
-  for want in 'claude_plan:' 'claude_model:' 'chatgpt_plan:' 'tighter:codex|claude|neither|unknown' 'budget:codex-first|claude-first|best value|two lanes|max quality' 'lead:auto|supervisor|planner|lead' '?codex_out:ask|carry-on' '?codex_backup:' '?codex_first:main|backup'; do
+  for want in 'claude_plan:' 'claude_model:' 'chatgpt_plan:' 'tighter:codex|claude|neither|unknown' 'budget:codex-first|claude-first|best value|two lanes|max quality' 'lead:auto|supervisor|planner|lead' '?codex_out:ask|carry-on' '?codex_run_to:[1-9]|[1-7][0-9]|8[0-4]' '?clear_jobs:claude|codex' '?codex_backup:' '?codex_first:main|backup'; do
     optional=; case "$want" in '?'*) optional=1; want=${want#?} ;; esac
     key=${want%%:*}; values=${want#*:}; count=$(tr -d '\r' < "$home/plans.md" | grep -ciE "^[[:space:]]*$key[[:space:]]*:"); value=$(plan "$key" | tr 'A-Z' 'a-z')
     if [ -n "$optional" ] && [ "$count" -eq 0 ]; then continue

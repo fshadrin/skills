@@ -142,8 +142,12 @@ B > "$R/q13-brief.md"; t ok "a log an older version set aside" bash "$CX" read "
 B > "$R/q14-brief.md"; CX_CLAUDE="Fable 5.2" t ok "a log from a newer version" bash "$CX" read "$R" q14 "$W"; n=$((n+1)); [ "$(wc -l < "$H/runs-log.csv" | tr -d ' ')" = 3 ] && head -1 "$H/runs-log.csv" | grep -q ",tokens,claude,account,version,answers,later$" && sed -n 2p "$H/runs-log.csv" | grep -q ",66,c,main,1.0.0,1/1,x$" && tail -1 "$H/runs-log.csv" | grep -q ",q14,.*,Fable 5.2,main,1[.0-9]*,n/a,n/a$" && [ "$(ls "$H"/runs-log-before-*.csv | wc -l | tr -d ' ')" = 1 ] || { echo "FAIL: newer log -> $(ls "$H"; cat "$H/runs-log.csv")"; fail=1; }
 rm "$H/runs-log.csv"
 echo 'tighter: claude' > "$H/plans.md"; lim "Claude is the tighter plan" "Ask the user before moving work to Claude"; rm "$H/plans.md"
-rec 2026-12-18T04:00:00Z "$(win 44.0 $soon)" >> "$F"; lim "far ahead of pace" "step 2"; lim "step 2 keeps tasks the user put in Max quality" "creative work, and tasks the user put in Max quality"
-rec 2026-12-18T05:00:00Z "$(win 90.0 $soon)" null true >> "$F"; lim "nearly used up" "step 3"; lim "step 3 lets only work outside Max quality go on" "Work that is not in Max quality goes on without Codex"; lim "extra credits" "Extra credits are on"
+printf 'codex_run_to: 70\r\n' > "$H/plans.md"; lim "ahead of pace is allowed up to the user's line" "step 0: ahead of pace, which plans.md allows until 70% is used"
+printf 'codex_run_to: 32\n' > "$H/plans.md"; lim "at the user's line the pace rule is back" "step 1: ahead of pace"
+for v in 85 0 070 7x ''; do printf "codex_run_to: $v\n" > "$H/plans.md"; lim "codex_run_to '$v' doesn't count" "step 1: ahead of pace"; done
+printf 'codex_run_to: 70\nCodex_Run_To: 40\n' > "$H/plans.md"; lim "two codex_run_to lines don't count" "step 1: ahead of pace"; rm "$H/plans.md"
+rec 2026-12-18T04:00:00Z "$(win 44.0 $soon)" >> "$F"; lim "far ahead of pace" "step 2"; echo 'codex_run_to: 70' > "$H/plans.md"; lim "far ahead of pace, allowed" "step 0: ahead of pace"; rm "$H/plans.md"; lim "step 2 keeps tasks the user put in Max quality" "creative work, and tasks the user put in Max quality"
+rec 2026-12-18T05:00:00Z "$(win 90.0 $soon)" null true >> "$F"; lim "nearly used up" "step 3"; echo 'codex_run_to: 70' > "$H/plans.md"; lim "codex_run_to never lifts step 3" "step 3"; rm "$H/plans.md"; lim "step 3 lets only work outside Max quality go on" "Work that is not in Max quality goes on without Codex"; lim "extra credits" "Extra credits are on"
 t no "a run at 85% used waits for the user" "CX_LOW_OK=self" bash "$CX" read "$R" s1 "$W"; t no "an OK for another task" "CX_LOW_OK=self" env CX_LOW_OK=other bash "$CX" read "$R" s1 "$W"
 t ok "a run at 85% used with the user's OK for the task" env CX_LOW_OK=self CX_BUDGET="max quality" CX_LEAD=supervisor bash "$CX" read "$R" s1 "$W"
 n=$((n+1)); tail -1 "$H/runs-log.csv" | grep -q ",s1,read,.*,max quality,supervisor," || { echo "FAIL: the task's own modes in the log -> $(tail -1 "$H/runs-log.csv")"; fail=1; }
@@ -242,6 +246,8 @@ out=$(bash "$CX" plans 2>&1); n=$((n+1)); grep -q "'budget:'\|'lead:'" <<< "$out
 printf "${good}codex_reports: plus\r\n" | sed 's/Supervisor/Planner/' > "$H/plans.md"; pl "Planner is a lead mode" "plans: ok"
 printf "${good}codex_reports: plus\r\ncodex_out: maybe\r\n" > "$H/plans.md"; pl "bad codex_out" "'codex_out:' must be one of: ask|carry-on"
 printf "${good}codex_reports: plus\r\ncodex_out: ask\r\n" > "$H/plans.md"; pl "codex_out: ask" "plans: ok"
+printf "${good}codex_reports: plus\r\ncodex_run_to: 70\r\nclear_jobs: Codex\r\n" > "$H/plans.md"; pl "codex_run_to and clear_jobs" "plans: ok"
+printf "${good}codex_reports: plus\r\ncodex_run_to: 90\r\nclear_jobs: both\r\n" > "$H/plans.md"; pl "bad codex_run_to" "'codex_run_to:' must be one of"; pl "bad clear_jobs" "'clear_jobs:' must be one of: claude|codex"
 # Two accounts: a second Codex folder named in plans.md. Each run uses the account that comes first, or the other one when that is out.
 export A="$T/args"; BK="$T/backup home"; BS="$BK/sessions/2026/12/18"; mkdir -p "$BS"; rm -f "$H/codex-stopped.md" "$H/codex-resumed.txt"; HIT="You've hit your usage limit. Try again later."
 two() { printf "${good}codex_reports: plus\ncodex_backup: $BK\n$1" > "$H/plans.md"; }
