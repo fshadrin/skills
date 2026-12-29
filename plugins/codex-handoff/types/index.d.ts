@@ -18,7 +18,18 @@ export type AccountUsage = {
   windows: UsageWindow[]
 }
 
-export type Running = { task: string; name: string; mode: string; since: number }
+/** One thing Codex works on now, with the helpers it started. Times are in milliseconds. */
+export type Job = {
+  id: string
+  project: string
+  /** The worktree's folder name, when the work is done in one. */
+  task: string | null
+  title: string | null
+  via: 'handoff' | 'app' | 'other'
+  startedAt: number
+  lastAt: number
+  helpers: string[]
+}
 
 export type Usage = {
   checkedAt: number
@@ -29,7 +40,6 @@ export type Usage = {
   isChosen: boolean
   isOtherFree: boolean
   accounts: AccountUsage[]
-  running: Running[]
 }
 
 export type Run = { at: number; task: string; name: string; mode: string; minutes: string; result: string }
@@ -54,10 +64,13 @@ export type Panel = {
   usage: Usage | null
 }
 
+/** What Codex works on now. Null until the first look. */
+export type Live = { jobs: Job[]; at: number; isHidden: boolean } | null
+
 export type Chat = { budget?: string; lead?: string; tell: string[] }
 
 declare module 'claude-code' {
   interface PluginState {
-    'codex-handoff': { panel: Shaped<Panel>; chat: Shaped<Chat> }
+    'codex-handoff': { panel: Shaped<Panel>; chat: Shaped<Chat>; live: Shaped<Live> }
   }
 }
