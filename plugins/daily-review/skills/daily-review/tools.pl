@@ -29,9 +29,11 @@ walk($dir, 0);
 
 my $listing = qr/"attachment":\{"type":"(deferred_tools_delta|mcp_instructions_delta|agent_listing_delta|skill_listing|prompt_snapshot)"/;
 my (%chat, %seen, %newest, $from, $to);
+# A copied or resumed chat repeats the lines of the first one, with their ids.
+sub again { $_[0] =~ /"uuid":"([^"]+)"/ && $seen{"line $1"}++ }
 sub place { # the project of a chat, by the folder it began in
   my $w = norm($_[0]{cwd}); my ($p) = sort { length $root{$b} <=> length $root{$a} } grep { my $r = norm($root{$_}); $w eq $r || index($w, "$r/") == 0 } keys %root;
-  $p // (%root ? 'other folders' : $w =~ m{([^/]+)$} ? $1 : $w);
+  $p // $w;   # a folder that is not set up is a project of its own
 }
 for my $f (@files) {
   my $rel = substr($f, length($dir) + 1); my @p = split m{/}, $rel; my $helper = @p > 2; $p[1] =~ s/\.jsonl$//;
@@ -67,10 +69,11 @@ for my $f (@files) {
         my $n = $1; my $day = $l =~ /"timestamp":"(\d{4}-\d\d-\d\d)/ ? $1 : ''; my $id = $l =~ /"uuid":"([^"]+)"/ ? $1 : "$n $l";
         push @{$c->{used}}, [name => $n, $day] unless $seen{$id}++;
       }
-      $c->{messages}++ unless $l =~ /"isMeta":true|"isCompactSummary":true/;
+      $c->{messages}++ unless $l =~ /"isMeta":true|"isCompactSummary":true/ || again($l);
       next;
     }
     next unless $l =~ $listing; my $kind = $1;
+    $c->{own} = 1 unless again($l);
     if ($kind eq 'prompt_snapshot') { next if $snapshot || $l !~ /"tools":\[/; $snapshot = 1 }   # the tools loaded at the start
     if ($l =~ /"timestamp":"([^"]+)"/) { $c->{at} = $1 if $c->{at} eq ''; $from = $1 if !defined $from || $1 lt $from; $to = $1 if !defined $to || $1 gt $to }
     my $o = $c->{offered};
@@ -106,11 +109,11 @@ sub item {
   return "plugin $1" if $n =~ /^([^:]+):/;
   return own($c, $n) ? "skill $n" : undef;
 }
-my (%project, %offered, %messages, %used, %last, %opened);
+my (%project, %offered, %messages, %used, %last, %opened, %shown);
 for my $c (values %chat) {
-  my $p = place($c); $project{$p}{chats}++;
+  my $p = place($c); $project{$p} = 1;
   my %o = map { $_ => 1 } grep { defined } map { item($c, split /\t/) } keys %{$c->{offered}};
-  for (keys %o) { $offered{$_}{$p}++; $messages{$_}{$p} += $c->{messages} }
+  for (keys %o) { $offered{$_}{$p}++ if $c->{own}; $messages{$_}{$p} += $c->{messages}; $shown{$_} = $c->{at} if $c->{at} gt ($shown{$_} // '') }
   for (@{$c->{used}}) {
     my ($k, $n, $day) = @$_; my @i = grep { defined } item($c, $k, $n);
     @i = map { "plugin $_" } keys %{$bare{$n}} if $k eq 'name' && !@i && $bare{$n};   # /run for /plugin:run
@@ -153,17 +156,21 @@ sub notes {
 }
 sub show { my ($head, @l) = @_; print "\n## $head\n"; print @l ? map { "- $_\n" } @l : "- none\n" }
 
-my $chats = keys %chat; my (@never, @partly, @young, @in); my $total = 0;
+# A folder that is not set up goes by its last name, or by its last two where two folders share it.
+my %same; $same{m{([^/]+)$} ? $1 : $_}++ for keys %project;
+sub label { my $p = shift; return $p if $root{$p}; my ($s) = $p =~ m{([^/]+)$}; defined $s && $same{$s} == 1 ? $s : $p =~ m{([^/]+/[^/]+)$} ? $1 : $p }
+sub names { join ', ', sort map { label($_) } @_ }
+my $chats = grep { $_->{own} || !$_->{at} } values %chat; my (@never, @partly, @young, @in); my $total = 0;
 for my $i (@now) {
   if (!$used{$i}) {
     my ($n, $m) = (sum($offered{$i}), sum($messages{$i}));
-    if (ripe($n, $m)) { push @never, "$i: offered in " . count($n, 'chat') . ', ' . size($i) . '.' . notes($i); $total += $chars{$i} // 0 }
+    if (ripe($n, $m)) { push @never, "$i: offered in " . count($n, 'chat') . ', last on ' . substr($shown{$i}, 0, 10) . ', ' . size($i) . '.' . notes($i); $total += $chars{$i} // 0 }
     else { push @young, $i }
     next;
   }
-  push @in, "$i: " . count(sum($used{$i}), 'time') . ', last on ' . ($last{$i} || 'an unknown day') . ', ' . size($i) . ' (' . join(', ', sort keys %{$used{$i}}) . ')';
-  my @not = grep { !$used{$i}{$_} && ripe($offered{$i}{$_}, $messages{$i}{$_}) } sort keys %{$now{$i}};
-  push @partly, "$i: not used in " . join(', ', map { "$_ (" . count($offered{$i}{$_}, 'chat') . ')' } @not) . ', ' . size($i) . ". Used in " . join(', ', sort keys %{$used{$i}}) . '.' if @not;
+  push @in, "$i: " . count(sum($used{$i}), 'time') . ', last on ' . ($last{$i} || 'an unknown day') . ', ' . size($i) . ' (' . names(keys %{$used{$i}}) . ')';
+  my @not = grep { !$used{$i}{$_} && ripe($offered{$i}{$_} // 0, $messages{$i}{$_}) } sort keys %{$now{$i}};
+  push @partly, "$i: not used in " . join(', ', map { label($_) . " (" . count($offered{$i}{$_}, 'chat') . ')' } @not) . ', ' . size($i) . ". Used in " . names(keys %{$used{$i}}) . '.' if @not;
 }
 printf "Read: %s in %s%s. Only what the newest chat of a project still offers is listed.\n", count($chats, 'chat'), count(scalar(keys %project), 'project'), defined $from ? ', ' . substr($from, 0, 10) . ' to ' . substr($to, 0, 10) : '';
 print "The rule: never used, although offered in at least 5 chats, or in 2 chats with 10 messages between them.\n";
@@ -175,4 +182,4 @@ show('In use', @in);
 show('Too new to judge', @young ? join(', ', @young) : ());
 my @dark = grep { !$offered{"plugin $_"} && !$used{"plugin $_"} } sort keys %folder;
 show('Cannot be judged: installed, but the records show nothing of it', @dark ? join(', ', @dark) : ());
-show('Size of a new chat (measured, with its first message)', map { my $c = $newest{$_}; "$_: " . ($c && $c->{size} ? num($c->{size}) . ' tokens, ' . substr($c->{at}, 0, 10) : 'not recorded') } sort keys %project);
+show('Size of a new chat (measured, with its first message)', map { my $c = $newest{$_}; label($_) . ': ' . ($c && $c->{size} ? num($c->{size}) . ' tokens, ' . substr($c->{at}, 0, 10) : 'not recorded') } sort keys %project);

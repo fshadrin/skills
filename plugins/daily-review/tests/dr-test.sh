@@ -203,7 +203,7 @@ export CLAUDE_CONFIG_DIR="$T/tools home"; P="$CLAUDE_CONFIG_DIR/projects"; mkdir
 native() { p=$(cd "$1" && pwd -P); case "$p" in /?/*) command -v cygpath > /dev/null 2>&1 && p=$(cygpath -m "$p") ;; esac; printf '%s' "$p"; }
 for x in app site new; do cd "$T/$x"; bash "$DR" init > /dev/null; done
 echo 'Use the drawing plugin for pictures.' > "$T/app/AGENTS.md"
-row() { printf '{"type":"%s","sessionId":"%s","cwd":"%s","timestamp":"2026-01-%sT08:00:00.000Z",%s}\n' "$1" "$2" "$where" "$day" "$3"; }
+row() { printf '{"type":"%s","sessionId":"%s","cwd":"%s","timestamp":"2026-01-%sT08:00:00.000Z","uuid":"%s",%s}\n' "$1" "$2" "$where" "$day" "$2-$RANDOM$RANDOM$RANDOM" "$3"; }
 offer() { # offer <session> <deferred tool names> <skills>: the lists Claude Code records at the start of a chat
   row attachment "$1" '"attachment":{"type":"prompt_snapshot","tools":[{"name":"Bash","description":"d"},{"name":"mcp__big__do","description":"'"$(printf 'x%.0s' $(seq 1 4000))"'"}]}'
   row attachment "$1" '"attachment":{"type":"deferred_tools_delta","addedNames":['"$2"'],"addedLines":['"$2"']}'
@@ -226,6 +226,8 @@ mkdir -p "$P/app/a4/subagents"; used a4 u6 Agent '{"subagent_type":"helper:worke
 cp "$P/app/a4.jsonl" "$P/app/a4-copy.jsonl"; touch "$P/app/a4-copy.jsonl"
 where=$(native "$T/site"); for i in 1 2 3 4 5; do day=1$i; { offer "s$i" '"mcp__shared__go"' "rare:one"; typed "s$i" 1; } > "$P/site/s$i.jsonl"; done
 where=$(native "$T/new"); day=20; { offer n1 '"mcp__fresh__go"' "fresh:one"; typed n1 30; } > "$P/new/n1.jsonl"
+for x in alpha beta; do mkdir -p "$P/$x"; where=/somewhere/$x; for i in 1 2 3; do day=0$i; { offer "$x$i" "\"mcp__only_${x}__go\"" "rare:one"; typed "$x$i" 4; } > "$P/$x/$i.jsonl"; done; done   # folders that are not set up
+where=/somewhere/gamma; mkdir "$P/gamma"; { offer g1 '"mcp__once__go"' "rare:one"; typed g1 6; } > "$P/gamma/g1.jsonl"; cp "$P/gamma/g1.jsonl" "$P/gamma/g2.jsonl"   # one chat, copied
 mkdir -p "$T/inst/hooked/hooks" "$T/inst/silent"; echo '{}' > "$T/inst/hooked/hooks/hooks.json"
 list='['; for x in hooked silent legal drawing typed bare helper flow rare fresh gone; do list="$list
   {
@@ -240,14 +242,14 @@ part() { awk -v h="## $1" 'index($0, h) == 1 { on = 1; next } /^## / { on = 0 } 
 has() { n=$((n + 1)); grep -qF -- "$2" <<< "$(part "$1")" || { echo "FAIL: tools, '$1' lacks '$2' -> $out"; fail=1; }; }
 hasnt() { n=$((n + 1)); ! grep -qF -- "$2" <<< "$(part "$1")" || { echo "FAIL: tools, '$1' shows '$2' -> $out"; fail=1; }; }
 C="Never used"
-has "$C" "connector big: offered in 11 chats, about 1,0"
-has "$C" "connector claude_ai_Mail: offered in 11 chats, about 1"
-has "$C" "connector 0a1b2c3d-1111-2222-3333-444455556666: offered in 5 chats"
-has "$C" "plugin legal: offered in 5 chats"; has "$C" "Its files were opened directly in 1 chat"
-has "$C" "plugin rare: offered in 10 chats"
+has "$C" "connector big: offered in 17 chats, last on 2026-01-20, about 1,0"; has "$C" "connector only_alpha: offered in 3 chats"; has "$C" "connector only_beta: offered in 3 chats"; has "Too new to judge" "connector once"
+has "$C" "connector claude_ai_Mail: offered in 17 chats, last on 2026-01-20, about 1"
+has "$C" "connector 0a1b2c3d-1111-2222-3333-444455556666: offered in 4 chats"
+has "$C" "plugin legal: offered in 4 chats"; has "$C" "Its files were opened directly in 1 chat"
+has "$C" "plugin rare: offered in 16 chats"
 has "$C" "Named in the instructions of: app"
-has "$C" "plugin hooked: offered in 5 chats"; has "$C" "It also works through hooks"
-has "$C" "skill mine: offered in 5 chats"
+has "$C" "plugin hooked: offered in 4 chats"; has "$C" "It also works through hooks"
+has "$C" "skill mine: offered in 4 chats"
 for x in shared typed bare helper flow gone built-in fresh silent; do hasnt "$C" " $x"; done
 has "Used, but not in every project" "connector shared: not used in site (5 chats)"
 has "Too new to judge" "plugin fresh"; has "Too new to judge" "connector fresh"
@@ -257,9 +259,9 @@ has "Cannot be judged" "silent"
 has "Size of a new chat" "app: 1,502 tokens"
 n=$((n + 1)); [ -s "$H/_shared/tools-$(date -u +%Y-%m-%d).md" ] || { echo "FAIL: the report on tools was not saved"; fail=1; }
 is "the report writes nothing where it runs" "$(ls "$T/plain")" "$(ls "$T/plain" | grep -v tools)"
-echo '0a1b2c3d drawing board' > "$H/_shared/connector-names.txt"; out=$(bash "$DR" tools 2>&1); has "$C" "connector drawing board: offered in 5 chats"
+echo '0a1b2c3d drawing board' > "$H/_shared/connector-names.txt"; out=$(bash "$DR" tools 2>&1); has "$C" "connector drawing board: offered in 4 chats"
 for i in 1 2; do rm "$P/app/a$i.jsonl"; done; rm -r "$P/site" "$P/app/a4-copy.jsonl"; out=$(bash "$DR" tools 2>&1); hasnt "$C" "plugin legal"; has "Too new to judge" "plugin legal"
-rm -r "$P/app" "$P/new"; t ok "tools without records" "No chat in the records" bash "$DR" tools
+rm -r "$P"/*; t ok "tools without records" "No chat in the records" bash "$DR" tools
 
 # Collect says when the report is due: at first, after 30 days, and a week after a plugin was added.
 cd "$T/app"; due="The report on unused tools is due"
