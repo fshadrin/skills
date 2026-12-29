@@ -679,11 +679,14 @@ esac
 printf '%s %s\n' "$n" "$fail" > "$root/$4.result"
 )
 
-# mkdir claims a group atomically, including on Bash 3.2 without wait -n.
+# A new file claims a group, also on Bash 3.2 without wait -n. Not mkdir: on Ubuntu 26.04 (uutils) two workers that
+# make the same folder at the same moment can both be told that it worked.
+claim() { ( set -C; : > "$root/$1.claim" ) 2>/dev/null; }
 worker() {
   local name
   for name in $groups; do
-    if [ ! -d "$root/$name" ] && mkdir "$root/$name" 2>/dev/null; then
+    if [ ! -e "$root/$name.claim" ] && claim "$name"; then
+      mkdir "$root/$name" || return 1
       group "$@" "$name"
       [ $? = 0 ] || return 1
     fi
