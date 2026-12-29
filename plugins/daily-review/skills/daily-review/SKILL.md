@@ -1,6 +1,6 @@
 ---
 name: daily-review
-description: Use to review a project once a day and improve it - when the user asks for a daily review, a retrospective, "what did we learn", "improve this project" a weekly roll-up, or which tools and plugins go unused; when a scheduled task runs the review; when the user says yes or no to a proposed change; and, in a project where daily-review is set up, when the user corrects your approach, you find the working way after a dead end, or a decision is made, so that it gets recorded. Works in any folder, with or without Git, for code and for other work.
+description: Use to review a project once a day and improve it - when the user asks for a daily review, a retrospective, "what did we learn", "improve this project", a weekly roll-up, or which tools and plugins go unused; when a scheduled task runs the review; when the user says yes or no to a proposed change; and, in a project where daily-review is set up, when the user corrects your approach, you find the working way after a dead end, or a decision is made, so that it gets recorded. Works in any folder, with or without Git, for code and for other work.
 ---
 
 # Daily review
