@@ -1,6 +1,7 @@
 name: Mac test
 # Apart from test.yml, so that a missing Mac holds nothing up. The job "Mac result" gives the answer: it is red only when
-# a test on a Mac really failed. When GitHub had no Mac free, it says NOT TESTED and stays green.
+# a test on a Mac really failed. When GitHub had no Mac free, it says NOT TESTED and
+# stays green, although GitHub marks the whole run red because of the cancelled job.
 on:
   push:
     branches: [main]
