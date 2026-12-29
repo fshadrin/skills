@@ -1,7 +1,7 @@
 // Reads what the script prints and the files it keeps. Nothing here touches the computer: text in, values out.
 import type { AccountUsage, Records, Run, Usage } from '../types'
 
-export const BUDGETS = ['Codex-first', 'Claude-first', 'Best value', 'Max quality'] as const
+export const BUDGETS = ['Codex-first', 'Claude-first', 'Best value', 'Two lanes', 'Max quality'] as const
 export const LEADS = ['Auto', 'Supervisor', 'Planner', 'Lead'] as const
 
 const num = (text: string | undefined): number | null =>
@@ -9,7 +9,7 @@ const num = (text: string | undefined): number | null =>
 
 /** The lines of `cx.sh panel`. Null when they are cut short. */
 export function parseUsage(text: string, now: number): Usage | null {
-  const usage: Usage = { checkedAt: now, zone: 0, account: 'main', backup: 'none', first: 'main', isChosen: false, isOtherFree: false, accounts: [], running: [] }
+  const usage: Usage = { checkedAt: now, zone: 0, account: 'main', backup: 'none', first: 'main', isChosen: false, isOtherFree: false, accounts: [] }
   let isWhole = false
   for (const line of text.split(/\r?\n/)) {
     const [kind, ...f] = line.split('\t')
@@ -37,8 +37,6 @@ export function parseUsage(text: string, now: number): Usage | null {
       const one = usage.accounts.find(a => a.account === f[0])
       if (one && used !== null)
         one.windows.push({ minutes: num(f[1]) ?? 0, used, gone: num(f[3]), resets: num(f[4]), isOld: f[5] === 'old' })
-    } else if (kind === 'running') {
-      usage.running.push({ task: f[0] ?? '', name: f[1] ?? '', mode: f[2] ?? '', since: num(f[3]) ?? 0 })
     } else if (kind === 'end') isWhole = true
   }
   return isWhole ? usage : null

@@ -75,6 +75,7 @@ The first time, Claude asks which Claude and ChatGPT plans you have and which on
 
 - If ChatGPT runs out first, Codex plans and reviews, and Claude builds and tests.
 - If Claude runs out first, Codex builds, and Claude briefs and checks.
+- If both plans are large, both can build at the same time.
 - It adapts to the Claude model you're on. On a smaller model, planning and reviewing move to Codex and to a fresh Claude on the model you chose for reviews (your strongest, unless you name another).
 - It watches Codex's usage. When you're using it faster than the week allows and Codex is the plan you want to protect, building ordinary work moves to Claude, and Codex is kept for reviews, then only for big decisions and anything you put in Max quality. If Claude is the plan to protect, it asks you first. If the limit is reached, it stops, saves the work and asks you. If you'd rather not wait, say `when Codex is out, carry on with Claude`: ordinary work then continues with Claude alone and is marked as not reviewed by Codex, while big, risky and creative work, and anything you put in Max quality, still waits for you.
 
@@ -85,6 +86,7 @@ The first time, Claude asks which Claude and ChatGPT plans you have and which on
 | `use Codex-first` | Codex plans and builds. The easiest on your Claude plan |
 | `use Claude-first` | Claude plans and builds, which spares your ChatGPT plan |
 | `use best value` | Less effort, one round of fixes, no extra reviewer on ordinary work when Claude runs on Opus or stronger |
+| `use two lanes` | For two large plans. Claude and Codex build separate pieces at the same time, and the one that didn't build a piece reviews it. When Codex's week runs ahead of pace, it stops building and only reviews |
 | `use max quality` | The most thinking, and reviews from both models |
 
 Big, risky and creative work always gets max quality, unless you turn it off for that task.
@@ -107,11 +109,13 @@ Know the risk first. OpenAI's Terms of Use tell users not to "circumvent any rat
 
 ### The control panel
 
-`/codex-panel` opens a panel beside the chat in Claude Code. It shows how much of Codex's limit is used and when it resets, your modes, what is running, the latest runs, and the last seven days. Press a button to change a mode, for this chat or for every project. If you have a second ChatGPT account, you choose there which one runs use first. If Codex is stopped, that is where you let it run again. The panel speaks English and Korean, with a button to switch.
+`/codex-panel` opens a panel beside the chat in Claude Code. It shows how much of Codex's limit is used and when it resets, your modes, what Codex is working on now, the latest runs, and the last seven days. Press a button to change a mode, for this chat or for every project. If you have a second ChatGPT account, you choose there which one runs use first. If Codex is stopped, that is where you let it run again. The panel speaks English and Korean, with a button to switch.
 
-<p align="center"><img src="assets/panel-en.png" alt="The control panel, showing usage, mode buttons and the latest runs" width="60%"></p>
+<p align="center"><img src="assets/panel-en.png" alt="The control panel, showing what Codex works on, usage, mode buttons and the latest runs" width="60%"></p>
 
 You need Claude Code 2.1.286 or later. It draws in the terminal, in the Code tab of the Claude desktop app and in the VS Code extension. In other places, `/codex-panel` answers in text or isn't there; use the commands below. Opening it starts no Codex run and uses no tokens.
+
+**Is Codex working right now?** While it is, a line above the message box says so in every local chat, with the project, the job, how long it has been going and how many helpers it has. It covers all your projects: runs Claude started, and chats in the Codex app on the same computer. Ten minutes without a sign of life are shown as well. When Codex finishes, the line goes away. **Details** opens the panel with every job, and **Hide** removes the line from that chat. The plugin reads this every 20 seconds from the files Codex keeps on your computer. Work that Codex does in the cloud isn't in them.
 
 ### Commands and the stop guard
 
