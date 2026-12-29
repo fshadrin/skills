@@ -43,11 +43,12 @@ for my $f (sort @records) {
     while ($l =~ /"cwd":"((?:[^"\\]|\\.)*)"/g) { my $c = $1; $c =~ s/\\(.)/$1/g; if (mine($c)) { $here = 1; last } }
     next unless $here;
     # A line of this project can be large (a file that was read, a long command output) and the pure-Perl decoder
-    # is slow on it, so first every long string that carries no person's message is cut to its start, which is all that is used here, and a line
-    # all of whose times are before the period is skipped.
-    if (length($l) > 8000) { $l =~ s/"((?:[^"\\]|\\.)*+)"/length($1) > 4000 ? '"' . cut($1) . '"' : $&/ge }
-    my $new = 0; pos($l) = 0; while ($l =~ /"timestamp":"([^"]*)"/g) { if ($1 ge $since) { $new = 1; last } }
+    # is slow on it. So a line all of whose times are before the period is skipped, and in the others every long
+    # string that carries no person's message is cut to its start, which is all that is used here.
+    my $new = 0; pos($l) = 0;   # from the start: the search above stopped at the folder, and the time may stand before it
+    while ($l =~ /"timestamp":"([^"]*)"/g) { if ($1 ge $since) { $new = 1; last } }
     next unless $new;
+    if (length($l) > 8000) { $l =~ s/"([^"\\]*+(?:\\.[^"\\]*+)*+)"/length($1) > 4000 ? '"' . cut($1) . '"' : $&/ge }
     my $e = eval { $json->decode($l) } or next;
     next unless ref $e eq 'HASH' && mine($e->{cwd}) && ($e->{timestamp} // '') ge $since && !$e->{isSidechain};
     my $c = $e->{message}{content}; $sess{$e->{sessionId} // $f} = 1;

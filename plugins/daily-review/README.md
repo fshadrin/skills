@@ -54,6 +54,17 @@ A quiet day gets one line.
 
 If the numbers do not improve, the roll-up says so.
 
+## Tools nobody uses
+
+Every connector, plugin and skill that is switched on adds text to the start of every chat, used or not. `/daily-review:tools` reads the session records of all your projects and lists:
+
+- what was **never used**, although it was offered in at least 5 chats, or in 2 chats with 10 messages between them
+- what is used in one project and not in another
+- what is in use, how often, and when last
+- about how many tokens each one adds to the start of a chat (an estimate from the length of its text)
+
+It switches nothing off. The daily review says when this report is due: once a month, or a week after the last one when a plugin was added. Without a scheduled review, Claude mentions the monthly one in a chat. The rule is borrowed from Microsoft's TokenEconomizer.
+
 ## Lessons travel between projects
 
 When a change is proven in one project, it is offered to your other projects on the same computer at their next review. Each project still decides for itself, and you still approve.
@@ -95,6 +106,7 @@ It sets the project up and offers a daily schedule.
 | `/daily-review:reject` | Drop a proposed change |
 | `/daily-review:undo` | Take an applied change back |
 | `/daily-review:weekly` | The last seven days in numbers, with what repeated |
+| `/daily-review:tools` | Connectors, plugins and skills that no chat used, and what they cost |
 
 You can also just answer in words: "yes, apply it", "no", "show me the diff".
 
@@ -125,7 +137,8 @@ You can also just answer in words: "yes, apply it", "no", "show me the diff".
   ideas.md            lessons that wait for their turn
   history.csv         every review and every change, for the weekly numbers
   metrics.csv         one line of numbers per review, for the weekly comparison
-~/daily-review/_shared/proven.md   changes proven in any project
+~/daily-review/_shared/proven.md         changes proven in any project
+~/daily-review/_shared/tools-<date>.md   the reports on unused tools
 ```
 
 Two projects whose folders have the same name need `DAILY_REVIEW_PROJECT` set to a different name for one of them.
@@ -137,6 +150,7 @@ Two projects whose folders have the same name need `DAILY_REVIEW_PROJECT` set to
 - The plugin cannot create the schedule by itself: Claude Code plugins cannot ship one. `/daily-review:setup` creates it with you.
 - It does not measure what a review costs in Claude usage.
 - How well a review reads a folder of non-code work has had little testing.
+- The report on unused tools sees what the session records show. It cannot count the use of a plugin that works only through hooks, and Claude Code may have deleted old records.
 - Deleting a file cannot be staged yet. Such a change is proposed as kind `other` and done by hand after your yes.
 
 ## Requirements

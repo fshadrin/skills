@@ -47,9 +47,11 @@ say() { printf '{"type":"user","sessionId":"%s","cwd":"%s","timestamp":"%s","mes
 # A large line of this project (a file that was read) keeps its place in the counts, and words inside it are not taken for a refusal.
 # Large lines of this project (a file that was read). Each result here is an error of a tool of its own, so a line that
 # is lost shows as a missing name: a cut inside a character, an escape or a surrogate pair makes a line unreadable.
-big=$(printf 'x%.0s' $(seq 1 9000)); cyr=$(printf 'я%.0s' $(seq 1 3000)); esc=$(printf '\\\\ud83d%.0s' $(seq 1 1500)); emo=$(printf '\\ud83d\\ude00%.0s' $(seq 1 1500))
+big=$(printf 'x%.0s' $(seq 1 9000)); cyr=$(printf 'я%.0s' $(seq 1 3000)); esc=$(printf '\\\\ud83d%.0s' $(seq 1 1500)); many=$(printf 'a\\n\\"%.0s' $(seq 1 70000)); emo=$(printf '\\ud83d\\ude00%.0s' $(seq 1 1500))
 long() { printf '{"type":"assistant","sessionId":"s1","cwd":"%s","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s1","name":"%s","input":{}},{"type":"tool_use","id":"%s2","name":"%s","input":{}}]}}\n' "$here" "$ts" "$1" "$1" "$1" "$1"; res s1 "$here" "${1}1" "$2" true; res s1 "$here" "${1}2" "$2" true; }
 { long Ascii "$big The user doesn't want to proceed with this tool use."; long Quoted "The log says: the edit was rejected. $big"
+  long Many "$many"
+  long Order "$big" | sed 's/^\(.*\)\("cwd":"[^"]*",\)\("timestamp":"[^"]*",\)/\1\3\2/'   # the time may stand before the folder
   for i in 1 2 3 4 5 6; do long "Esc$i" "${big:0:$i}$esc"; done; for i in 0 1; do long "Cyr$i" "${big:0:$i}$cyr"; long "Emo$i" "${big:0:$i}$emo"; done
   say s1 "$here" "<wake><system-note>$big</system-note><message from=\\\"human\\\" author=\\\"A\\\">no, a long correction $big</message></wake>"; } > "$HOME/long.jsonl"
 { use s2 "$here" d; res s2 "$here" d "The user doesn't want to proceed with this tool use." true; } > "$S/two.jsonl"
@@ -59,7 +61,7 @@ for want in "Sessions: 2. Messages typed by the user: 3. Tool calls: 4, failed: 
   n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $(sed -n '/Claude Code sessions/,/^## Git/p' <<< "$out")"; fail=1; }; done
 for unwanted in "long ago" "wrong project" "not typed" "<wake>"; do n=$((n + 1)); ! grep -qF -- "$unwanted" <<< "$out" || { echo "FAIL: collect shows '$unwanted'"; fail=1; }; done
 cp "$HOME/long.jsonl" "$S/long.jsonl"; out=$(bash "$DR" collect); rm "$S/long.jsonl" "$HOME/long.jsonl"
-for want in "Messages typed by the user: 4. Tool calls: 28, failed: 26. Interrupted by the user: 1. Actions the user refused: 1." "- no, a long correction"; do
+for want in "Messages typed by the user: 4. Tool calls: 32, failed: 30. Interrupted by the user: 1. Actions the user refused: 1." "- no, a long correction"; do
   n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect over long lines lacks '$want' -> $(sed -n '/Claude Code sessions/,/^## Git/p' <<< "$out" | cut -c1-300)"; fail=1; }; done
 
 t ok "an idea" "idea kept" bash "$DR" idea "Check the lock file in CI"
@@ -187,8 +189,103 @@ if [ "$T/alias" -ef "$T/repo one" ]; then
   n=$((n + 1)); grep -q "spelled otherwise" "$T/wt/RULES.md" || { echo "FAIL: the worktree did not get the other spelling"; fail=1; }
 fi
 
+# A project folder that holds its one repository one level down: its commits count. With two, none is guessed.
+mkdir -p "$T/holder"; git init -q "$T/holder/code"; cd "$T/holder/code"; git config user.name t; git config user.email t@example.com; git config core.autocrlf false
+echo doc > README.md; git add .; git commit -q -m "inner work"; cd "$T/holder"; echo top > AGENTS.md; bash "$DR" init > /dev/null
+out=$(bash "$DR" collect)
+for want in "Repository: code" "Commits: 1 on all local branches" "inner work" "code/README.md (last changed 0 days ago, 0 commits since)" "AGENTS.md (outside the repository)"; do
+  n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect one level up lacks '$want' -> $out"; fail=1; }; done
+git init -q "$T/holder/second"; out=$(bash "$DR" collect); n=$((n + 1)); ! grep -q "^Commits:" <<< "$out" || { echo "FAIL: a repository was guessed among two"; fail=1; }
+cd "$T/repo one"
+
+# Unused tools. Records of two projects, app and site: what each chat was offered, and what it used.
+export CLAUDE_CONFIG_DIR="$T/tools home"; P="$CLAUDE_CONFIG_DIR/projects"; mkdir -p "$P/app" "$P/site" "$P/new" "$T/app" "$T/site" "$T/new"
+native() { p=$(cd "$1" && pwd -P); case "$p" in /?/*) command -v cygpath > /dev/null 2>&1 && p=$(cygpath -m "$p") ;; esac; printf '%s' "$p"; }
+for x in app site new; do cd "$T/$x"; bash "$DR" init > /dev/null; done
+echo 'Use the drawing plugin for pictures.' > "$T/app/AGENTS.md"
+row() { printf '{"type":"%s","sessionId":"%s","cwd":"%s","timestamp":"2026-01-%sT08:00:00.000Z","uuid":"%s",%s}\n' "$1" "$2" "$where" "$day" "$2-$RANDOM$RANDOM$RANDOM" "$3"; }
+offer() { # offer <session> <deferred tool names> <skills>: the lists Claude Code records at the start of a chat
+  row attachment "$1" '"attachment":{"type":"prompt_snapshot","tools":[{"name":"Bash","description":"d"},{"name":"mcp__big__do","description":"'"$(printf 'x%.0s' $(seq 1 4000))"'"}]}'
+  row attachment "$1" '"attachment":{"type":"deferred_tools_delta","addedNames":['"$2"'],"addedLines":['"$2"']}'
+  row attachment "$1" '"attachment":{"type":"mcp_instructions_delta","addedNames":["claude.ai Mail"],"addedBlocks":["## claude.ai Mail\n'"$(printf 'y%.0s' $(seq 1 380))"'"]}'
+  row attachment "$1" '"attachment":{"type":"agent_listing_delta","addedTypes":["Explore","helper:worker"],"addedLines":["- Explore: x","- helper:worker: y"]}'
+  row attachment "$1" '"attachment":{"type":"skill_listing","content":"'"$(for s in $3; do printf -- '- %s: what it does\\n' "$s"; done)"'","names":['"$(for s in $3; do printf '"%s",' "$s"; done | sed 's/,$//')"']}'
+}
+typed() { for k in $(seq 1 "$2"); do row user "$1" '"message":{"role":"user","content":"please do it"}'; done; }
+used() { row assistant "$1" '"message":{"role":"assistant","content":[{"type":"tool_use","id":"'"$2"'","name":"'"$3"'","input":'"$4"'}],"usage":{"input_tokens":2,"cache_creation_input_tokens":1000,"cache_read_input_tokens":500}}'; }
+D1='"mcp__claude_ai_Mail__send","mcp__claude_ai_Mail__read","mcp__0a1b2c3d-1111-2222-3333-444455556666__draw","mcp__plugin_legal_box__get","mcp__shared__go","mcp__claude_ai_Blocked_One__go","mcp__ccd_window__go","mcp__claude_ai_Twin__a","mcp__claude_ai_Twin__b","mcp__claude_ai_Twin__c","mcp__99999999-1111-2222-3333-444455556666__a","mcp__99999999-1111-2222-3333-444455556666__b","mcp__99999999-1111-2222-3333-444455556666__c"'
+K1="legal:brief drawing:sketch typed:run bare:only helper:x flow:y hooked:z built-in mine rare:one off:one removed:one anthropic-skills:pdf bundled:one"
+where=$(native "$T/app"); mkdir -p "$CLAUDE_CONFIG_DIR/skills/mine"; echo x > "$CLAUDE_CONFIG_DIR/skills/mine/SKILL.md"
+for i in 1 2 3; do day=0$i; { offer "a$i" "$D1" "$K1 gone:away"; typed "a$i" 4; } > "$P/app/a$i.jsonl"; done
+day=04; { offer a4 "$D1" "$K1"; typed a4 1
+  used a4 u1 mcp__shared__go '{}'; used a4 u7 mcp__99999999-1111-2222-3333-444455556666__a '{}'; used a4 u8 Skill '{"skill":"off:one"}'; used a4 u2 Skill '{"skill":"only"}'; used a4 u3 Workflow '{"name":"flow:y"}'
+  row user a4 '"message":{"role":"user","content":"<command-name>/typed:run</command-name>"}'
+  used a4 u4 Bash '{"command":"echo \"name\":\"mcp__big__do\" legal:brief"}'
+  used a4 u5 Bash '{"command":"cat /c/x/plugins/cache/shop/legal/1.0/skills/brief/SKILL.md"}'; } > "$P/app/a4.jsonl"
+mkdir -p "$P/app/a4/subagents"; used a4 u6 Agent '{"subagent_type":"helper:worker"}' > "$P/app/a4/subagents/agent-1.jsonl"
+cp "$P/app/a4.jsonl" "$P/app/a4-copy.jsonl"; touch "$P/app/a4-copy.jsonl"
+where=$(native "$T/site"); for i in 1 2 3 4 5; do day=1$i; { offer "s$i" '"mcp__shared__go"' "rare:one"; typed "s$i" 1; } > "$P/site/s$i.jsonl"; done
+where=$(native "$T/new"); day=20; { offer n1 '"mcp__fresh__go"' "fresh:one bundled:one"; typed n1 30; } > "$P/new/n1.jsonl"
+for x in alpha beta; do mkdir -p "$P/$x"; where=/somewhere/$x; for i in 1 2 3; do day=0$i; { offer "$x$i" "\"mcp__only_${x}__go\"" "rare:one"; typed "$x$i" 4; } > "$P/$x/$i.jsonl"; done; done   # folders that are not set up
+where=/somewhere/gamma; mkdir "$P/gamma"; { offer g1 '"mcp__once__go"' "rare:one"; typed g1 6; } > "$P/gamma/g1.jsonl"; cp "$P/gamma/g1.jsonl" "$P/gamma/g2.jsonl"   # one chat, copied
+mkdir -p "$T/inst/hooked/hooks" "$T/inst/silent"; echo '{}' > "$T/inst/hooked/hooks/hooks.json"
+list='['; for x in hooked silent legal drawing typed bare helper flow rare fresh gone; do list="$list
+  {
+    \"id\": \"$x@shop\",
+    \"enabled\": true,
+    \"installPath\": \"$(native "$T/inst")/$x\"
+  },"; done
+printf '%s\n' "$list" '{"id":"off@shop","enabled":false,"installPath":"/x"}]' > "$T/plugins.json"
+echo '{"deniedMcpServers":[{"serverName":"claude.ai Blocked One"}]}' > "$CLAUDE_CONFIG_DIR/settings.json"
+printf '#!/bin/sh\ncase "$*" in "plugin list --json") cat "%s" ;; *) exit 1 ;; esac\n' "$T/plugins.json" > "$T/bin/claude"
+cd "$T/plain"; out=$(bash "$DR" tools 2>&1)
+part() { awk -v h="## $1" 'index($0, h) == 1 { on = 1; next } /^## / { on = 0 } on' <<< "$out"; }
+has() { n=$((n + 1)); grep -qF -- "$2" <<< "$(part "$1")" || { echo "FAIL: tools, '$1' lacks '$2' -> $out"; fail=1; }; }
+hasnt() { n=$((n + 1)); ! grep -qF -- "$2" <<< "$(part "$1")" || { echo "FAIL: tools, '$1' shows '$2' -> $out"; fail=1; }; }
+C="Never used"
+has "$C" "connector big: offered in 17 chats, last on 2026-01-20, about 1,0"; has "$C" "connector only_alpha: offered in 3 chats"; has "$C" "connector only_beta: offered in 3 chats"; has "Too new to judge" "connector once"
+has "$C" "connector Mail: offered in 17 chats, last on 2026-01-20, about 1"
+has "$C" "connector 0a1b2c3d-1111-2222-3333-444455556666: offered in 4 chats"
+has "$C" "plugin legal: offered in 4 chats"; has "$C" "Its files were opened directly in 1 chat"
+has "$C" "plugin rare: offered in 16 chats"
+has "$C" "Named in the instructions of: app"
+has "$C" "plugin hooked: offered in 4 chats"; has "$C" "It also works through hooks"
+has "$C" "skill mine: offered in 4 chats"
+for x in "connector shared" "plugin typed" "plugin bare" "plugin helper" "plugin flow" "plugin gone" built-in fresh "plugin silent" "plugin off" "plugin removed" Blocked Twin 99999999 "connector ccd_window" "plugin anthropic-skills"; do hasnt "$C" "$x"; done
+has "Used, but not in every project" "connector shared: not used in site (5 chats)"
+has "Too new to judge" "plugin fresh"; has "Too new to judge" "connector fresh"
+has "In use" "connector shared: 1 time, last on 2026-01-04"   # a copied chat repeats the same call: it is counted once
+has "In use" "plugin typed: 1 time"; has "In use" "plugin helper: 1 time"; has "In use" "plugin flow: 1 time"; has "In use" "plugin bare: 1 time"
+has "Cannot be judged" "silent"; has "In use" "connector Twin: 1 time"   # the desktop app writes an id where the terminal writes a name
+has "Parts of the Claude app" "ccd_window"; has "Parts of the Claude app" "anthropic-skills"
+has "$C" "plugin bundled"   # comes with the app: it is in no list of plugins, but the newest chat has it
+for x in "plugin off (used 1 time, last on 2026-01-04)" "plugin removed" "connector Blocked One"; do has "Already off" "$x"; done
+has "Size of a new chat" "app: 1,502 tokens"
+n=$((n + 1)); [ -s "$H/_shared/tools-$(date -u +%Y-%m-%d).md" ] || { echo "FAIL: the report on tools was not saved"; fail=1; }
+is "the report writes nothing where it runs" "$(ls "$T/plain")" "$(ls "$T/plain" | grep -v tools)"
+echo '0a1b2c3d drawing board' > "$H/_shared/connector-names.txt"; out=$(bash "$DR" tools 2>&1); has "$C" "connector drawing board: offered in 4 chats"
+for i in 1 2; do rm "$P/app/a$i.jsonl"; done; rm -r "$P/site" "$P/app/a4-copy.jsonl"; out=$(bash "$DR" tools 2>&1); hasnt "$C" "plugin legal"; has "Too new to judge" "plugin legal"
+rm -r "$P"/*; t ok "tools without records" "No chat in the records" bash "$DR" tools
+
+# Collect says when the report is due: at first, after 30 days, and a week after a plugin was added.
+cd "$T/app"; due="The report on unused tools is due"
+t ok "the report on tools is fresh" "Environment" bash "$DR" collect; n=$((n + 1)); ! grep -qF "$due" <<< "$out" || { echo "FAIL: the report on tools is due right after it was made"; fail=1; }
+ago() { echo $(( $(date -u +%s) - $1 * 86400 )) > "$H/_shared/tools-last"; }
+ago 31; t ok "the report on tools after a month" "$due" bash "$DR" collect
+ago 8; out=$(bash "$DR" collect); n=$((n + 1)); ! grep -qF "$due" <<< "$out" || { echo "FAIL: due after 8 days with nothing new"; fail=1; }
+grep -v '^legal' "$H/_shared/tools-plugins" > "$T/p" && cp "$T/p" "$H/_shared/tools-plugins"; t ok "the report on tools after a new plugin" "$due" bash "$DR" collect
+ago 3; out=$(bash "$DR" collect); n=$((n + 1)); ! grep -qF "$due" <<< "$out" || { echo "FAIL: due 3 days after the last one"; fail=1; }
+rm "$H/_shared/tools-last"; t ok "the report on tools for the first time" "$due" bash "$DR" collect
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"; unset CLAUDE_CONFIG_DIR; cd "$T/repo one"
+
 # The session line: silent where the project is not set up, one line where it is.
 HOOK="$(dirname "$DR")/../../hooks/session-line.sh"
 cd "$T/other"; is "the session line in a project that is not set up" "$(echo '{}' | bash "$HOOK")" ""
 cd "$T/repo one"; t ok "the session line" "daily-review" bash -c "echo '{}' | bash '$HOOK'"
+# It also says when the report on unused tools is due, so that this does not hang on a scheduled review. Once a week at most.
+due="report on unused tools is due"; line() { out=$(echo '{}' | bash "$HOOK" 2>&1); n=$((n + 1)); grep -qF "$due" <<< "$out"; }
+rm -f "$H/_shared/tools-last" "$H/_shared/tools-told"; line || { echo "FAIL: the session line does not say that the report was never made -> $out"; fail=1; }
+! line || { echo "FAIL: the session line says it twice in a week"; fail=1; }
+ago 31; echo $(( $(date -u +%s) - 8 * 86400 )) > "$H/_shared/tools-told"; line || { echo "FAIL: the session line does not say it again after a week -> $out"; fail=1; }
+rm "$H/_shared/tools-told"; ago 29; ! line || { echo "FAIL: the session line says it before a month has passed"; fail=1; }
 rm -rf "$T"; [ "$fail" = 0 ] && echo "dr-test: $n checks passed" || { echo "dr-test: FAILED"; exit 1; }
