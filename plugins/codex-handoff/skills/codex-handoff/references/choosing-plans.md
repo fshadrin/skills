@@ -10,7 +10,7 @@ Part of the codex-handoff skill. `SKILL.md` in the folder above says when to rea
   chatgpt_plan: <the name, or none>
   codex_reports: <the plan name the script printed; if it printed none yet, leave the line out and add it when the script asks for it>
   tighter: codex | claude | neither | unknown
-  budget: Codex-first | Claude-first | Best value | Max quality
+  budget: Codex-first | Claude-first | Best value | Two lanes | Max quality
   lead: Auto | Supervisor | Planner | Lead
   codex_out: ask | carry-on
   codex_backup: <full path of a second Codex folder>
@@ -25,5 +25,6 @@ Part of the codex-handoff skill. `SKILL.md` in the folder above says when to rea
 |---|---|---|
 | Both plans, and ChatGPT runs out first (`tighter: codex`) | Claude-first with Planner: Codex plans what isn't obvious and reviews, Claude builds and tests | Claude-first with Supervisor, which spends less Codex: Claude plans too, and Codex checks the plan and reviews. Max quality for everything, if the Claude plan rarely runs out |
 | Both plans, and Claude runs out first (`tighter: claude`) | Codex-first with Auto: Codex plans and builds, Claude briefs and verifies | Best value. Lead for a long project |
+| Two large plans, and the user wants both used well (`tighter: codex` or `neither`) | Two lanes with Auto: both build separate pieces at the same time, and the model that didn't build reviews. With `tighter: codex`, Claude also builds the big and risky work | Claude-first with Planner, when the work can't be cut into separate pieces |
 | Both plans, and neither runs out (`neither`), or they can't say yet (`unknown`) | Codex-first with Auto. With `unknown`, look at `runs-log.csv` after a week of use and ask again | Max quality for everything |
 | A Claude plan only (`chatgpt_plan: none`) | "If Codex isn't available here" applies to every job | |

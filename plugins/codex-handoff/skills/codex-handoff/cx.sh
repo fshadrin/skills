@@ -476,7 +476,7 @@ plans() {
     echo "cx: plans: not set. Ask the user which Claude and ChatGPT plans they have and which runs out first, let them choose the modes, then save $home/plans.md"; return 0
   fi
   bad=
-  for want in 'claude_plan:' 'claude_model:' 'chatgpt_plan:' 'tighter:codex|claude|neither|unknown' 'budget:codex-first|claude-first|best value|max quality' 'lead:auto|supervisor|planner|lead' '?codex_out:ask|carry-on' '?codex_backup:' '?codex_first:main|backup'; do
+  for want in 'claude_plan:' 'claude_model:' 'chatgpt_plan:' 'tighter:codex|claude|neither|unknown' 'budget:codex-first|claude-first|best value|two lanes|max quality' 'lead:auto|supervisor|planner|lead' '?codex_out:ask|carry-on' '?codex_backup:' '?codex_first:main|backup'; do
     optional=; case "$want" in '?'*) optional=1; want=${want#?} ;; esac
     key=${want%%:*}; values=${want#*:}; count=$(tr -d '\r' < "$home/plans.md" | grep -ciE "^[[:space:]]*$key[[:space:]]*:"); value=$(plan "$key" | tr 'A-Z' 'a-z')
     if [ -n "$optional" ] && [ "$count" -eq 0 ]; then continue
@@ -562,7 +562,7 @@ fi
 # set: one mode in plans.md, the other lines as they are.
 if [ "${1:-}" = set ]; then
   [ $# -eq 3 ] || die "usage: cx.sh set budget|lead <mode>"
-  case "$2" in budget) known="Codex-first|Claude-first|Best value|Max quality" ;; lead) known="Auto|Supervisor|Planner|Lead" ;; *) die "usage: cx.sh set budget|lead <mode>" ;; esac
+  case "$2" in budget) known="Codex-first|Claude-first|Best value|Two lanes|Max quality" ;; lead) known="Auto|Supervisor|Planner|Lead" ;; *) die "usage: cx.sh set budget|lead <mode>" ;; esac
   value=$(tr '|' '\n' <<< "$known" | grep -ixF -- "$3") || die "$2 must be one of: $known"
   [ -s "$home/plans.md" ] || die "plans.md is not set up yet. Run cx.sh plans"
   [ "$(tr -d '\r' < "$home/plans.md" | grep -ciE "^[[:space:]]*$2[[:space:]]*:")" = 1 ] || die "plans.md must have one '$2:' line. Run cx.sh plans"

@@ -9,6 +9,12 @@ What changed in each version of codex-handoff, newest first. Dates are the day t
 - It reads Codex's own session files every 20 seconds. No program is started and no tokens are used. Before, the panel looked for unfinished runs in codex-handoff's folder: it missed the Codex app, listed reviews that were recorded by hand as running, and was slow with thousands of runs.
 - `cx.sh panel` no longer prints `running` lines.
 
+## 1.12.0 (2026-12-29)
+
+- **New budget mode: Two lanes,** for a large Claude plan together with a large ChatGPT plan. Claude and Codex build separate pieces at the same time, and the model that didn't build a piece reviews it. Codex's lane closes while its week is ahead of pace. A problem that survives two repairs goes to the other model, every piece gets a fresh session, and each batch ends in something the user can open. How it works: `references/two-lanes.md`. Its effect on quality, speed and usage isn't measured yet.
+- **A problem that survives two repairs gets a new approach first, in every mode.** It is written down in a few sentences and checked by a fresh reader before the code is touched again. This is a rule for Claude; the script doesn't enforce it, and its effect isn't proven.
+- `cx.sh plans`, `cx.sh set`, `/codex-handoff:mode` and the control panel know the new mode. Saved modes stay as they are.
+
 ## 1.11.0 (2026-12-26)
 
 - **The report is checked by the script.** A brief for a `build` or `fix` run now has a line such as `Answer each: 1-9, C1-C4` that names its numbered points. The script tells Codex to end its report with one line per point (done or not, the files, what was run to see it), and says after the run which points have no answer, aren't done or name no check. Without that line the run is refused before it costs anything; `Answer each: none` is for work that can't be answered point by point. The script reads the form of the answers. Whether they are true is still for Claude to check.
