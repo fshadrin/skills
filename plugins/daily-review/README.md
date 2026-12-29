@@ -65,6 +65,18 @@ Every connector, plugin and skill that is switched on adds text to the start of 
 
 It switches nothing off. The daily review says when this report is due: once a month, or a week after the last one when a plugin was added. Without a scheduled review, Claude mentions the monthly one in a chat. The rule is borrowed from Microsoft's TokenEconomizer.
 
+## Bigger jobs
+
+Agents that only get small jobs never show what else they can do. `/daily-review:bigger` reads your plan and proposes **one** bigger job on a single page:
+
+- what a small new team would build for the same people, and what it would leave out
+- each estimate divided by 30, not as a promise but to show what really takes the time: a real limit, an old habit, or a missing check
+- the checks to build first, and the first piece you could open
+
+The job is big, but its pieces stay small. Nothing starts without your yes. The method and the questions come from Addy Osmani's article [Your Ambition is your Agent's Bottleneck](https://x.com/addyosmani/status/2128026328871952420). The article gives no measured case for the "10x" and "100x" it speaks of, so the plugin promises none.
+
+The daily review also keeps a list of **jobs AI could not finish**, each with a reason: the request was unclear, nothing could check the work, or the model was not able to. When a newer Claude model is in use, or the missing check exists, it names one that is worth another try.
+
 ## Lessons travel between projects
 
 When a change is proven in one project, it is offered to your other projects on the same computer at their next review. Each project still decides for itself, and you still approve.
@@ -106,6 +118,7 @@ It sets the project up and offers a daily schedule.
 | `/daily-review:reject` | Drop a proposed change |
 | `/daily-review:undo` | Take an applied change back |
 | `/daily-review:weekly` | The last seven days in numbers, with what repeated |
+| `/daily-review:bigger` | Propose one bigger job for this project, and the checks it needs first |
 | `/daily-review:tools` | Connectors, plugins and skills that no chat used, and what they cost |
 
 You can also just answer in words: "yes, apply it", "no", "show me the diff".
@@ -135,6 +148,7 @@ You can also just answer in words: "yes, apply it", "no", "show me the diff".
   decisions.md        one line per decision, with its reason
   notes.md            corrections and dead ends recorded during work
   ideas.md            lessons that wait for their turn
+  stuck.md            jobs AI could not finish, with the reason
   history.csv         every review and every change, for the weekly numbers
   metrics.csv         one line of numbers per review, for the weekly comparison
 ~/daily-review/_shared/proven.md         changes proven in any project

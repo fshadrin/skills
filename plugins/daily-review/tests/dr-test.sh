@@ -36,7 +36,7 @@ t ok "collect with gh failing" "gh could not list pull requests" bash "$DR" coll
 # Claude Code's own session records: two sessions of this project, one of another, one line that is not JSON.
 S="$HOME/.claude/projects/some-slug"; mkdir -p "$S" "$HOME/.claude/projects/other"; ts=$(date -u +%Y-%m-%dT%H:%M:%S.000Z); here=$(pwd -P)
 case "$here" in /?/*) command -v cygpath > /dev/null 2>&1 && here=$(cygpath -m "$here") ;; esac   # as Windows writes it
-use() { printf '{"type":"assistant","sessionId":"%s","cwd":"%s","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"Bash","input":{"command":"npm test --silent"}}]}}\n' "$1" "$2" "$ts" "$3"; }
+use() { printf '{"type":"assistant","sessionId":"%s","cwd":"%s","timestamp":"%s","message":{"role":"assistant","model":"claude-test-1","content":[{"type":"tool_use","id":"%s","name":"Bash","input":{"command":"npm test --silent"}}]}}\n' "$1" "$2" "$ts" "$3"; }
 res() { printf '{"type":"user","sessionId":"%s","cwd":"%s","timestamp":"%s","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":"%s","is_error":%s}]}}\n' "$1" "$2" "$ts" "$3" "$4" "$5"; }
 say() { printf '{"type":"user","sessionId":"%s","cwd":"%s","timestamp":"%s","message":{"role":"user","content":"%s"}}\n' "$1" "$2" "$ts" "$3"; }
 { use s1 "$here" a; res s1 "$here" a "Exit code 1\\nTypeError: x is not a function" true; use s1 "$here" b; res s1 "$here" b "Exit code 1\\nTypeError: again" true
@@ -57,7 +57,7 @@ long() { printf '{"type":"assistant","sessionId":"s1","cwd":"%s","timestamp":"%s
 { use s2 "$here" d; res s2 "$here" d "The user doesn't want to proceed with this tool use." true; } > "$S/two.jsonl"
 { use s3 "$T/elsewhere" e; res s3 "$T/elsewhere" e "Exit code 9" true; say s3 "$T/elsewhere" "no, wrong project"; } > "$HOME/.claude/projects/other/three.jsonl"
 out=$(bash "$DR" collect)
-for want in "Sessions: 2. Messages typed by the user: 3. Tool calls: 4, failed: 2. Interrupted by the user: 1. Actions the user refused: 1." 'Bash `npm test`: 2 times. Last error: Exit code 1 TypeError: again' "- use pnpm here, not npm" "- no, relayed words"; do
+for want in "Claude models used: claude-test-1 (2 sessions)." "Sessions: 2. Messages typed by the user: 3. Tool calls: 4, failed: 2. Interrupted by the user: 1. Actions the user refused: 1." 'Bash `npm test`: 2 times. Last error: Exit code 1 TypeError: again' "- use pnpm here, not npm" "- no, relayed words"; do
   n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $(sed -n '/Claude Code sessions/,/^## Git/p' <<< "$out")"; fail=1; }; done
 for unwanted in "long ago" "wrong project" "not typed" "<wake>"; do n=$((n + 1)); ! grep -qF -- "$unwanted" <<< "$out" || { echo "FAIL: collect shows '$unwanted'"; fail=1; }; done
 cp "$HOME/long.jsonl" "$S/long.jsonl"; out=$(bash "$DR" collect); rm "$S/long.jsonl" "$HOME/long.jsonl"
@@ -68,6 +68,27 @@ t ok "an idea" "idea kept" bash "$DR" idea "Check the lock file in CI"
 t ok "collect lists the idea" "1. $(date -u +%Y-%m-%d) Check the lock file in CI" bash "$DR" collect
 t no "an idea number that is not there" "no idea number 2" bash "$DR" idea drop 2
 t ok "take the idea off" "taken off" bash "$DR" idea drop 1
+# Jobs AI could not finish: kept with the reason and the model, and marked once the model has changed.
+sm() { printf '{"type":"assistant","message":{"model":"%s"}}\n' "$1" > "$S/model.jsonl"; touch "$S/model.jsonl"; for o in "$S"/[!m]*.jsonl "$HOME"/.claude/projects/other/*.jsonl; do touch -t "$(date +%Y%m%d)0000" "$o"; done; }
+n=$((n + 1)); ! grep -q "could not finish" <<< "$(bash "$DR" collect)" || { echo "FAIL: an empty list of unfinished jobs is shown"; fail=1; }
+t no "an unfinished job without a reason" "usage: dr.sh stuck" bash "$DR" stuck "Draw the map"
+t no "an unfinished job with a wrong reason" "usage: dr.sh stuck" bash "$DR" stuck "Draw the map" hard "x"
+t no "an unfinished job without what failed" "usage: dr.sh stuck" bash "$DR" stuck "Draw the map" model
+rm -f "$R/stuck.md"; t no "taking off a job when there is no list yet" "no unfinished job number 1" bash "$DR" stuck drop 1
+sm claude-old-1; t ok "an unfinished job, for the model" "kept, to try again" bash "$DR" stuck "Draw the map" model "roads cross the river; compare with the plan" claude-old-1
+t no "a model name with a space" "name the model by its id" bash "$DR" stuck "x" model "x" "claude 5"
+t ok "an unfinished job, for the check" "kept, to try again" bash "$DR" stuck "Make it feel fast" no-check "nobody could say when it was right"
+t ok "an unfinished job, model not known" "kept, to try again" bash "$DR" stuck "Sort the list" model "wrong order"
+t ok "an unfinished job, tried by another maker's model" "kept, to try again" bash "$DR" stuck "Tune the sound" model "too loud" gpt-9
+out=$(bash "$DR" collect); today=$(date -u +%Y-%m-%d)
+for want in "1. $today [model, claude-old-1] Draw the map. What failed: roads cross the river; compare with the plan" "2. $today [no-check, model unknown] Make it feel fast." "Newest Claude model used on this computer: claude-old-1."; do
+  n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $out"; fail=1; }; done
+n=$((n + 1)); ! grep -q "MODEL HAS CHANGED" <<< "$out" || { echo "FAIL: a job is marked although the model is the same"; fail=1; }
+sm claude-new-2; out=$(bash "$DR" collect); is "only the job that failed for the model is marked" "$(grep "MODEL HAS CHANGED" <<< "$out" | cut -c1-2)" "1."
+t no "a job number that is not there" "no unfinished job number 5" bash "$DR" stuck drop 5
+t ok "take the first job off" "taken off" bash "$DR" stuck drop 1
+is "the other job stays" "$(grep -c "Make it feel fast" "$R/stuck.md") $(grep -c . "$R/stuck.md")" "1 3"
+rm "$S/model.jsonl"
 t no "a wrong kind" "kind must be one of" bash "$DR" propose magic "x"
 t no "a folder as target" "is a folder" bash "$DR" propose rule "x" .
 t ok "stage a change" "staged" bash "$DR" propose rule "Run the tests, before pushing" RULES.md docs/new.md "$T/outside settings.json"
