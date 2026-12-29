@@ -56,4 +56,6 @@ Every model reads its whole conversation again at each turn, so a long one gets 
 
 A batch is the few pieces that together change something the user can see or use. Claude joins them into one version, runs the full checks once on it, opens it as the user would, and says how to try it. Only then does the next batch start. If a batch would end only in tools, tests or plans, tell the user before starting it.
 
+Record each piece as step 8 says, with the batch's name as the last word, so that the pieces of one batch can be found together. Its Claude figure is only right for a session that worked on one piece at a time; the script marks the others as shared.
+
 Report per batch, in a few lines: what they can open now, what is still open, how many Codex runs it took, and Codex's week before and after.

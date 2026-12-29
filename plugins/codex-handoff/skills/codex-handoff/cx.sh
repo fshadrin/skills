@@ -7,6 +7,8 @@
 #        cx.sh resume   (lets Codex run again after a reached limit; only after the user's OK)
 #        cx.sh account [main|backup|auto]   (which ChatGPT account runs use, where plans.md names a second one; changing it is only for after the user's OK)
 #        cx.sh findings <run-folder> <review run's name> <findings made> <findings confirmed>   (what a review was worth, kept in review-results.csv)
+#        cx.sh piece start <run-folder>   (a task begins: keeps the time and which Claude session works on it)
+#        cx.sh piece done <run-folder> <builder> <reviewer> <findings made|n/a> <confirmed|n/a> <repairs> <handed over: yes|no> [batch]   (one line in pieces.csv: who built and reviewed, time, and what both models used)
 #        cx.sh restart-check [hours]   (is a Codex run in progress, so that restarting the computer or Claude would cut it off? Starts nothing)
 #        cx.sh set budget|lead <mode>   (saves one mode in plans.md, for every project; only when the user chose it)
 #        cx.sh panel   (what the control panel shows, as lines of tab-separated values. Changes nothing)
@@ -46,7 +48,7 @@ under() { case "$(norm <<< "$1")" in "$(norm <<< "$2")"/*) return 0 ;; esac; ret
 # Apps started from the desktop often miss these folders, where the Codex installers put it.
 PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/AppData/Local/Programs/OpenAI/Codex/bin:$HOME/AppData/Roaming/npm"
 # A new Mac has a git command that only offers to install the real one, so run it.
-case "${1:-}" in plans|limits|resume|restart-check|findings|account|panel|set) ;; *)
+case "${1:-}" in plans|limits|resume|restart-check|findings|piece|account|panel|set) ;; *)
   git --version >/dev/null 2>&1 || die "Git is not installed, or its installation is not finished"
   codex=$(command -v codex.exe || command -v codex.cmd || command -v codex) || die "Codex is not installed" ;;
 esac
@@ -497,6 +499,8 @@ plans() {
   echo "cx: saved in $home/plans.md:"; cat "$home/plans.md"
 }
 if [ "${1:-}" = plans ]; then plans; exit 0; fi
+# The plugin version this script belongs to, so that tasks built with different versions can be compared.
+version=$(sed -n 's/.*"version"[^"]*"\([^"]*\)".*/\1/p' "$(dirname "$0")/../../.claude-plugin/plugin.json" 2>/dev/null | head -n 1); version=${version:-n/a}
 # What a review was worth: how many findings it made and how many held up when Claude checked them. One line per review
 # run in review-results.csv, with the effort and tokens runs-log.csv has for that run, so that reviews that never find
 # anything real can be seen and dropped.
@@ -513,6 +517,65 @@ if [ "${1:-}" = findings ]; then
   was=$(tr -d '\r' < "$home/runs-log.csv" 2>/dev/null | awk -F, -v t="$task" -v r="$fname" '$2 == t && $3 == r { e = $5; k = $19 } END { print (e == "" ? "n/a" : e) "," (k == "" ? "n/a" : k) }')
   echo "$(date -u +%Y-%m-%dT%H:%MZ),$task,$fname,${was:-n/a,n/a},$4,$5" >> "$res" || die "cannot write $res"
   echo "cx: recorded in $res: $fname made $4 findings, $5 confirmed"; exit 0
+fi
+# One line per finished task in pieces.csv, whoever built it: runs-log.csv knows only what Codex did. Claude's tokens are
+# added up from this session's own record on this computer (its subagents' too), from the start of the task to now. Only
+# the token counts are read. n/a means they couldn't be read, or another session started the task.
+if [ "${1:-}" = piece ]; then
+  how="usage: cx.sh piece start <run-folder>, or cx.sh piece done <run-folder> <builder> <reviewer> <findings made|n/a> <confirmed|n/a> <repairs> <handed over: yes|no> [batch]"
+  prun=$(cd "${3:-/none}" 2>/dev/null && here) || die "no such run folder: ${3:-}. $how"
+  under "$prun" "$home/runs" || under "$prun" "$homel/runs" || die "run folder must be under $home/runs: $prun"
+  mark="$prun/piece.txt"; me=${CLAUDE_CODE_SESSION_ID:-}; case "$me" in *[!A-Za-z0-9-]*) me= ;; esac
+  if [ "${2:-}" = start ]; then
+    [ $# -eq 3 ] || die "$how"
+    [ ! -e "$mark" ] || die "this task was already started: $mark"
+    printf 'start: %s\nsession: %s\n' "$now" "${me:-none}" > "$mark" || die "cannot write $mark"
+    echo "cx: started: $(basename "$prun")"; exit 0
+  fi
+  [ "${2:-}" = done ] && [ $# -ge 9 ] && [ $# -le 10 ] || die "$how"
+  case "$4" in claude|codex|both) ;; *) die "the builder must be claude, codex or both" ;; esac
+  case "$5" in claude|codex|both|none) ;; *) die "the reviewer must be claude, codex, both or none" ;; esac
+  case "$6,$7" in n/a,n/a) ;; ,*|*,|*[!0-9,]*) die "the findings must be two whole numbers, made then confirmed, or n/a twice" ;; *) [ "$7" -le "$6" ] || die "more findings confirmed ($7) than made ($6)" ;; esac
+  case "$8" in ''|*[!0-9]*) die "the repairs must be a whole number" ;; esac
+  case "$9" in yes|no) ;; *) die "handed over must be yes or no" ;; esac
+  batch=${10:-n/a}; case "$batch" in *[!A-Za-z0-9._/-]*) die "a batch name may only use letters, digits, dot, dash and underscore" ;; esac
+  begun=$(sed -n 's/^start: \([0-9][0-9]*\)$/\1/p' "$mark" 2>/dev/null); [ -n "$begun" ] || die "this task has no start: run cx.sh piece start $3 when a task begins"
+  ! grep -q '^end: ' "$mark" || die "this task is already in pieces.csv"
+  task=$(basename "$prun"); iso() { date -u -d "@$1" +%Y-%m-%dT%H:%MZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%MZ; }
+  cx=$(cat "$home/runs-log.csv" 2>/dev/null | tr -d '\r' | awk -F, -v t="$(tr ',' ' ' <<< "$task")" -v from="$(iso "$begun")" '
+    $2 == t && $1 >= from { n++; if ($4 == "fix") f++; m += $7; if ($19 ~ /^[0-9]+$/) k += $19; else gap = 1 } END { print n + 0 "," f + 0 "," m + 0 "," (gap ? "n/a" : k + 0) }')
+  # Claude's tokens: this session's own record and its subagents', messages from the start of the task to now, each once.
+  claude=n/a,n/a,n/a shared=n/a
+  if [ -n "$me" ] && grep -qx "session: $me" "$mark"; then
+    claude=$(perl -MJSON::PP -MTime::Local -e '
+      my ($dir, $id, $from) = @ARGV; my $js = JSON::PP->new->utf8; my %u;
+      my @top = glob(quotemeta($dir) . "/projects/*/$id.jsonl"); @top or do { print "n/a,n/a,n/a"; exit };
+      my @all = (@top, glob(quotemeta($dir) . "/projects/*/$id/subagents/*.jsonl"), glob(quotemeta($dir) . "/projects/*/$id/subagents/*/*.jsonl"));
+      for my $f (@all) {
+        next if (stat $f)[9] < $from; open(my $h, "<", $f) or do { print "n/a,n/a,n/a"; exit };
+        while (my $l = <$h>) {
+          next unless index($l, "\"output_tokens\"") >= 0 && index($l, "\"assistant\"") >= 0;
+          my $d = eval { $js->decode($l) }; next unless ref $d eq "HASH" && ($d->{type} // "") eq "assistant" && ref $d->{message} eq "HASH" && ref $d->{message}{usage} eq "HASH";
+          next unless ($d->{timestamp} // "") =~ /^(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)/ && timegm($6, $5, $4, $3, $2 - 1, $1) >= $from;
+          my $x = $d->{message}{usage}; $u{$d->{message}{id} // $d->{uuid} // $.} = [($x->{input_tokens} || 0) + ($x->{cache_creation_input_tokens} || 0), $x->{cache_read_input_tokens} || 0, $x->{output_tokens} || 0];
+        }
+      }
+      my @s = (0, 0, 0); for my $x (values %u) { $s[$_] += $x->[$_] for 0 .. 2 } print %u ? join(",", @s) : "n/a,n/a,n/a";
+    ' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "$me" "$begun" 2>/dev/null) || claude=
+    case "$claude" in *,*,*) ;; *) claude=n/a,n/a,n/a ;; esac
+    # Another task of the same session that ran in part of that time has its tokens in here too.
+    shared=no
+    while IFS= read -r other; do
+      [ "$other" != "$mark" ] || continue; e=$(sed -n 's/^end: //p' "$other")
+      [ -n "$e" ] && [ "$e" -le "$begun" ] || shared=yes
+    done < <(find "$home/runs" -maxdepth 2 -name piece.txt -exec grep -lx "session: $me" {} +)
+  fi
+  pcs="$home/pieces.csv"
+  [ -s "$pcs" ] || echo "date,task,batch,start,minutes,budget,lead,builder,reviewer,found,confirmed,repairs,handed_over,codex_runs,codex_fixes,codex_minutes,codex_tokens,claude,claude_new_in,claude_cached_in,claude_out,claude_shared,version" > "$pcs" || die "cannot write $pcs"
+  low() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
+  echo "$(iso "$now"),$(low "$task"),$batch,$(iso "$begun"),$(( (now - begun + 30) / 60 )),$(low "${CX_BUDGET:-$(plan budget)}"),$(low "${CX_LEAD:-$(plan lead)}"),$4,$5,$6,$7,$8,$9,$cx,$(low "${CX_CLAUDE:-n/a}"),$claude,$shared,$version" >> "$pcs" || die "cannot write $pcs"
+  echo "end: $now" >> "$mark"
+  echo "cx: recorded in $pcs: $(tail -n 1 "$pcs")"; exit 0
 fi
 if [ "${1:-}" = resume ]; then
   [ -e "$stopfile" ] || { echo "cx: Codex was not stopped"; exit 0; }
@@ -847,8 +910,6 @@ log_run() {  # log_run <name in the log>
     echo "cx: could not write $log" >&2
 }
 model=${CX_MODEL:-gpt-6.3-astra}
-# The plugin version this script belongs to, so that tasks built with different versions can be compared.
-version=$(sed -n 's/.*"version"[^"]*"\([^"]*\)".*/\1/p' "$(dirname "$0")/../../.claude-plugin/plugin.json" 2>/dev/null | head -n 1); version=${version:-n/a}
 answers=n/a
 # launch <session to resume, or nothing> <file with what Codex is told> <seconds>: one Codex process, and what came of it.
 launch() {
