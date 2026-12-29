@@ -2,6 +2,11 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.17.0 (2026-12-29)
+
+- **A build brief can name the files it may change.** With one line such as `May change: README.md, src/`, the script compares the worktree before and after the build and names every other file that was added, changed or deleted. It only tells: nothing is undone and the run's exit code stays the same. A line it can't use (empty, more than one, a full path, a path with `..`) stops the run before Codex starts. Briefs without the line work as before.
+- The line has to start with exactly `May change:`. Files that Git ignores are compared too, so add folders that the build or its tests fill, such as `node_modules/`. In a large worktree the comparison takes time: 3,000 files took 20 seconds on a busy Windows computer. Changes made through a folder link are not seen.
+
 ## 1.16.0 (2026-12-29)
 
 - **Codex can use its week faster when Claude is the one running out.** A new optional line in `plans.md`, `codex_run_to: 70`, lets Codex run ahead of pace until that percentage of its week is used. From there the pace rule applies again, and the stops at 85% and 100% are unchanged. Before, Codex stopped building or planning as soon as it was 10 points ahead of the clock, which moved work to Claude even when Claude's plan was the one under pressure.
