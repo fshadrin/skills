@@ -27,13 +27,13 @@ You may ask the user one round of short questions first.
 ## 2. Build
 
 1. `job.ps1 begin <name>`. It prints the work folder and where the brief goes. One job per chat.
-2. Read `AGENTS.md` in the work folder. Write the brief: the goal, what must hold as numbered points, what must not change, the user's own words, and the exact commands of the checks. Someone who knows nothing of this chat must be able to judge the result by it. Write it before you build. Later, change it only if the user changes the job.
+2. Read `AGENTS.md` in the work folder. Write the brief: the goal, what must hold as numbered points, what must not change, the user's own words, and the exact commands of the checks, the quick ones apart from the slow ones (more than about 4 minutes). Someone who knows nothing of this chat must be able to judge the result by it. Write it before you build. Later, change it only if the user changes the job.
 3. Build only in the work folder. Write tests with it. Leave commits to the script; don't push, tag or release.
-4. Run the checks yourself until they pass. Then hold each point of the brief against the diff.
+4. Run the checks yourself until they pass, the slow ones once at the end and one after the other. Write the results of the slow ones into the brief: Claude doesn't repeat them. Then hold each point of the brief against the diff.
 
 ## 3. Claude's check
 
-1. `job.ps1 check <name>`. It takes up to 30 minutes. Wait for it to end; don't start it twice, and don't work in the folder meanwhile.
+1. `job.ps1 check <name>`. It takes up to 20 minutes. Wait for it to end; don't start it twice, and don't work in the folder meanwhile.
 2. No faults and checks passed: go to 4.
 3. Faults: look at each one yourself. Repair the real ones in one round, each with a test that fails without the repair. Write `<name>-answers.md` beside the brief: for each fault what you did, or why it is wrong, with proof. Then `job.ps1 check <name>` again. That is the last one.
 

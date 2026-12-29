@@ -16,7 +16,8 @@ cat > "$t/home/.local/bin/claude" <<'S'
 printf '%s\n' "$@" > "$STUB/args"; cat > "$STUB/ask"; pwd > "$STUB/pwd"; echo "key=${ANTHROPIC_API_KEY-none}" > "$STUB/env"; echo scribble > scribble.txt
 id=; p=; for a in "$@"; do case "$p" in --session-id|--resume) id=$a ;; esac; p=$a; done
 echo "{\"type\":\"assistant\",\"requestId\":\"r$RANDOM$RANDOM\",\"timestamp\":\"$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\",\"message\":{\"id\":\"m$RANDOM$RANDOM\",\"model\":\"claude-opus-5-6\",\"usage\":{\"input_tokens\":10,\"cache_creation_input_tokens\":20,\"cache_read_input_tokens\":300,\"output_tokens\":4}}}" >> "$HOME/.claude/projects/x/$id.jsonl"
-cat "$STUB/reply"; exit "$(cat "$STUB/rc" 2>/dev/null || echo 0)"
+[ ! -e "$STUB/slow" ] || { rm "$STUB/slow"; exit 124; }
+echo x >> "$STUB/calls"; cat "$STUB/reply"; exit "$(cat "$STUB/rc" 2>/dev/null || echo 0)"
 S
 chmod +x "$t/home/.local/bin/claude"
 # Git Bash splits PATH at the colon of D:/, so the pretend Claude needs its /d/ form; without it the real one would run.
@@ -71,6 +72,12 @@ echo F1 > "$t/jobs/three-answers.md"; echo e > "$t/jobs/three/c.txt"; reply "RES
 job "done" three; ok "an open fault blocks done" 'grep -q "not finished" "$t/out"'
 job stop three "too hard, sorry"; ok "stop is recorded" '[ "$(field 3)" = codex-start-stopped ] && [ "$(field 13)" = yes ]'
 job send three; ok "a stopped job is not sent" 'grep -q "only a finished job" "$t/out"'
+# Out of time: the same session is asked for what it has, and that alone can't finish a job when the checks didn't run.
+chat=chat-six; job begin six; echo G > "$t/jobs/six-brief.md"; echo c > "$t/jobs/six/c.txt"; touch "$t/slow"
+reply "RESULT found=0 checks=notrun"; job check six
+ok "time up asks for what there is" 'grep -q "time is up" "$t/out" && grep -q "Run nothing more" "$t/ask" && grep -q "^RESULT found=" "$t/ask" && grep -qx -- --resume "$t/args" && grep -q "checks=notrun" "$t/out"'
+job "done" six; ok "checks that did not run block done" 'grep -q "not finished" "$t/out"'
+rm -rf "$t/safe/home/runs/start-six"
 # Unreadable last line.
 chat=chat-four; job begin four; echo G > "$t/jobs/four-brief.md"; echo c > "$t/jobs/four/c.txt"
 reply "all good"; job check four; job "done" four; ok "an unreadable result blocks done" '[ "$(wc -l < "$t/shared/pieces.csv")" = 4 ]'
