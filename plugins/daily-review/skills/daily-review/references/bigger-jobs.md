@@ -6,14 +6,14 @@ An agent that only gets small jobs never shows what else it can do, and both the
 
 ## 1. Read little
 
-The project's current plan or status page, its rules, and its list of open work. Then the jobs AI could not finish (`stuck.md` in the folder `dr.sh status` names) and, where the project is set up, `dr.sh weekly`. If there is no plan, ask the user for the goal in one sentence.
+The project's current plan or status page, its rules, and its list of open work. On GitHub, also the open pull requests and the latest test runs: which failed, why, and how long they took. Then the jobs AI could not finish (`stuck.md` in the folder `dr.sh status` names) and, where the project is set up, `dr.sh weekly`. If there is no plan, ask the user for the goal in one sentence.
 
 ## 2. Ask the plan these questions
 
 Answer them for yourself, in full. Don't water the answers down to fit the current pace.
 
 1. Building is now about ten times cheaper, but the user's time to review, their users' attention and the way decisions are made are the same. How would you rewrite the plan? What could be tried that isn't on it?
-2. Divide each estimate by 30. What would have to be true to hit that? Sort every answer:
+2. Divide each estimate by 30. With no estimates, take the slowest or most repeated step and how long it takes now. What would have to be true to hit that? Sort every answer:
    - **A real limit:** takes its time however fast the work goes (an outside approval, a waiting period, the user's own eye). Start it now, beside the work.
    - **An old habit:** a step that is there because building used to be slow. Question it. A step the user or the project's rules ask for is not a habit: name it, and leave the choice to the user.
    - **A missing check:** nothing could show whether the result is right. Build this first.
@@ -23,12 +23,13 @@ Answer them for yourself, in full. Don't water the answers down to fit the curre
 
 ## 3. Choose one job
 
-One, the most useful that the checks can carry. The records limit it: if fixes, or the times the user corrected Claude, went up lately, or a job like it is on the list of unfinished ones for `no-check`, the job to propose is the missing check.
+One, the most useful that the checks can carry. The records limit it: if fixes, or the times the user corrected Claude, went up in the last two weeks against the two before, if a failed test run often means no real fault, or a job like it is on the list of unfinished ones for `no-check`, the job to propose is the missing check.
 
 - **The goal is big, its pieces are small.** Each piece can be built, checked and opened by itself. Many requirements in one build go with many repairs.
 - **Done is written first,** as checks that pass or fail, and not by the one who builds. Then ask the builder: "What do you lack to check your own work?" and supply that before the build.
 - **Looks, sound, words and play have no such check.** Make a few quick, different sketches first. What the user picks becomes the target to build to.
 - **Money, private data, accounts, publishing and deleting** keep every approval they have today.
+- A job that is already under way may be the one. Say what is done, and propose the part that is left.
 - Everything that is kept has to be looked after. Say what the job adds to that.
 
 ### If the result is a number (speed, size, cost, share of errors found)
