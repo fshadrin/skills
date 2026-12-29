@@ -1,6 +1,6 @@
 ---
 name: daily-review
-description: Use to review a project once a day and improve it - when the user asks for a daily review, a retrospective, "what did we learn", "improve this project", a weekly roll-up, or which tools and plugins go unused; when a scheduled task runs the review; when the user says yes or no to a proposed change; and, in a project where daily-review is set up, when the user corrects your approach, you find the working way after a dead end, or a decision is made, so that it gets recorded. Works in any folder, with or without Git, for code and for other work.
+description: Use to review a project once a day and improve it - when the user asks for a daily review, a retrospective, "what did we learn", "improve this project", a weekly roll-up, which tools and plugins go unused, or what bigger thing the project could take on; when a scheduled task runs the review; when the user says yes or no to a proposed change; and, in a project where daily-review is set up, when the user corrects your approach, you find the working way after a dead end, or a decision is made, so that it gets recorded. Works in any folder, with or without Git, for code and for other work.
 ---
 
 # Daily review
@@ -34,6 +34,7 @@ Run the steps in order. Keep it short: read the collected facts, and open a file
 2. **Check open changes first.** For each applied change that is not yet proven, look for the evidence its `change.md` names. Proven: `dr.sh close <id> done "<evidence>"`. Given up, or older than 7 days with no proof: `dr.sh close <id> dropped "<why>"`. If one is not in effect, that is today's first lesson.
 3. **Ask four questions against the facts.** What was meant to happen? What happened? Why the difference? What should change?
 4. **Keep at most three lessons.** Record each with `dr.sh lesson "<rule, and why>"`. Prefer a lesson that came up before (the facts list earlier lessons).
+   **Look for a job that AI did not finish**: given up, cut down, taken over after repairs that failed, or stopped by the user. Keep it with `dr.sh stuck` and the likeliest reason: `unclear` (the request left something open), `no-check` (nothing could show whether it was right), or `model` (clear, checkable, and it still failed). Choose `model` only when the first two are ruled out, and add the id of the model that tried it, if the facts or that session's record show it; never guess it. When the facts say that the model has changed since, or the missing check now exists, name one such job in the report as worth another try, with the clearer request or the new check. The user decides, because a try costs usage.
 5. **Choose one change** and decide its kind with the ladder below. Keep each lesson that deserves a change but did not get today's with `dr.sh idea "<text>"`. On a day with no new lesson, take the change from the ideas list, or from what was proven in another project when it applies here, and take the idea off with `dr.sh idea drop <number>`. If nothing is worth a change, propose none.
 6. **Stage it.** `dr.sh propose <kind> "<title>" <file>...`, then fill in the staged `change.md` (why, what changes, how we will know it is in effect) and edit the staged copies of the files. Check it with `dr.sh diff <id>`.
 7. **Record and report.** `dr.sh record <lessons kept> <id or none>`. Then report to the user in under 100 words: what happened in one sentence, the lessons, the proposed change with its id, and one question: approve or reject. A day with no activity gets one line and no change.
@@ -86,7 +87,11 @@ These one-line records are what the next review learns from.
 
 ## The weekly roll-up
 
-`dr.sh weekly` gives the numbers for the last seven days, with a comparison against the seven days before: the share of fixes among commits, failed CI runs, failed tool calls, and how often the user had to stop or correct Claude. Say plainly whether the project is getting better by these numbers, and do not explain away a number that got worse. Add, in under 150 words: whether more changes were closed than created, the lessons that repeated, rules that a check now makes unnecessary, and anything applied but still not proven. If the same lesson keeps repeating without a change that sticks, say so plainly.
+`dr.sh weekly` gives the numbers for the last seven days, with a comparison against the seven days before: the share of fixes among commits, failed CI runs, failed tool calls, and how often the user had to stop or correct Claude. Say plainly whether the project is getting better by these numbers, and do not explain away a number that got worse. Add, in under 150 words: whether more changes were closed than created, the lessons that repeated, rules that a check now makes unnecessary, and anything applied but still not proven. When fixes, or the times the user had to correct Claude, went up, say that the checks need work before the jobs get bigger. If the same lesson keeps repeating without a change that sticks, say so plainly.
+
+## Bigger jobs
+
+When the user asks what bigger thing the project could take on, or runs `/daily-review:bigger`, read `references/bigger-jobs.md` and follow it. It is not part of the daily review and is never run unasked.
 
 ## Unused tools
 

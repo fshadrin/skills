@@ -31,7 +31,7 @@ if (opendir my $top, $dir) {
     push @records, map { "$dir/$sub/$_" } grep { /\.jsonl$/ } readdir $d;
   }
 }
-my (%sess, %call, %fails, %last, @fix); my ($calls, $errors, $stops, $refused, $typed, $files) = (0) x 6;
+my (%sess, %call, %fails, %last, %model, @fix); my ($calls, $errors, $stops, $refused, $typed, $files) = (0) x 6;
 for my $f (sort @records) {
   next if ((stat $f)[9] // 0) < $cut;   # a record last written to before the period holds nothing new
   open my $h, '<', $f or next; $files++; my $stopped = 0;
@@ -53,6 +53,7 @@ for my $f (sort @records) {
     next unless ref $e eq 'HASH' && mine($e->{cwd}) && ($e->{timestamp} // '') ge $since && !$e->{isSidechain};
     my $c = $e->{message}{content}; $sess{$e->{sessionId} // $f} = 1;
     if ($e->{type} eq 'assistant') {
+      my $m = $e->{message}{model} // ''; $model{$m}{$e->{sessionId} // $f} = 1 if $m =~ /^claude-/;
       for my $b (grep { ref $_ eq 'HASH' && ($_->{type} // '') eq 'tool_use' } ref $c ? @$c : ()) {
         $calls++; my $in = $b->{input} // {}; my $what = $b->{name} // 'tool';
         if (defined $in->{command}) { my @w = split ' ', $in->{command}; $what .= ' `' . line(join(' ', grep { defined } @w[0, 1]), 40) . '`' }
@@ -90,6 +91,7 @@ my $n = keys %sess;
 if (!$n) { print "No session of this project in the period ($files record files looked at).\n" }
 else {
   printf "Sessions: %d. Messages typed by the user: %d. Tool calls: %d, failed: %d. Interrupted by the user: %d. Actions the user refused: %d.\n", $n, $typed, $calls, $errors, $stops, $refused;
+  print "Claude models used: ", join(', ', map { "$_ (" . keys(%{$model{$_}}) . " sessions)" } sort keys %model), ".\n" if %model;
   my @rep = grep { $fails{$_} > 1 } sort { $fails{$b} <=> $fails{$a} || $a cmp $b } keys %fails;
   if (@rep) { print "Failed more than once:\n"; printf "- %s: %d times. Last error: %s\n", $_, $fails{$_}, $last{$_} for @rep[0 .. ($#rep > 5 ? 5 : $#rep)] }
   if (@fix) { print "What the user said after stopping or correcting Claude:\n"; print "- $_\n" for @fix[0 .. ($#fix > 5 ? 5 : $#fix)] }

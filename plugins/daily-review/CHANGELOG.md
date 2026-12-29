@@ -2,6 +2,12 @@
 
 What changed in each version of daily-review, newest first. Dates are the day the version reached `main` (UTC).
 
+## 0.3.0 (2026-12-29)
+
+- New: `/daily-review:bigger` reads the project's plan and proposes one bigger job, with what really stands in its way and the checks to build first. It follows Addy Osmani's article "Your Ambition is your Agent's Bottleneck": divide each estimate by 30, then sort what stops you into real limits, old habits and missing checks. The big job is still built in small pieces, and nothing starts without the user's yes.
+- New: `dr.sh stuck` keeps the jobs that AI could not finish, with the reason: an unclear request, no way to check the work, or the model. The daily review fills the list from the records, and says when a newer Claude model makes a job worth another try.
+- The weekly roll-up says when the checks need work before the jobs get bigger.
+
 ## 0.2.0 (2026-12-29)
 
 - New: `/daily-review:tools` (`dr.sh tools`) lists the connectors, plugins and skills that were offered to Claude and never used, with an estimate of what each adds to the start of every chat. It counts from Claude Code's own session records, for all projects on the computer, without AI. The rule is borrowed from Microsoft's TokenEconomizer: never used, although offered in at least 5 chats, or in 2 chats with 10 messages between them.
