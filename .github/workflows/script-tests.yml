@@ -39,9 +39,6 @@ jobs:
         working-directory: .
         run: echo started=yes >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
-      - name: Temporary, a planted Mac failure
-        if: runner.os == 'macOS'
-        run: exit 1
       - name: Versions
         run: uname -a; git --version; /bin/bash --version | head -1
       - name: The control panel finds Git Bash and reads the script's answer (Windows)
