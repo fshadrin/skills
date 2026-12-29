@@ -4,7 +4,7 @@
 # Run by .github/workflows/release.yml on main. RELEASE_DRY_RUN=1 only prints what it would do.
 set -eu
 cd "$(dirname "$0")/../.."
-sha=${GITHUB_SHA:-$(git rev-parse HEAD)}; made=0
+sha=$(git rev-parse HEAD); made=0  # the checked-out commit: after a test run, GITHUB_SHA is the newest one on main
 for manifest in plugins/*/.claude-plugin/plugin.json; do
   [ -f "$manifest" ] || continue
   p=${manifest%/.claude-plugin/plugin.json}; name=${p#plugins/}

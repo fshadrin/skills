@@ -1,18 +1,27 @@
 name: release
-# When a plugin's version changes on main, tag it and publish a release with that version's change notes.
+# When the tests of a commit on main have passed, tag and release every version that has no tag yet, with its change notes.
+# The Mac test is not waited for (mac-test.yml).
 on:
-  push:
+  workflow_run:
+    workflows: [test]
+    types: [completed]
     branches: [main]
-    paths: ['plugins/*/.claude-plugin/plugin.json']
   workflow_dispatch:
 permissions:
   contents: write
 concurrency: release
 jobs:
   release:
+    # Only a push to this repository's own main: a fork's branch can be called main too.
+    if: >-
+      github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
+      # The commit that was tested, not the newest one.
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - name: Tag and release the versions that have no tag yet
         env:
           GH_TOKEN: ${{ github.token }}

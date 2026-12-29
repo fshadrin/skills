@@ -1,0 +1,35 @@
+name: Mac test
+# Apart from test.yml, so that a missing Mac holds nothing up. The job "Mac result" gives the answer: it is red only when
+# a test on a Mac really failed. When GitHub had no Mac free, it says NOT TESTED and stays green.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac:
+    uses: ./.github/workflows/script-tests.yml
+    with:
+      include: '[{ "os": "macos-15", "codex": "unix" }]'
+      may-lack: true
+  result:
+    name: Mac result
+    needs: mac
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Passed, failed or not tested
+        env:
+          STARTED: ${{ needs.mac.outputs.started }}
+          PASSED: ${{ needs.mac.outputs.passed }}
+        run: |
+          if [ "$PASSED" = yes ]; then echo "The tests passed on a Mac." | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ "$STARTED" = yes ]; then
+            echo "::error title=The Mac test FAILED::A test failed on a Mac. See the job above."
+            echo "The Mac test FAILED." >> "$GITHUB_STEP_SUMMARY"; exit 1
+          else
+            echo "::warning title=NOT TESTED on a Mac::GitHub had no Mac free. Run this workflow again later."
+            echo "NOT TESTED on a Mac: GitHub had none free." >> "$GITHUB_STEP_SUMMARY"
+          fi
