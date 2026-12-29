@@ -68,6 +68,24 @@ t ok "an idea" "idea kept" bash "$DR" idea "Check the lock file in CI"
 t ok "collect lists the idea" "1. $(date -u +%Y-%m-%d) Check the lock file in CI" bash "$DR" collect
 t no "an idea number that is not there" "no idea number 2" bash "$DR" idea drop 2
 t ok "take the idea off" "taken off" bash "$DR" idea drop 1
+# Jobs AI could not finish: kept with the reason and the model, and marked once the model has changed.
+sm() { printf '{"type":"assistant","message":{"model":"%s"}}\n' "$1" > "$S/model.jsonl"; touch "$S/model.jsonl"; for o in "$S"/[!m]*.jsonl "$HOME"/.claude/projects/other/*.jsonl; do touch -t "$(date +%Y%m%d)0000" "$o"; done; }
+n=$((n + 1)); ! grep -q "could not finish" <<< "$(bash "$DR" collect)" || { echo "FAIL: an empty list of unfinished jobs is shown"; fail=1; }
+t no "an unfinished job without a reason" "usage: dr.sh stuck" bash "$DR" stuck "Draw the map"
+t no "an unfinished job with a wrong reason" "usage: dr.sh stuck" bash "$DR" stuck "Draw the map" hard "x"
+t no "an unfinished job without what failed" "usage: dr.sh stuck" bash "$DR" stuck "Draw the map" model
+rm -f "$R/stuck.md"; t no "taking off a job when there is no list yet" "no unfinished job number 1" bash "$DR" stuck drop 1
+sm claude-old-1; t ok "an unfinished job, for the model" "kept, to try again" bash "$DR" stuck "Draw the map" model "roads cross the river; compare with the plan"
+t ok "an unfinished job, for the check" "kept, to try again" bash "$DR" stuck "Make it feel fast" no-check "nobody could say when it was right"
+out=$(bash "$DR" collect); today=$(date -u +%Y-%m-%d)
+for want in "1. $today [model, claude-old-1] Draw the map. What failed: roads cross the river; compare with the plan" "2. $today [no-check, claude-old-1] Make it feel fast." "Newest model used on this computer: claude-old-1."; do
+  n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $out"; fail=1; }; done
+n=$((n + 1)); ! grep -q "MODEL HAS CHANGED" <<< "$out" || { echo "FAIL: a job is marked although the model is the same"; fail=1; }
+sm claude-new-2; out=$(bash "$DR" collect); is "only the job that failed for the model is marked" "$(grep "MODEL HAS CHANGED" <<< "$out" | cut -c1-2)" "1."
+t no "a job number that is not there" "no unfinished job number 3" bash "$DR" stuck drop 3
+t ok "take the first job off" "taken off" bash "$DR" stuck drop 1
+is "the other job stays" "$(grep -c "Make it feel fast" "$R/stuck.md") $(grep -c . "$R/stuck.md")" "1 1"
+rm "$S/model.jsonl"
 t no "a wrong kind" "kind must be one of" bash "$DR" propose magic "x"
 t no "a folder as target" "is a folder" bash "$DR" propose rule "x" .
 t ok "stage a change" "staged" bash "$DR" propose rule "Run the tests, before pushing" RULES.md docs/new.md "$T/outside settings.json"

@@ -7,6 +7,9 @@
 #        dr.sh decision "<what>" "<why>"             record a decision when it is made
 #        dr.sh lesson "<text>"                       keep a lesson of today's review
 #        dr.sh idea "<text>" | idea drop <number>    keep a lesson that got no change today for a later day, or take one off
+#        dr.sh stuck "<job>" unclear|no-check|model "<what failed, and what would show it is right>"
+#                                                    keep a job that AI could not finish, to try again later
+#        dr.sh stuck drop <number>                   take a job off that list, once it is done or no longer wanted
 #        dr.sh propose <kind> "<title>" [file...]    stage one change (kind: check, default, skill, rule, other)
 #        dr.sh pending                               list the changes that wait for the user
 #        dr.sh diff <id>                             show a staged change
@@ -48,6 +51,10 @@ plugins() { # the installed plugins, one a line: name, tab, folder, tab, on or o
   limit 30 claude plugin list --json 2>/dev/null | tr -d '\r' | perl -0777 -MJSON::PP -e '
     my $all = eval { decode_json(scalar <STDIN>) }; exit unless ref $all eq "ARRAY";
     for my $p (@$all) { next unless $p->{id}; my ($n) = split /\@/, $p->{id}; print "$n\t", $p->{installPath} // "", "\t", ($p->{enabled} ? "on" : "off"), "\n" }' 2>/dev/null
+}
+newest_model() { # the Claude model of the newest chat on this computer, or nothing
+  local f; f=$(find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" -maxdepth 2 -name '*.jsonl' -mtime -7 -exec ls -t {} + 2>/dev/null | head -1)
+  [ -z "$f" ] || tail -c 3000000 "$f" | grep -oE '"model":"claude-[^"]*"' | tail -1 | cut -d'"' -f4
 }
 setup_done() { [ -f "$D/project-root" ]; }
 need_setup() {
@@ -91,7 +98,7 @@ init)
   mkdir -p "$D/facts" "$D/pending" "$D/open" "$D/closed" "$D/rejected" || die "cannot create $D"
   printf '%s\n' "$root" > "$D/project-root"
   echo "date,event,id,kind,title" > "$D/history.csv"
-  : > "$D/lessons.md"; : > "$D/notes.md"; : > "$D/decisions.md"; : > "$D/ideas.md"
+  : > "$D/lessons.md"; : > "$D/notes.md"; : > "$D/decisions.md"; : > "$D/ideas.md"; : > "$D/stuck.md"
   echo "daily-review: set up for '$project' in $D"
   echo "Project folder: $root ($([ $isgit = 1 ] && echo "Git repository${repo#"$root"}" || echo "no Git, so facts come from changed files"))"
   ;;
@@ -121,6 +128,22 @@ idea)
   else echo "$today $(text "$1")" >> "$D/ideas.md" || die "cannot write $D/ideas.md"; echo "daily-review: idea kept for a later day"; fi
   ;;
 
+stuck)  # one line a job: date [reason, model] job. What failed: text
+  usage='usage: dr.sh stuck "<job>" unclear|no-check|model "<what failed, and what would show it is right>"  or  dr.sh stuck drop <number>'
+  need_setup; [ -n "${1:-}" ] && [ -n "${2:-}" ] || die "$usage"
+  if [ "$1" = drop ]; then
+    case "$2" in *[!0-9]*) die "$usage" ;; esac
+    [ "$2" -ge 1 ] && [ "$2" -le "$(grep -c . "$D/stuck.md" 2>/dev/null)" ] || die "there is no unfinished job number $2"
+    sed "${2}d" "$D/stuck.md" > "$D/stuck.tmp" && mv "$D/stuck.tmp" "$D/stuck.md" || die "cannot write $D/stuck.md"
+    echo "daily-review: unfinished job $2 taken off the list"
+  else
+    case "$2" in unclear|no-check|model) ;; *) die "$usage" ;; esac
+    [ -n "${3:-}" ] || die "$usage"
+    m=$(newest_model); echo "$today [$2, ${m:-model unknown}] $(text "$1"). What failed: $(text "$3")" >> "$D/stuck.md" || die "cannot write $D/stuck.md"
+    echo "daily-review: unfinished job kept, to try again later"
+  fi
+  ;;
+
 decision)
   need_setup; [ -n "${1:-}" ] && [ -n "${2:-}" ] || die "say what was decided and why: dr.sh decision \"<what>\" \"<why>\""
   echo "$today $(text "$1"). Why: $(text "$2")" >> "$D/decisions.md" || die "cannot write $D/decisions.md"
@@ -146,6 +169,11 @@ collect)
 
     echo; echo "## Ideas kept from earlier days (a quiet day takes its change from here; number for: dr.sh idea drop)"
     awk '{ print NR ". " $0 }' "$D/ideas.md" 2>/dev/null | head -15 | grep . || echo "- none"
+    if [ -s "$D/stuck.md" ]; then
+      echo; echo "## Jobs AI could not finish (number for: dr.sh stuck drop)"
+      m=$(newest_model); [ -z "$m" ] || echo "Newest model used on this computer: $m."
+      awk -v m="$m" '{ new = ""; if (m != "" && $2 == "[model," && $3 != m "]" && $3 != "model") new = "  THE MODEL HAS CHANGED SINCE"; print NR ". " $0 new }' "$D/stuck.md" | head -15
+    fi
     echo; echo "## Proven in other projects on this computer (does one apply here too?)"
     grep -v "^[0-9-]* $project: " "$home/_shared/proven.md" 2>/dev/null | tail -15 | sed 's/^/- /' | grep . || echo "- none"
 
@@ -461,5 +489,5 @@ tools)  # for the whole computer, so it needs no project that is set up. It only
   cat "$out"; echo; echo "Saved: $out. Nothing was switched off."
   ;;
 
-*) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$cmd" ] || [ "$cmd" = help ] || exit 2 ;;
+*) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$cmd" ] || [ "$cmd" = help ] || exit 2 ;;
 esac
