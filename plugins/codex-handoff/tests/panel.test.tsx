@@ -132,6 +132,8 @@ test('a mode for this chat reaches Claude once, with the next message, and chang
   await open($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await $.ui.press(press('budget-Best value'))
+  await $.ui.press(press('budget-Two lanes'))
+  expect((await ui.find({ key: 'budget-Two lanes' }))?.text).toBe('✓ Two lanes')
   await $.ui.press(press('budget-Max quality'))
   expect((await ui.find({ key: 'budget-Max quality' }))?.text).toBe('✓ Max quality')
   await say($, '/help', 'help')

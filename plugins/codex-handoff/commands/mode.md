@@ -1,5 +1,5 @@
 ---
-description: Show or switch the budget mode and the lead mode (Codex-first, Claude-first, Best value, Max quality; Auto, Supervisor, Planner, Lead)
+description: Show or switch the budget mode and the lead mode (Codex-first, Claude-first, Best value, Two lanes, Max quality; Auto, Supervisor, Planner, Lead)
 argument-hint: "[mode] [for this conversation | always | everywhere]"
 ---
 
