@@ -213,12 +213,12 @@ offer() { # offer <session> <deferred tool names> <skills>: the lists Claude Cod
 }
 typed() { for k in $(seq 1 "$2"); do row user "$1" '"message":{"role":"user","content":"please do it"}'; done; }
 used() { row assistant "$1" '"message":{"role":"assistant","content":[{"type":"tool_use","id":"'"$2"'","name":"'"$3"'","input":'"$4"'}],"usage":{"input_tokens":2,"cache_creation_input_tokens":1000,"cache_read_input_tokens":500}}'; }
-D1='"mcp__claude_ai_Mail__send","mcp__claude_ai_Mail__read","mcp__0a1b2c3d-1111-2222-3333-444455556666__draw","mcp__plugin_legal_box__get","mcp__shared__go"'
-K1="legal:brief drawing:sketch typed:run bare:only helper:x flow:y hooked:z built-in mine rare:one"
+D1='"mcp__claude_ai_Mail__send","mcp__claude_ai_Mail__read","mcp__0a1b2c3d-1111-2222-3333-444455556666__draw","mcp__plugin_legal_box__get","mcp__shared__go","mcp__claude_ai_Blocked_One__go","mcp__ccd_window__go","mcp__claude_ai_Twin__a","mcp__claude_ai_Twin__b","mcp__claude_ai_Twin__c","mcp__99999999-1111-2222-3333-444455556666__a","mcp__99999999-1111-2222-3333-444455556666__b","mcp__99999999-1111-2222-3333-444455556666__c"'
+K1="legal:brief drawing:sketch typed:run bare:only helper:x flow:y hooked:z built-in mine rare:one off:one removed:one anthropic-skills:pdf"
 where=$(native "$T/app"); mkdir -p "$CLAUDE_CONFIG_DIR/skills/mine"; echo x > "$CLAUDE_CONFIG_DIR/skills/mine/SKILL.md"
 for i in 1 2 3; do day=0$i; { offer "a$i" "$D1" "$K1 gone:away"; typed "a$i" 4; } > "$P/app/a$i.jsonl"; done
 day=04; { offer a4 "$D1" "$K1"; typed a4 1
-  used a4 u1 mcp__shared__go '{}'; used a4 u2 Skill '{"skill":"only"}'; used a4 u3 Workflow '{"name":"flow:y"}'
+  used a4 u1 mcp__shared__go '{}'; used a4 u7 mcp__99999999-1111-2222-3333-444455556666__a '{}'; used a4 u2 Skill '{"skill":"only"}'; used a4 u3 Workflow '{"name":"flow:y"}'
   row user a4 '"message":{"role":"user","content":"<command-name>/typed:run</command-name>"}'
   used a4 u4 Bash '{"command":"echo \"name\":\"mcp__big__do\" legal:brief"}'
   used a4 u5 Bash '{"command":"cat /c/x/plugins/cache/shop/legal/1.0/skills/brief/SKILL.md"}'; } > "$P/app/a4.jsonl"
@@ -235,7 +235,8 @@ list='['; for x in hooked silent legal drawing typed bare helper flow rare fresh
     \"enabled\": true,
     \"installPath\": \"$(native "$T/inst")/$x\"
   },"; done
-printf '%s\n]\n' "${list%,}" > "$T/plugins.json"
+printf '%s\n' "$list" '{"id":"off@shop","enabled":false,"installPath":"/x"}]' > "$T/plugins.json"
+echo '{"deniedMcpServers":[{"serverName":"claude.ai Blocked One"}]}' > "$CLAUDE_CONFIG_DIR/settings.json"
 printf '#!/bin/sh\ncase "$*" in "plugin list --json") cat "%s" ;; *) exit 1 ;; esac\n' "$T/plugins.json" > "$T/bin/claude"
 cd "$T/plain"; out=$(bash "$DR" tools 2>&1)
 part() { awk -v h="## $1" 'index($0, h) == 1 { on = 1; next } /^## / { on = 0 } on' <<< "$out"; }
@@ -243,19 +244,21 @@ has() { n=$((n + 1)); grep -qF -- "$2" <<< "$(part "$1")" || { echo "FAIL: tools
 hasnt() { n=$((n + 1)); ! grep -qF -- "$2" <<< "$(part "$1")" || { echo "FAIL: tools, '$1' shows '$2' -> $out"; fail=1; }; }
 C="Never used"
 has "$C" "connector big: offered in 17 chats, last on 2026-01-20, about 1,0"; has "$C" "connector only_alpha: offered in 3 chats"; has "$C" "connector only_beta: offered in 3 chats"; has "Too new to judge" "connector once"
-has "$C" "connector claude_ai_Mail: offered in 17 chats, last on 2026-01-20, about 1"
+has "$C" "connector Mail: offered in 17 chats, last on 2026-01-20, about 1"
 has "$C" "connector 0a1b2c3d-1111-2222-3333-444455556666: offered in 4 chats"
 has "$C" "plugin legal: offered in 4 chats"; has "$C" "Its files were opened directly in 1 chat"
 has "$C" "plugin rare: offered in 16 chats"
 has "$C" "Named in the instructions of: app"
 has "$C" "plugin hooked: offered in 4 chats"; has "$C" "It also works through hooks"
 has "$C" "skill mine: offered in 4 chats"
-for x in shared typed bare helper flow gone built-in fresh silent; do hasnt "$C" " $x"; done
+for x in "connector shared" "plugin typed" "plugin bare" "plugin helper" "plugin flow" "plugin gone" built-in fresh "plugin silent" "plugin off" "plugin removed" Blocked Twin 99999999 "connector ccd_window" "plugin anthropic-skills"; do hasnt "$C" "$x"; done
 has "Used, but not in every project" "connector shared: not used in site (5 chats)"
 has "Too new to judge" "plugin fresh"; has "Too new to judge" "connector fresh"
 has "In use" "connector shared: 1 time, last on 2026-01-04"   # a copied chat repeats the same call: it is counted once
 has "In use" "plugin typed: 1 time"; has "In use" "plugin helper: 1 time"; has "In use" "plugin flow: 1 time"; has "In use" "plugin bare: 1 time"
-has "Cannot be judged" "silent"
+has "Cannot be judged" "silent"; has "In use" "connector Twin: 1 time"   # the desktop app writes an id where the terminal writes a name
+has "Parts of the Claude app" "ccd_window"; has "Parts of the Claude app" "anthropic-skills"
+for x in "plugin off" "plugin removed" "connector Blocked One"; do has "Already off" "$x"; done
 has "Size of a new chat" "app: 1,502 tokens"
 n=$((n + 1)); [ -s "$H/_shared/tools-$(date -u +%Y-%m-%d).md" ] || { echo "FAIL: the report on tools was not saved"; fail=1; }
 is "the report writes nothing where it runs" "$(ls "$T/plain")" "$(ls "$T/plain" | grep -v tools)"

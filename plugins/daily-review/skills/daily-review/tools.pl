@@ -2,13 +2,14 @@
 # Counts from Claude Code's own session records which connectors, plugins and skills were offered to Claude and which
 # were used, and lists what falls under the rule for unused tools. Reads only; it never switches anything off.
 # Prints names, counts, dates and project names, never chat text. Run by dr.sh tools:
-#   perl tools.pl <projects folder> <Claude's settings folder> <installed plugins, one a line: name TAB folder>
+#   perl tools.pl <projects folder> <Claude's settings folder> <installed plugins, one a line: name TAB folder TAB on or off>
 #                 <projects, one a line: name TAB folder> <connector names, one a line: id and name>
+#                 <folder of the administrator's settings>
 # The rule is the one of Microsoft's TokenEconomizer: never used, although it was offered in 5 chats, or in 2 chats
 # with 10 messages between them.
 use strict; use warnings;
 eval { require JSON::PP; 1 } or do { print "Not read: this Perl has no JSON::PP module.\n"; exit 0 };
-my ($dir, $config, $plugins, $projects, $names) = @ARGV;
+my ($dir, $config, $plugins, $projects, $names, $managed) = @ARGV;
 sub norm { my $p = lc shift; $p =~ s{\\}{/}g; $p =~ s{^([a-z]):/}{/$1/}; $p =~ s{/+$}{}; $p }
 sub rows { my $f = shift; open my $h, '<', $f or return; my @r = <$h>; s/[\r\n]+$// for @r; grep { /\S/ } @r }
 sub plain { my $s = shift; $s =~ s/[^A-Za-z0-9_-]/_/g; $s }
@@ -16,7 +17,16 @@ sub num { my $n = reverse shift; $n =~ s/(\d{3})(?=\d)/$1,/g; scalar reverse $n 
 sub count { my ($n, $w) = @_; num($n) . " $w" . ($n == 1 ? '' : 's') }
 
 my (%folder, %known, %root, %called);
-for (rows($plugins)) { my ($n, $p) = split /\t/; $folder{$n} = $p; $known{$n} = 1 }
+my (%on, %off);   # one plugin can be installed twice, from two catalogs: one of them switched on is enough
+for (rows($plugins)) { my ($n, $p, $s) = split /\t/; $known{$n} = 1; if ($s eq 'on') { $on{$n} = 1; $folder{$n} = $p } else { $folder{$n} //= $p } }
+sub short { my $s = shift; $s =~ s/^claude[._ ]ai[_ ]// ? $s =~ tr/_/ /r : $s }   # claude.ai Mail and claude_ai_Mail: Mail
+for my $f ("$config/settings.json", "$managed/managed-settings.json", glob(qq("$managed/managed-settings.d/*.json"))) {
+  my $s = eval { JSON::PP->new->utf8->decode(join "\n", rows($f)) }; my $d = ref $s eq 'HASH' ? $s->{deniedMcpServers} : undef;
+  for (ref $d eq 'ARRAY' ? @$d : ()) { $off{'connector ' . lc plain(short($_->{serverName}))} = 1 if ref $_ eq 'HASH' && defined $_->{serverName} }
+}
+# Parts of the Claude app itself: they are offered like connectors, and there is nothing to switch off.
+my $app = qr/^(?:connector (?:ccd_\w+|mcp-registry|visualize|terminal|Claude_Browser|claude-in-chrome|computer-use|scheduled-tasks|hearthbot|claude-code-remote|claude-artifacts|remote-devices)|plugin anthropic-skills)$/;
+sub isoff { my $i = shift; return 0 if $i =~ $app; return $off{'connector ' . lc plain($1)} if $i =~ /^connector (.+)/; $i =~ /^plugin (.+)/ && %known && %on && !$on{$1} }
 for (rows($projects)) { my ($n, $p) = split /\t/; $root{$n} = $p }
 for (rows($names)) { $called{$1} = $2 if /^\W*([0-9a-f]{8})[0-9a-f-]*"?[\s:=]+"?([^"]*[^"\s,])/ }
 my %byfolder = map { norm($folder{$_}) => $_ } keys %folder;
@@ -97,6 +107,13 @@ if (!%chat) { print "No chat in the records at $dir.\n"; exit 0 }
 # A name as it stands in the records, to what a person can switch off: a plugin, a connector, or a skill of the user's own.
 my (%bare, %own);
 for my $c (values %chat) { for (keys %{$c->{offered}}) { my ($k, $n) = split /\t/; next if $k eq 'tool'; if ($n =~ /^([^:]+):(.+)/) { $known{$1} = 1; $bare{$2}{$1} = 1 } } }
+# The desktop app records a connector of the account by an id, the terminal by its name. Where the name was not given,
+# the same tools under both tell that they are one.
+my %has; for my $c (values %chat) { for (keys %{$c->{offered}}) { $has{$1}{$2} = 1 if /^tool\tmcp__(.+?)__(.+)/ } }
+for my $id (grep { /^[0-9a-f]{8}-[0-9a-f-]+$/ && !$called{substr $_, 0, 8} } sort keys %has) {
+  my @same = grep { my $o = $has{$_}; my $both = grep { $o->{$_} } keys %{$has{$id}}; $both >= 2 && $both >= 0.8 * keys %{$has{$id}} && $both >= 0.8 * keys %$o } grep { /^claude_ai_/ } keys %has;
+  $called{substr $id, 0, 8} = short($same[0]) if @same == 1;
+}
 sub own { my ($c, $n) = @_; $own{"$c->{cwd}\t$n"} //= (grep { -f "$_/skills/$n/SKILL.md" } $config, "$c->{cwd}/.claude") ? 1 : 0 }
 sub item {
   my ($c, $k, $n) = @_;
@@ -104,7 +121,7 @@ sub item {
     $n =~ /^mcp__(.+?)__/ or return undef; my $s = $1;
     if ($s =~ /^plugin_(.+)/) { my $r = $1; my ($p) = sort { length $b <=> length $a } grep { index($r, plain($_) . '_') == 0 } keys %known; return 'plugin ' . ($p // ($r =~ /^([^_]+)/)[0]) }
     $s = $called{$1} if $s =~ /^([0-9a-f]{8})-[0-9a-f-]+$/ && $called{$1};
-    return "connector $s";
+    return 'connector ' . short($s);
   }
   return "plugin $1" if $n =~ /^([^:]+):/;
   return own($c, $n) ? "skill $n" : undef;
@@ -160,16 +177,18 @@ sub show { my ($head, @l) = @_; print "\n## $head\n"; print @l ? map { "- $_\n" 
 my %same; $same{m{([^/]+)$} ? $1 : $_}++ for keys %project;
 sub label { my $p = shift; return $p if $root{$p}; my ($s) = $p =~ m{([^/]+)$}; defined $s && $same{$s} == 1 ? $s : $p =~ m{([^/]+/[^/]+)$} ? $1 : $p }
 sub names { join ', ', sort map { label($_) } @_ }
-my $chats = grep { $_->{own} || !$_->{at} } values %chat; my (@never, @partly, @young, @in); my $total = 0;
+my $chats = grep { $_->{own} || !$_->{at} } values %chat; my (@never, @partly, @young, @in, @gone, @idle); my $total = 0;
 for my $i (@now) {
+  if (isoff($i)) { push @gone, $i; next }
   if (!$used{$i}) {
+    if ($i =~ $app) { push @idle, $i =~ s/^\S+ //r; next }
     my ($n, $m) = (sum($offered{$i}), sum($messages{$i}));
     if (ripe($n, $m)) { push @never, "$i: offered in " . count($n, 'chat') . ', last on ' . substr($shown{$i}, 0, 10) . ', ' . size($i) . '.' . notes($i); $total += $chars{$i} // 0 }
     else { push @young, $i }
     next;
   }
   push @in, "$i: " . count(sum($used{$i}), 'time') . ', last on ' . ($last{$i} || 'an unknown day') . ', ' . size($i) . ' (' . names(keys %{$used{$i}}) . ')';
-  my @not = grep { !$used{$i}{$_} && ripe($offered{$i}{$_} // 0, $messages{$i}{$_}) } sort keys %{$now{$i}};
+  next if $i =~ $app; my @not = grep { !$used{$i}{$_} && ripe($offered{$i}{$_} // 0, $messages{$i}{$_}) } sort keys %{$now{$i}};
   push @partly, "$i: not used in " . join(', ', map { label($_) . " (" . count($offered{$i}{$_}, 'chat') . ')' } @not) . ', ' . size($i) . ". Used in " . names(keys %{$used{$i}}) . '.' if @not;
 }
 printf "Read: %s in %s%s. Only what the newest chat of a project still offers is listed.\n", count($chats, 'chat'), count(scalar(keys %project), 'project'), defined $from ? ', ' . substr($from, 0, 10) . ' to ' . substr($to, 0, 10) : '';
@@ -180,6 +199,8 @@ print 'Together about ' . num(int($total / 4 + 0.5)) . " tokens at the start of 
 show('Used, but not in every project', @partly);
 show('In use', @in);
 show('Too new to judge', @young ? join(', ', @young) : ());
-my @dark = grep { !$offered{"plugin $_"} && !$used{"plugin $_"} } sort keys %folder;
+my @dark = grep { $on{$_} && !$offered{"plugin $_"} && !$used{"plugin $_"} } sort keys %folder;
+show('Parts of the Claude app that were never used: nothing to switch off', @idle ? join(', ', sort @idle) : ());
+show('Already off or removed, but offered in the newest chat of a project that has had none since', @gone ? join(', ', sort @gone) : ());
 show('Cannot be judged: installed, but the records show nothing of it', @dark ? join(', ', @dark) : ());
 show('Size of a new chat (measured, with its first message)', map { my $c = $newest{$_}; label($_) . ': ' . ($c && $c->{size} ? num($c->{size}) . ' tokens, ' . substr($c->{at}, 0, 10) : 'not recorded') } sort keys %project);

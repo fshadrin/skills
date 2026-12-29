@@ -95,8 +95,8 @@ Every connector, plugin and skill that is switched on adds text to the start of 
 - **Report only.** Switch nothing off, remove nothing and edit no settings file because of this report. The user decides what goes, and where.
 - **Not used is not the same as not needed.** Before you name something as a candidate, look for its name in the instructions and plans of the projects (the report has checked their `AGENTS.md` and `CLAUDE.md` only). Leave out what a coming job needs, and say why.
 - Name the largest candidates first, with their estimated tokens, and call the numbers estimates. Do not list what is "too new to judge" or "cannot be judged" as unused.
-- Some connectors belong to the app itself and have no switch. If you cannot tell, say so.
-- The desktop app may record a connector by an id. Write its name once in `~/daily-review/_shared/connector-names.txt`, one a line: the id, a space, the name. Keep that file on this computer.
+- Parts of the Claude app and what is already off have lists of their own. They are not candidates.
+- The desktop app records a connector of the account by an id. The report finds the name by itself where the terminal was offered the same tools. If an id is left, write its name once in `~/daily-review/_shared/connector-names.txt`, one a line: the id, a space, the name. Keep that file on this computer.
 
 ## Setting up and scheduling
 

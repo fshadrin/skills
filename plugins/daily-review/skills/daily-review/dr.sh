@@ -43,11 +43,11 @@ case "$project" in ''|.|..|_shared|*/*|*\\*) die "the project name '$project' ca
 home=${DAILY_REVIEW_HOME:-$HOME/daily-review}; home=${home%/}; D="$home/$project"
 cmd=${1:-}; [ $# -gt 0 ] && shift
 
-plugins() { # the plugins that are switched on, one a line: name, tab, folder
+plugins() { # the installed plugins, one a line: name, tab, folder, tab, on or off
   command -v claude > /dev/null 2>&1 || return 0
   limit 30 claude plugin list --json 2>/dev/null | tr -d '\r' | perl -0777 -MJSON::PP -e '
     my $all = eval { decode_json(scalar <STDIN>) }; exit unless ref $all eq "ARRAY";
-    for my $p (@$all) { next unless $p->{enabled} && $p->{id}; my ($n) = split /\@/, $p->{id}; print "$n\t", $p->{installPath} // "", "\n" }' 2>/dev/null
+    for my $p (@$all) { next unless $p->{id}; my ($n) = split /\@/, $p->{id}; print "$n\t", $p->{installPath} // "", "\t", ($p->{enabled} ? "on" : "off"), "\n" }' 2>/dev/null
 }
 setup_done() { [ -f "$D/project-root" ]; }
 need_setup() {
@@ -267,7 +267,7 @@ collect)
     days=$(( (now - last) / 86400 )); due=
     if [ "$days" -ge 30 ]; then due="it was last made $days days ago"; [ "$last" != 0 ] || due="it was never made"
     elif [ "$days" -ge 7 ]; then
-      added=$(plugins | cut -f1 | sort -u | grep -vxF -f <(cat "$home/_shared/tools-plugins" 2>/dev/null; echo " ") | tr '\n' ' ')
+      added=$(plugins | awk -F'\t' '$3 == "on" { print $1 }' | sort -u | grep -vxF -f <(cat "$home/_shared/tools-plugins" 2>/dev/null; echo " ") | tr '\n' ' ')
       [ -z "$added" ] || due="new since the last one: ${added% }"
     fi
     [ -z "$due" ] || { echo; echo "## Unused tools"; echo "The report on unused tools is due ($due). Run: dr.sh tools"; }
@@ -449,9 +449,14 @@ tools)  # for the whole computer, so it needs no project that is set up. It only
   S="$home/_shared"; mkdir -p "$S" && plugins > "$S/tools-installed.new" || die "cannot write $S"
   for p in "$home"/*/project-root; do [ -f "$p" ] || continue; p=${p%/project-root}; printf '%s\t%s\n' "$(basename "$p")" "$(cat "$p/project-root")"; done > "$S/tools-projects.new"
   out="$S/tools-$today.md"
+  case "$(uname -s)" in  # where an administrator's settings lie: they can block a connector
+    Darwin) managed="/Library/Application Support/ClaudeCode" ;;
+    MINGW*|MSYS*|CYGWIN*) managed="$(cygpath -u "${PROGRAMFILES:-C:/Program Files}")/ClaudeCode" ;;
+    *) managed=/etc/claude-code ;;
+  esac
   { echo "# Tools on this computer that no chat used, $today"; echo
-    perl "$(dirname "$0")/tools.pl" "$logs/projects" "$logs" "$S/tools-installed.new" "$S/tools-projects.new" "$S/connector-names.txt"; } > "$out.new" || die "the session records could not be read"
-  mv "$out.new" "$out"; cut -f1 "$S/tools-installed.new" | sort -u > "$S/tools-plugins"; echo "$now" > "$S/tools-last"
+    perl "$(dirname "$0")/tools.pl" "$logs/projects" "$logs" "$S/tools-installed.new" "$S/tools-projects.new" "$S/connector-names.txt" "$managed"; } > "$out.new" || die "the session records could not be read"
+  mv "$out.new" "$out"; awk -F'\t' '$3 == "on" { print $1 }' "$S/tools-installed.new" | sort -u > "$S/tools-plugins"; echo "$now" > "$S/tools-last"
   rm -f "$S/tools-installed.new" "$S/tools-projects.new"
   cat "$out"; echo; echo "Saved: $out. Nothing was switched off."
   ;;
