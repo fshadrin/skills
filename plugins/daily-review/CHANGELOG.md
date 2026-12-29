@@ -2,6 +2,12 @@
 
 What changed in each version of daily-review, newest first. Dates are the day the version reached `main` (UTC).
 
+## 0.2.0 (2026-12-29)
+
+- New: `/daily-review:tools` (`dr.sh tools`) lists the connectors, plugins and skills that were offered to Claude and never used, with an estimate of what each adds to the start of every chat. It counts from Claude Code's own session records, for all projects on the computer, without AI. The rule is borrowed from Microsoft's TokenEconomizer: never used, although offered in at least 5 chats, or in 2 chats with 10 messages between them.
+- It only reports. It notes where a project's instructions name a tool, where a plugin also works through hooks, and what the records cannot show.
+- The daily review says when that report is due: every 30 days, or a week after the last one when a plugin was added.
+
 ## 0.1.3 (2026-12-26)
 
 - Collecting facts is faster again in a project with very large session records: a line's time is checked before its long strings are touched, and those are found with a quicker pattern. On a test set with half its lines in the period, the session read went from 15 seconds to 1, with the same output.

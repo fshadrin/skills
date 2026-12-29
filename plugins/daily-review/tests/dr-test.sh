@@ -198,6 +198,80 @@ for want in "Repository: code" "Commits: 1 on all local branches" "inner work" "
 git init -q "$T/holder/second"; out=$(bash "$DR" collect); n=$((n + 1)); ! grep -q "^Commits:" <<< "$out" || { echo "FAIL: a repository was guessed among two"; fail=1; }
 cd "$T/repo one"
 
+# Unused tools. Records of two projects, app and site: what each chat was offered, and what it used.
+export CLAUDE_CONFIG_DIR="$T/tools home"; P="$CLAUDE_CONFIG_DIR/projects"; mkdir -p "$P/app" "$P/site" "$P/new" "$T/app" "$T/site" "$T/new"
+native() { p=$(cd "$1" && pwd -P); case "$p" in /?/*) command -v cygpath > /dev/null 2>&1 && p=$(cygpath -m "$p") ;; esac; printf '%s' "$p"; }
+for x in app site new; do cd "$T/$x"; bash "$DR" init > /dev/null; done
+echo 'Use the drawing plugin for pictures.' > "$T/app/AGENTS.md"
+row() { printf '{"type":"%s","sessionId":"%s","cwd":"%s","timestamp":"2026-01-%sT08:00:00.000Z",%s}\n' "$1" "$2" "$where" "$day" "$3"; }
+offer() { # offer <session> <deferred tool names> <skills>: the lists Claude Code records at the start of a chat
+  row attachment "$1" '"attachment":{"type":"prompt_snapshot","tools":[{"name":"Bash","description":"d"},{"name":"mcp__big__do","description":"'"$(printf 'x%.0s' $(seq 1 4000))"'"}]}'
+  row attachment "$1" '"attachment":{"type":"deferred_tools_delta","addedNames":['"$2"'],"addedLines":['"$2"']}'
+  row attachment "$1" '"attachment":{"type":"mcp_instructions_delta","addedNames":["claude.ai Mail"],"addedBlocks":["## claude.ai Mail\n'"$(printf 'y%.0s' $(seq 1 380))"'"]}'
+  row attachment "$1" '"attachment":{"type":"agent_listing_delta","addedTypes":["Explore","helper:worker"],"addedLines":["- Explore: x","- helper:worker: y"]}'
+  row attachment "$1" '"attachment":{"type":"skill_listing","content":"'"$(for s in $3; do printf -- '- %s: what it does\\n' "$s"; done)"'","names":['"$(for s in $3; do printf '"%s",' "$s"; done | sed 's/,$//')"']}'
+}
+typed() { for k in $(seq 1 "$2"); do row user "$1" '"message":{"role":"user","content":"please do it"}'; done; }
+used() { row assistant "$1" '"message":{"role":"assistant","content":[{"type":"tool_use","id":"'"$2"'","name":"'"$3"'","input":'"$4"'}],"usage":{"input_tokens":2,"cache_creation_input_tokens":1000,"cache_read_input_tokens":500}}'; }
+D1='"mcp__claude_ai_Mail__send","mcp__claude_ai_Mail__read","mcp__0a1b2c3d-1111-2222-3333-444455556666__draw","mcp__plugin_legal_box__get","mcp__shared__go"'
+K1="legal:brief drawing:sketch typed:run bare:only helper:x flow:y hooked:z built-in mine rare:one"
+where=$(native "$T/app"); mkdir -p "$CLAUDE_CONFIG_DIR/skills/mine"; echo x > "$CLAUDE_CONFIG_DIR/skills/mine/SKILL.md"
+for i in 1 2 3; do day=0$i; { offer "a$i" "$D1" "$K1 gone:away"; typed "a$i" 4; } > "$P/app/a$i.jsonl"; done
+day=04; { offer a4 "$D1" "$K1"; typed a4 1
+  used a4 u1 mcp__shared__go '{}'; used a4 u2 Skill '{"skill":"only"}'; used a4 u3 Workflow '{"name":"flow:y"}'
+  row user a4 '"message":{"role":"user","content":"<command-name>/typed:run</command-name>"}'
+  used a4 u4 Bash '{"command":"echo \"name\":\"mcp__big__do\" legal:brief"}'
+  used a4 u5 Bash '{"command":"cat /c/x/plugins/cache/shop/legal/1.0/skills/brief/SKILL.md"}'; } > "$P/app/a4.jsonl"
+mkdir -p "$P/app/a4/subagents"; used a4 u6 Agent '{"subagent_type":"helper:worker"}' > "$P/app/a4/subagents/agent-1.jsonl"
+cp "$P/app/a4.jsonl" "$P/app/a4-copy.jsonl"; touch "$P/app/a4-copy.jsonl"
+where=$(native "$T/site"); for i in 1 2 3 4 5; do day=1$i; { offer "s$i" '"mcp__shared__go"' "rare:one"; typed "s$i" 1; } > "$P/site/s$i.jsonl"; done
+where=$(native "$T/new"); day=20; { offer n1 '"mcp__fresh__go"' "fresh:one"; typed n1 30; } > "$P/new/n1.jsonl"
+mkdir -p "$T/inst/hooked/hooks" "$T/inst/silent"; echo '{}' > "$T/inst/hooked/hooks/hooks.json"
+list='['; for x in hooked silent legal drawing typed bare helper flow rare fresh gone; do list="$list
+  {
+    \"id\": \"$x@shop\",
+    \"enabled\": true,
+    \"installPath\": \"$(native "$T/inst")/$x\"
+  },"; done
+printf '%s\n]\n' "${list%,}" > "$T/plugins.json"
+printf '#!/bin/sh\ncase "$*" in "plugin list --json") cat "%s" ;; *) exit 1 ;; esac\n' "$T/plugins.json" > "$T/bin/claude"
+cd "$T/plain"; out=$(bash "$DR" tools 2>&1)
+part() { awk -v h="## $1" 'index($0, h) == 1 { on = 1; next } /^## / { on = 0 } on' <<< "$out"; }
+has() { n=$((n + 1)); grep -qF -- "$2" <<< "$(part "$1")" || { echo "FAIL: tools, '$1' lacks '$2' -> $out"; fail=1; }; }
+hasnt() { n=$((n + 1)); ! grep -qF -- "$2" <<< "$(part "$1")" || { echo "FAIL: tools, '$1' shows '$2' -> $out"; fail=1; }; }
+C="Never used"
+has "$C" "connector big: offered in 11 chats, about 1,0"
+has "$C" "connector claude_ai_Mail: offered in 11 chats, about 1"
+has "$C" "connector 0a1b2c3d-1111-2222-3333-444455556666: offered in 5 chats"
+has "$C" "plugin legal: offered in 5 chats"; has "$C" "Its files were opened directly in 1 chat"
+has "$C" "plugin rare: offered in 10 chats"
+has "$C" "Named in the instructions of: app"
+has "$C" "plugin hooked: offered in 5 chats"; has "$C" "It also works through hooks"
+has "$C" "skill mine: offered in 5 chats"
+for x in shared typed bare helper flow gone built-in fresh silent; do hasnt "$C" " $x"; done
+has "Used, but not in every project" "connector shared: not used in site (5 chats)"
+has "Too new to judge" "plugin fresh"; has "Too new to judge" "connector fresh"
+has "In use" "connector shared: 1 time, last on 2026-01-04"   # a copied chat repeats the same call: it is counted once
+has "In use" "plugin typed: 1 time"; has "In use" "plugin helper: 1 time"; has "In use" "plugin flow: 1 time"; has "In use" "plugin bare: 1 time"
+has "Cannot be judged" "silent"
+has "Size of a new chat" "app: 1,502 tokens"
+n=$((n + 1)); [ -s "$H/_shared/tools-$(date -u +%Y-%m-%d).md" ] || { echo "FAIL: the report on tools was not saved"; fail=1; }
+is "the report writes nothing where it runs" "$(ls "$T/plain")" "$(ls "$T/plain" | grep -v tools)"
+echo '0a1b2c3d drawing board' > "$H/_shared/connector-names.txt"; out=$(bash "$DR" tools 2>&1); has "$C" "connector drawing board: offered in 5 chats"
+for i in 1 2; do rm "$P/app/a$i.jsonl"; done; rm -r "$P/site" "$P/app/a4-copy.jsonl"; out=$(bash "$DR" tools 2>&1); hasnt "$C" "plugin legal"; has "Too new to judge" "plugin legal"
+rm -r "$P/app" "$P/new"; t ok "tools without records" "No chat in the records" bash "$DR" tools
+
+# Collect says when the report is due: at first, after 30 days, and a week after a plugin was added.
+cd "$T/app"; due="The report on unused tools is due"
+t ok "the report on tools is fresh" "Environment" bash "$DR" collect; n=$((n + 1)); ! grep -qF "$due" <<< "$out" || { echo "FAIL: the report on tools is due right after it was made"; fail=1; }
+ago() { echo $(( $(date -u +%s) - $1 * 86400 )) > "$H/_shared/tools-last"; }
+ago 31; t ok "the report on tools after a month" "$due" bash "$DR" collect
+ago 8; out=$(bash "$DR" collect); n=$((n + 1)); ! grep -qF "$due" <<< "$out" || { echo "FAIL: due after 8 days with nothing new"; fail=1; }
+grep -v '^legal' "$H/_shared/tools-plugins" > "$T/p" && cp "$T/p" "$H/_shared/tools-plugins"; t ok "the report on tools after a new plugin" "$due" bash "$DR" collect
+ago 3; out=$(bash "$DR" collect); n=$((n + 1)); ! grep -qF "$due" <<< "$out" || { echo "FAIL: due 3 days after the last one"; fail=1; }
+rm "$H/_shared/tools-last"; t ok "the report on tools for the first time" "$due" bash "$DR" collect
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"; unset CLAUDE_CONFIG_DIR; cd "$T/repo one"
+
 # The session line: silent where the project is not set up, one line where it is.
 HOOK="$(dirname "$DR")/../../hooks/session-line.sh"
 cd "$T/other"; is "the session line in a project that is not set up" "$(echo '{}' | bash "$HOOK")" ""

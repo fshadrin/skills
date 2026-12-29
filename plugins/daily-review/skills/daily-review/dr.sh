@@ -17,6 +17,7 @@
 #        dr.sh undo <id> "<why>"                     take an applied change back: the files return to what they were
 #        dr.sh record <lessons kept> <id|none>       mark today's review as done
 #        dr.sh weekly                                the last seven days in numbers
+#        dr.sh tools                                 connectors, plugins and skills no chat on this computer used
 # Where it keeps things: $DAILY_REVIEW_HOME/<project>, by default ~/daily-review/<project>, outside the project so
 # that nothing lands in a public repository. <project> is the folder name of the project (the top of the Git
 # repository, or the current folder when there is no Git), or DAILY_REVIEW_PROJECT when set.
@@ -26,6 +27,8 @@ die() { echo "daily-review: $1" >&2; exit 2; }
 flat() { printf '%s' "$1" | tr '\r\n,' '   '; }   # for a field of a CSV line
 text() { printf '%s' "$1" | tr '\r\n' '  '; }
 when() { date -u -d "@$1" "+$2" 2>/dev/null || date -u -r "$1" "+$2"; }
+# macOS has no timeout command: Perl's alarm stops a hung call there.
+limit() { if command -v timeout > /dev/null 2>&1; then timeout "$@"; else perl -e 'alarm shift; exec @ARGV' "$@"; fi; }
 now=$(date -u +%s); today=$(date -u +%Y-%m-%d)
 
 root=$(git rev-parse --show-toplevel 2>/dev/null) || root=$(pwd -P)
@@ -40,6 +43,12 @@ case "$project" in ''|.|..|_shared|*/*|*\\*) die "the project name '$project' ca
 home=${DAILY_REVIEW_HOME:-$HOME/daily-review}; home=${home%/}; D="$home/$project"
 cmd=${1:-}; [ $# -gt 0 ] && shift
 
+plugins() { # the plugins that are switched on, one a line: name, tab, folder
+  command -v claude > /dev/null 2>&1 || return 0
+  limit 30 claude plugin list --json 2>/dev/null | tr -d '\r' | perl -0777 -MJSON::PP -e '
+    my $all = eval { decode_json(scalar <STDIN>) }; exit unless ref $all eq "ARRAY";
+    for my $p (@$all) { next unless $p->{enabled} && $p->{id}; my ($n) = split /\@/, $p->{id}; print "$n\t", $p->{installPath} // "", "\n" }' 2>/dev/null
+}
 setup_done() { [ -f "$D/project-root" ]; }
 need_setup() {
   setup_done || die "this project is not set up yet. Run: dr.sh init"
@@ -242,8 +251,6 @@ collect)
         echo "$tool: $("$tool" --version 2>/dev/null | head -1 | tr -d '\r')"
       done
       if command -v claude > /dev/null 2>&1; then
-        # macOS has no timeout command: Perl's alarm stops a hung call there.
-        limit() { if command -v timeout > /dev/null 2>&1; then timeout "$@"; else perl -e 'alarm shift; exec @ARGV' "$@"; fi; }
         # The marker before a plugin's name differs between systems, so the name is taken as the last word of
         # a line that holds name@catalog and no colon.
         limit 30 claude plugin list 2>/dev/null | tr -d '\r' | awk '!/:/ && $NF ~ /^[^@ ]+@[^@ ]+$/ { name = $NF } /Version:/ && name != "" { print "plugin " name ": " $2; name = "" }' | sort
@@ -254,6 +261,16 @@ collect)
       if [ -n "$changed" ]; then echo "Changed since the last review:"; printf '%s\n' "$changed"; else echo "No change in tools or plugin versions since the last review."; fi
     else echo "First record of the tools and plugin versions:"; printf '%s\n' "$env_now" | grep -v '^plugin ' | sed 's/^/- /'; echo "- Claude Code plugins recorded: $(grep -c '^plugin ' <<< "$env_now")"; fi
     printf '%s\n' "$env_now" > "$D/environment.new"
+
+    # Unused tools are looked at once for all projects: every 30 days, or a week after the last time when a plugin was added.
+    last=$(cat "$home/_shared/tools-last" 2>/dev/null); case "$last" in ''|*[!0-9]*) last=0 ;; esac
+    days=$(( (now - last) / 86400 )); due=
+    if [ "$days" -ge 30 ]; then due="it was last made $days days ago"; [ "$last" != 0 ] || due="it was never made"
+    elif [ "$days" -ge 7 ]; then
+      added=$(plugins | cut -f1 | sort -u | grep -vxF -f <(cat "$home/_shared/tools-plugins" 2>/dev/null; echo " ") | tr '\n' ' ')
+      [ -z "$added" ] || due="new since the last one: ${added% }"
+    fi
+    [ -z "$due" ] || { echo; echo "## Unused tools"; echo "The report on unused tools is due ($due). Run: dr.sh tools"; }
     echo "$today,$commits,$fixes,$ciruns,$cifailed,$tools,$toolerr,$corrections,$missing" > "$D/metrics.new"
   } > "$out" 2>/dev/null || die "cannot write $out"
   cat "$out"; echo; echo "Saved: $out"
@@ -425,5 +442,19 @@ weekly)
   echo; echo "Lessons of these days:"; awk -v d="$from" '$1 >= d' "$D/lessons.md" | sed 's/^/- /' | grep . || echo "- none"
   ;;
 
-*) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$cmd" ] || [ "$cmd" = help ] || exit 2 ;;
+tools)  # for the whole computer, so it needs no project that is set up. It only reports.
+  logs="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+  [ -d "$logs/projects" ] || die "no session records at $logs/projects"
+  command -v perl > /dev/null 2>&1 || die "Perl is needed to read the session records"
+  S="$home/_shared"; mkdir -p "$S" && plugins > "$S/tools-installed.new" || die "cannot write $S"
+  for p in "$home"/*/project-root; do [ -f "$p" ] || continue; p=${p%/project-root}; printf '%s\t%s\n' "$(basename "$p")" "$(cat "$p/project-root")"; done > "$S/tools-projects.new"
+  out="$S/tools-$today.md"
+  { echo "# Tools on this computer that no chat used, $today"; echo
+    perl "$(dirname "$0")/tools.pl" "$logs/projects" "$logs" "$S/tools-installed.new" "$S/tools-projects.new" "$S/connector-names.txt"; } > "$out.new" || die "the session records could not be read"
+  mv "$out.new" "$out"; cut -f1 "$S/tools-installed.new" | sort -u > "$S/tools-plugins"; echo "$now" > "$S/tools-last"
+  rm -f "$S/tools-installed.new" "$S/tools-projects.new"
+  cat "$out"; echo; echo "Saved: $out. Nothing was switched off."
+  ;;
+
+*) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$cmd" ] || [ "$cmd" = help ] || exit 2 ;;
 esac

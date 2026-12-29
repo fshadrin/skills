@@ -1,6 +1,6 @@
 ---
 name: daily-review
-description: Use to review a project once a day and improve it - when the user asks for a daily review, a retrospective, "what did we learn", "improve this project" or a weekly roll-up; when a scheduled task runs the review; when the user says yes or no to a proposed change; and, in a project where daily-review is set up, when the user corrects your approach, you find the working way after a dead end, or a decision is made, so that it gets recorded. Works in any folder, with or without Git, for code and for other work.
+description: Use to review a project once a day and improve it - when the user asks for a daily review, a retrospective, "what did we learn", "improve this project" a weekly roll-up, or which tools and plugins go unused; when a scheduled task runs the review; when the user says yes or no to a proposed change; and, in a project where daily-review is set up, when the user corrects your approach, you find the working way after a dead end, or a decision is made, so that it gets recorded. Works in any folder, with or without Git, for code and for other work.
 ---
 
 # Daily review
@@ -87,6 +87,16 @@ These one-line records are what the next review learns from.
 ## The weekly roll-up
 
 `dr.sh weekly` gives the numbers for the last seven days, with a comparison against the seven days before: the share of fixes among commits, failed CI runs, failed tool calls, and how often the user had to stop or correct Claude. Say plainly whether the project is getting better by these numbers, and do not explain away a number that got worse. Add, in under 150 words: whether more changes were closed than created, the lessons that repeated, rules that a check now makes unnecessary, and anything applied but still not proven. If the same lesson keeps repeating without a change that sticks, say so plainly.
+
+## Unused tools
+
+Every connector, plugin and skill that is switched on adds text to the start of every chat, used or not. `dr.sh tools` counts from the session records of all projects on this computer what was offered and what was used. When the collected facts say this report is due, run it once and add its result to the review's report. It is not the day's change, and needs none.
+
+- **Report only.** Switch nothing off, remove nothing and edit no settings file because of this report. The user decides what goes, and where.
+- **Not used is not the same as not needed.** Before you name something as a candidate, look for its name in the instructions and plans of the projects (the report has checked their `AGENTS.md` and `CLAUDE.md` only). Leave out what a coming job needs, and say why.
+- Name the largest candidates first, with their estimated tokens, and call the numbers estimates. Do not list what is "too new to judge" or "cannot be judged" as unused.
+- Some connectors belong to the app itself and have no switch. If you cannot tell, say so.
+- The desktop app may record a connector by an id. Write its name once in `~/daily-review/_shared/connector-names.txt`, one a line: the id, a space, the name. Keep that file on this computer.
 
 ## Setting up and scheduling
 
