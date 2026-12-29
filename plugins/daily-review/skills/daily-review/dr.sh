@@ -7,7 +7,7 @@
 #        dr.sh decision "<what>" "<why>"             record a decision when it is made
 #        dr.sh lesson "<text>"                       keep a lesson of today's review
 #        dr.sh idea "<text>" | idea drop <number>    keep a lesson that got no change today for a later day, or take one off
-#        dr.sh stuck "<job>" unclear|no-check|model "<what failed, and what would show it is right>"
+#        dr.sh stuck "<job>" unclear|no-check|model "<what failed, and what would show it is right>" [<model that tried it>]
 #                                                    keep a job that AI could not finish, to try again later
 #        dr.sh stuck drop <number>                   take a job off that list, once it is done or no longer wanted
 #        dr.sh propose <kind> "<title>" [file...]    stage one change (kind: check, default, skill, rule, other)
@@ -129,7 +129,7 @@ idea)
   ;;
 
 stuck)  # one line a job: date [reason, model] job. What failed: text
-  usage='usage: dr.sh stuck "<job>" unclear|no-check|model "<what failed, and what would show it is right>"  or  dr.sh stuck drop <number>'
+  usage='usage: dr.sh stuck "<job>" unclear|no-check|model "<what failed, and what would show it is right>" [<model that tried it>]  or  dr.sh stuck drop <number>'
   need_setup; [ -n "${1:-}" ] && [ -n "${2:-}" ] || die "$usage"
   if [ "$1" = drop ]; then
     case "$2" in *[!0-9]*) die "$usage" ;; esac
@@ -139,7 +139,9 @@ stuck)  # one line a job: date [reason, model] job. What failed: text
   else
     case "$2" in unclear|no-check|model) ;; *) die "$usage" ;; esac
     [ -n "${3:-}" ] || die "$usage"
-    m=$(newest_model); echo "$today [$2, ${m:-model unknown}] $(text "$1"). What failed: $(text "$3")" >> "$D/stuck.md" || die "cannot write $D/stuck.md"
+    # Never guessed: the review runs later, and maybe on another model than the one that tried the job.
+    case "${4:-}" in *[!A-Za-z0-9._-]*) die "name the model by its id, such as the one in the facts file" ;; esac
+    echo "$today [$2, ${4:-model unknown}] $(text "$1"). What failed: $(text "$3")" >> "$D/stuck.md" || die "cannot write $D/stuck.md"
     echo "daily-review: unfinished job kept, to try again later"
   fi
   ;;
@@ -171,8 +173,8 @@ collect)
     awk '{ print NR ". " $0 }' "$D/ideas.md" 2>/dev/null | head -15 | grep . || echo "- none"
     if [ -s "$D/stuck.md" ]; then
       echo; echo "## Jobs AI could not finish (number for: dr.sh stuck drop)"
-      m=$(newest_model); [ -z "$m" ] || echo "Newest model used on this computer: $m."
-      awk -v m="$m" '{ new = ""; if (m != "" && $2 == "[model," && $3 != m "]" && $3 != "model") new = "  THE MODEL HAS CHANGED SINCE"; print NR ". " $0 new }' "$D/stuck.md" | head -15
+      m=$(newest_model); [ -z "$m" ] || echo "Newest Claude model used on this computer: $m."
+      awk -v m="$m" '{ new = ""; if (m != "" && $2 == "[model," && $3 ~ /^claude-/ && $3 != m "]") new = "  THE MODEL HAS CHANGED SINCE"; print NR ". " $0 new }' "$D/stuck.md" | head -15
     fi
     echo; echo "## Proven in other projects on this computer (does one apply here too?)"
     grep -v "^[0-9-]* $project: " "$home/_shared/proven.md" 2>/dev/null | tail -15 | sed 's/^/- /' | grep . || echo "- none"
