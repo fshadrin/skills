@@ -31,6 +31,17 @@ One, the most useful that the checks can carry. The records limit it: if fixes, 
 - **Money, private data, accounts, publishing and deleting** keep every approval they have today.
 - Everything that is kept has to be looked after. Say what the job adds to that.
 
+### If the result is a number (speed, size, cost, share of errors found)
+
+- Measure today's number first, with a command that can be run again. Write down the target, what must not get worse, and when to stop: a time, a cost, or two tries without gain.
+- Ask for far more than looks likely: "At least 10 times faster. Small changes won't get there: ask why it works this way at all. Report honestly what you reach, and if it can't be done, what the limit is and what sets it." A smaller gain that holds is a good result.
+- Never invent a reason to believe it is possible, such as "someone already did it". It is untrue, and it invites an answer that is too.
+- Somebody other than the builder measures again and checks that nothing was lost. A number for one part is not the number for the whole: report both.
+
+### If the request itself is thin
+
+First ask what the user wants the result for, and what an expert in the field would ask before starting. Put only the questions that change the work to the user. Then write the request again.
+
 ## 4. Report on one page
 
 In plain words, for someone who doesn't write code:
