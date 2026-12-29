@@ -2,6 +2,13 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.13.0 (2026-12-29)
+
+- **See whether Codex is working, in every chat.** While Codex works on anything, a line above the message box names the project, the job, how long it has been going and its helpers. **Details** opens the control panel, **Hide** removes the line from that chat.
+- The panel's "Working now" is at the top and lists every job on the computer, in all projects and for both accounts: runs Claude started, and chats in the Codex app with their helpers. When there is none, it says so. A job without a sign of life for 10 minutes is marked, and after 2 hours it is no longer listed.
+- It reads Codex's own session files every 20 seconds. No program is started and no tokens are used. Before, the panel looked for unfinished runs in codex-handoff's folder: it missed the Codex app, listed reviews that were recorded by hand as running, and was slow with thousands of runs.
+- `cx.sh panel` no longer prints `running` lines.
+
 ## 1.11.0 (2026-12-26)
 
 - **The report is checked by the script.** A brief for a `build` or `fix` run now has a line such as `Answer each: 1-9, C1-C4` that names its numbered points. The script tells Codex to end its report with one line per point (done or not, the files, what was run to see it), and says after the run which points have no answer, aren't done or name no check. Without that line the run is refused before it costs anything; `Answer each: none` is for work that can't be answered point by point. The script reads the form of the answers. Whether they are true is still for Claude to check.

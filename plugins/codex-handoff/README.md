@@ -107,11 +107,13 @@ Know the risk first. OpenAI's Terms of Use tell users not to "circumvent any rat
 
 ### The control panel
 
-`/codex-panel` opens a panel beside the chat in Claude Code. It shows how much of Codex's limit is used and when it resets, your modes, what is running, the latest runs, and the last seven days. Press a button to change a mode, for this chat or for every project. If you have a second ChatGPT account, you choose there which one runs use first. If Codex is stopped, that is where you let it run again. The panel speaks English and Korean, with a button to switch.
+`/codex-panel` opens a panel beside the chat in Claude Code. It shows how much of Codex's limit is used and when it resets, your modes, what Codex is working on now, the latest runs, and the last seven days. Press a button to change a mode, for this chat or for every project. If you have a second ChatGPT account, you choose there which one runs use first. If Codex is stopped, that is where you let it run again. The panel speaks English and Korean, with a button to switch.
 
 <p align="center"><img src="assets/panel-en.png" alt="The control panel, showing usage, mode buttons and the latest runs" width="60%"></p>
 
 You need Claude Code 2.1.286 or later. It draws in the terminal, in the Code tab of the Claude desktop app and in the VS Code extension. In other places, `/codex-panel` answers in text or isn't there; use the commands below. Opening it starts no Codex run and uses no tokens.
+
+**Is Codex working right now?** While it is, a line above the message box says so in every local chat, with the project, the job, how long it has been going and how many helpers it has. It covers all your projects: runs Claude started, and chats in the Codex app on the same computer. Ten minutes without a sign of life are shown as well. When Codex finishes, the line goes away. **Details** opens the panel with every job, and **Hide** removes the line from that chat. The plugin reads this every 20 seconds from the files Codex keeps on your computer. Work that Codex does in the cloud isn't in them.
 
 ### Commands and the stop guard
 

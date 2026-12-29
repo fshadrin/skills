@@ -70,9 +70,12 @@ export function readTail(text: string): { isWorking: boolean | null; startedAt: 
 
 /** The first line of the first message, short enough for one line. */
 export function readTitle(text: string): string | null {
-  const at = text.search(/"item":\{"type":"UserMessage"/)
-  const message = at < 0 ? null : value(text.slice(at), 'text')
-  const line = message?.split('\n').map(one => one.replace(/^[#>*\s-]+/, '').trim()).find(Boolean)
+  const item = /"item":\{"type":"(?:(UserMessage)"|FunctionCallOutput",[^{}]{0,300}?"kind":"delegation")/.exec(text)
+  const rest = item ? text.slice(item.index) : ''
+  // A chat that another chat of the Codex app opened begins with an order. Who it is for says more than how it starts.
+  const order = item && !item[1] ? (/<input>\s*([\s\S]*?)\s*(?:<\/input>|$)/.exec(value(rest, 'output') ?? '')?.[1] ?? null) : null
+  const message = order === null ? (item?.[1] ? value(rest, 'text') : null) : (/\bYou are (?:the |an? )?([^.\n]{3,80})/.exec(order)?.[1] ?? order)
+  const line = message?.split('\n').map(one => one.replace(/^[#>*\s-]+/, '').replace(/[\\\s]+$/, '')).find(Boolean)
   return !line ? null : line.length > 90 ? `${line.slice(0, 89).trimEnd()}…` : line
 }
 
