@@ -2,6 +2,13 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.13.0 (2026-12-29)
+
+- **See whether Codex is working, in every chat.** While Codex works on anything, a line above the message box names the project, the job, how long it has been going and its helpers. **Details** opens the control panel, **Hide** removes the line from that chat.
+- The panel's "Working now" is at the top and lists every job on the computer, in all projects and for both accounts: runs Claude started, and chats in the Codex app with their helpers. When there is none, it says so. A job without a sign of life for 10 minutes is marked, and after 2 hours it is no longer listed.
+- It reads Codex's own session files every 20 seconds. No program is started and no tokens are used. Before, the panel looked for unfinished runs in codex-handoff's folder: it missed the Codex app, listed reviews that were recorded by hand as running, and was slow with thousands of runs.
+- `cx.sh panel` no longer prints `running` lines.
+
 ## 1.12.0 (2026-12-29)
 
 - **New budget mode: Two lanes,** for a large Claude plan together with a large ChatGPT plan. Claude and Codex build separate pieces at the same time, and the model that didn't build a piece reviews it. Codex's lane closes while its week is ahead of pace. A problem that survives two repairs goes to the other model, every piece gets a fresh session, and each batch ends in something the user can open. How it works: `references/two-lanes.md`. Its effect on quality, speed and usage isn't measured yet.
