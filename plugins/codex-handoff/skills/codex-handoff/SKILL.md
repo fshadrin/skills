@@ -95,7 +95,7 @@ For the rest, the user picks a mode with a line such as "use max quality" or "Cl
 | Fix rounds | Up to 3 | Up to 3 | 1 (`CX_ROUNDS=1`) | Up to 3; a stuck one goes to the other model | Up to 3 |
 | Codex's effort | Script defaults; `medium` for simple lookups | Script defaults; `medium` for simple lookups | `medium` | `medium`; `high` for builds | `xhigh`; `max` for the hardest decision |
 
-**Two lanes:** read `references/two-lanes.md` before the work is cut into pieces. It says what goes to which model, how many pieces run at once, how Codex's pace opens and closes its lane, and when the other model takes over a repair. It needs the lead mode Auto.
+**Two lanes:** read `references/two-lanes.md` before the work is cut into pieces. It says which jobs are clear enough for Claude to build alone with one Codex review, what else goes to which model, how many pieces run at once, how Codex's pace opens and closes its lane, and when the other model takes over a repair. It needs the lead mode Auto.
 
 **In every budget mode:** safety and project rules hold, and Claude reads the diff and runs the checks itself (step 6). Risky changes always get an independent review. Choices that are hard to undo always need both models to agree, or the user's recorded decision. The fix-round limit is a hard stop (step 7).
 

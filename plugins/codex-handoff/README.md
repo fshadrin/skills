@@ -86,7 +86,7 @@ The first time, Claude asks which Claude and ChatGPT plans you have and which on
 | `use Codex-first` | Codex plans and builds. The easiest on your Claude plan |
 | `use Claude-first` | Claude plans and builds, which spares your ChatGPT plan |
 | `use best value` | Less effort, one round of fixes, no extra reviewer on ordinary work when Claude runs on Opus or stronger |
-| `use two lanes` | For two large plans. Claude and Codex build separate pieces at the same time, and the one that didn't build a piece reviews it. When Codex's week runs ahead of pace, it stops building and only reviews |
+| `use two lanes` | For two large plans. Claude and Codex build separate pieces at the same time, and the one that didn't build a piece reviews it. When Codex's week runs ahead of pace, it stops building and only reviews. A job with clear instructions that tests can check isn't split: Claude builds it and Codex reviews it once |
 | `use max quality` | The most thinking, and reviews from both models |
 
 Big, risky and creative work always gets max quality, unless you turn it off for that task.
