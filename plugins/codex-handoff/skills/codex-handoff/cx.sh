@@ -599,13 +599,6 @@ if [ "${1:-}" = panel ]; then
   # The account in use, whether the second one can be used, which comes first, who decided that, and whether the other one has plenty left.
   out tz "$(date +%z)"; out account "$acct" "$can" "$pref" "$by" "$other_room"
   show main; [ "$can" != ok ] || show backup
-  # Runs in progress: started, not finished, and still inside their time limit. The list of processes is not read here.
-  perl -e 'my ($runs, $now) = @ARGV; opendir(my $d, $runs) or exit 0;
-    for my $task (sort readdir $d) { next if $task =~ /^\./; opendir(my $t, "$runs/$task") or next; my %f = map { $_ => 1 } readdir $t;
-      for my $f (sort keys %f) { next unless $f =~ /^(.+)-run\.txt$/; my $n = $1; next if $f{"$n-exit.txt"};
-        my $s = (stat "$runs/$task/$f")[9] or next; open(my $h, "<", "$runs/$task/$f") or next; my ($m) = split / /, <$h> // "";
-        my $max = $m eq "build" ? 5400 : $m eq "fix" ? 3600 : 1800; next if $now - $s > $max + 60;
-        print join("\t", "running", $task, $n, $m, $s), "\n" } }' "$home/runs" "$now" 2>/dev/null
   out end; exit 0
 fi
 # restart-check: would a restart cut off a Codex run? It reads the run folders and the list of processes, and starts,

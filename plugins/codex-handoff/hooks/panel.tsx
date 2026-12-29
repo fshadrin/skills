@@ -4,13 +4,16 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { AccountUsage, Chat, Lang, Panel, Records, UsageWindow } from '../types'
-import { BUDGETS, LEADS, gitBash, known, native, parseUsage, readRecords } from './panel-data'
+import type { AccountUsage, Chat, Job, Lang, Live, Panel, Records, UsageWindow } from '../types'
+import { BUDGETS, LEADS, gitBash, known, native, parsePlans, parseUsage, readRecords } from './panel-data'
+import { QUIET, findJobs } from './panel-running'
+import type { Files, Known } from './panel-running'
 import { ago, status, when, words } from './panel-words'
 import type { Words } from './panel-words'
 
 const PANE = 'codex-panel'
 const MINUTE = 60_000
+const LOOK = 20_000
 const panel = atom(
   { plugin: 'codex-handoff', key: 'panel' } as const,
   {
@@ -20,6 +23,7 @@ const panel = atom(
   { shape: 'panel-1' },
 )
 const chat = atom({ plugin: 'codex-handoff', key: 'chat' } as const, { tell: [] } as Chat, { shape: 'chat-1' })
+const live = atom({ plugin: 'codex-handoff', key: 'live' } as const, null as Live, { shape: 'live-1' })
 
 type $ = EngineInterface
 const patch = ($: $, part: Partial<Panel>) => update($, panel, now => ({ ...now, ...part }))
@@ -50,6 +54,32 @@ async function records($: $): Promise<Records> {
   )
   const files = { plans: plans ?? '', runs: runs ?? '', reviews: reviews ?? '', stopped: stopped ?? null }
   return readRecords(files, await $.clock.now())
+}
+
+/** The Codex folders of both accounts. */
+async function codexHomes($: $): Promise<string[]> {
+  const user = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE')) || ''
+  const main = native((await $.env.get('CODEX_HOME')) || `${user}/.codex`)
+  const { codex_backup: second } = parsePlans((await text($, `${await folder($)}/plans.md`)) ?? '')
+  return [...new Set([main, ...(second ? [native(second)] : [])].map(path => path.replace(/\/+$/, '')))]
+}
+
+const seen: Known = new Map()
+let looking: Promise<void> | null = null
+/** Looks what Codex is working on. Two looks never overlap. */
+function lookNow($: $): Promise<void> {
+  looking ??= (async () => {
+    try {
+      const at = await $.clock.now()
+      const files: Files = { list: path => $.fs.list(path), read: (path, range = {}) => $.fs.read(path, range), stat: path => $.fs.stat(path) }
+      const jobs = await findJobs(files, await codexHomes($), at, seen)
+      const before = await read($, live)
+      if (before === null || jobs.length > 0 || before.jobs.length > 0) await update($, live, now => ({ jobs, at, isHidden: now?.isHidden ?? false }))
+    } finally {
+      looking = null
+    }
+  })()
+  return looking
 }
 
 async function bash($: $): Promise<string> {
@@ -139,8 +169,19 @@ const mode = (list: readonly string[], here: string | undefined, saved: string |
 const line = (w: Words, one: UsageWindow) =>
   `${w.window(one.minutes)}: ${one.isOld ? w.old : [w.used(one.used), one.gone === null ? '' : w.gone(one.gone)].filter(Boolean).join(' · ')}`
 
+const minutes = (ms: number) => Math.max(0, Math.floor(ms / MINUTE))
+/** How long a job runs, who started it and its helpers, and since when it is silent. */
+function facts(w: Words, job: Job, time: number): { text: string; quiet: string } {
+  const silent = time - job.lastAt
+  return {
+    text: [w.lasts(minutes(time - job.startedAt)), w.via[job.via], job.helpers.length ? w.helpers(job.helpers.length) : ''].filter(Boolean).join(' · '),
+    quiet: silent >= QUIET ? w.quiet(minutes(silent)) : '',
+  }
+}
+const what = (job: Job) => [job.project, job.title ?? job.task].filter(Boolean).join(': ')
+
 /** The panel as text, for where no panel is drawn: a phone, or a chat on the web. */
-function summary(now: Panel, here: Chat): string {
+function summary(now: Panel, here: Chat, jobs: Job[], time: number): string {
   const w = words[now.lang]
   const { usage, records: kept } = now
   const accounts = usage?.accounts ?? []
@@ -151,17 +192,31 @@ function summary(now: Panel, here: Chat): string {
     status(w, one, usage, kept?.plans.tighter),
   ])
   const modes = [mode(BUDGETS, here.budget, kept?.plans.budget, false), mode(LEADS, here.lead, kept?.plans.lead, false)]
+  const working = jobs.map(job => {
+    const { text: how, quiet } = facts(w, job, time)
+    return `- ${what(job)} (${[how, quiet].filter(Boolean).join(' · ')})`
+  })
   return [
+    ...(working.length ? [`${w.running}:`, ...working] : [w.idle]),
     ...stoppedLine,
     ...(now.problem ? [`${w.failedScript}: ${now.problem}`] : lines),
     ...(modes.some(Boolean) ? [`${w.modes}: ${modes.filter(Boolean).join(' · ')}`] : []),
-    ...(usage?.running.length ? [`${w.running}: ${usage.running.map(r => `${r.task} / ${r.name}`).join(', ')}`] : []),
     ...(kept ? [`${w.week}: ${w.runs(kept.week.runs)} · ${w.tokens(kept.week.tokens)}`] : []),
   ].filter(Boolean).join('\n')
 }
 
 const tone = (step: string): string =>
   step === '0' ? 'success' : step === '1' || step === '2' || step === 'resumed' ? 'warning' : step === '3' || step === '4' ? 'error' : 'inactive'
+
+async function openPanel($: $, lang: Lang): Promise<boolean> {
+  await patch($, { lang, isOpen: true, isConfirming: false, note: null, isChecking: false, records: await records($) })
+  const { isPlaced } = await $.ui.open({ id: PANE, title: 'Codex', rows: 40, columns: 62 })
+  if (isPlaced) {
+    void lookNow($)
+    void check($)
+  }
+  return isPlaced
+}
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -171,6 +226,12 @@ export const register: Register = on => {
       argumentHint: '[en|ko]',
       immediate: true,
     })
+    await patch($, { lang: await firstLang($) })
+    // What Codex works on, in every chat somebody looks at: a few small reads, no program and no tokens.
+    if (e.isInteractive) {
+      void lookNow($)
+      $.clock.every(LOOK, () => lookNow($))
+    }
     // While the panel is open: the files each minute, and the script when a run has ended since, at most every 5 minutes.
     $.clock.every(MINUTE, async () => {
       const now = await read($, panel)
@@ -178,7 +239,7 @@ export const register: Register = on => {
       const fresh = await records($)
       await patch($, { records: fresh })
       const age = (await $.clock.now()) - (now.usage?.checkedAt ?? 0)
-      const isBusy = fresh.lastRun !== now.records?.lastRun || (now.usage?.running.length ?? 0) > 0
+      const isBusy = fresh.lastRun !== now.records?.lastRun || ((await read($, live))?.jobs.length ?? 0) > 0
       if (age >= 15 * MINUTE || (isBusy && age >= 5 * MINUTE)) await check($)
     })
     return next(e)
@@ -188,15 +249,10 @@ export const register: Register = on => {
     const asked = e.args.trim().toLowerCase()
     const lang = asked === 'ko' || asked === 'en' ? asked : await firstLang($)
     if (asked === lang) await $.store.set('panel-lang', lang)
-    await patch($, { lang, isOpen: true, isConfirming: false, note: null, isChecking: false, records: await records($) })
-    const { isPlaced } = await $.ui.open({ id: PANE, title: 'Codex', rows: 40, columns: 62 })
-    if (isPlaced) {
-      void check($)
-      return { text: words[lang].opened }
-    }
-    await check($)
+    if (await openPanel($, lang)) return { text: words[lang].opened }
+    await Promise.all([lookNow($), check($)])
     await patch($, { isOpen: false })
-    return { text: summary(await read($, panel), await read($, chat)) }
+    return { text: summary(await read($, panel), await read($, chat), (await read($, live))?.jobs ?? [], await $.clock.now()) }
   })
 
   on('ui.close', async ($, e, next) => {
@@ -226,6 +282,30 @@ export const register: Register = on => {
     return done
   })
 
+  // One line above the message box while Codex works on anything, in whatever project.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const now = await read($, live)
+    const first = now?.jobs[0]
+    if (!now || !first || now.isHidden || e.props.hasSurvey) return next(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const { lang } = await read($, panel)
+    const w = words[lang]
+    const { text: how, quiet } = facts(w, first, now.at)
+    return (
+      <Box justifyContent="space-between" columnGap={1}>
+        <Text wrap="truncate-end">
+          <Text color="success">●</Text> <Text bold>{w.working(now.jobs.length)}</Text> · {what(first)} <Text dimColor>({how})</Text>
+          {quiet !== '' && <Text color="warning"> · {quiet}</Text>}
+          {now.jobs.length > 1 && <Text dimColor> · {w.more(now.jobs.length - 1)}</Text>}
+        </Text>
+        <Box columnGap={1} flexShrink={0}>
+          <Button key="live-open" onPress={() => openPanel($, lang)}>{w.details}</Button>
+          <Button key="live-hide" onPress={() => update($, live, old => old && { ...old, isHidden: true })}>{w.hide}</Button>
+        </Box>
+      </Box>
+    )
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const now = await read($, panel)
@@ -235,6 +315,7 @@ export const register: Register = on => {
     const { usage, records: kept } = now
     const plans = kept?.plans ?? {}
     const isTerminal = e.surface === 'terminal'
+    const working = await read($, live)
 
     const bar = (used: number, color: string) => (
       <Box width="100%" height={isTerminal ? 1 : 0.3} backgroundColor="promptBorder">
@@ -317,6 +398,25 @@ export const register: Register = on => {
         )}
 
         <Box flexDirection="column">
+          <Text bold>{w.running}</Text>
+          {!working && <Text dimColor>{w.checking}</Text>}
+          {working?.jobs.length === 0 && <Text dimColor>{w.idle}</Text>}
+          {working?.jobs.map(job => {
+            const { text: how, quiet } = facts(w, job, time)
+            return (
+              <Box flexDirection="column">
+                <Text wrap="truncate-end">
+                  <Text color={quiet ? 'warning' : 'success'}>●</Text> <Text bold>{job.project}</Text>{job.title ?? job.task ? `: ${job.title ?? job.task}` : ''}
+                </Text>
+                <Text dimColor>{how}</Text>
+                {job.helpers.length > 0 && <Text dimColor wrap="truncate-end">{job.helpers.join(', ')}</Text>}
+                {quiet !== '' && <Text color="warning">{quiet}</Text>}
+              </Box>
+            )
+          })}
+        </Box>
+
+        <Box flexDirection="column">
           <Box justifyContent="space-between">
             <Text bold>{w.usage}</Text>
             <Button key="check" onPress={async () => { if (!(await read($, panel)).isChecking) void check($) }}>
@@ -393,17 +493,6 @@ export const register: Register = on => {
             <Text dimColor>{plans.codex_out?.toLowerCase() === 'carry-on' ? w.carryOn : w.waits}</Text>
           </Box>
         ) : <Text color="warning">{w.noPlans}</Text>)}
-
-        {usage && usage.running.length > 0 && (
-          <Box flexDirection="column">
-            <Text bold>{w.running}</Text>
-            {usage.running.map(r => (
-              <Text wrap="truncate-middle">
-                {r.task} / {r.name} <Text dimColor>{w.kinds[r.mode] ?? r.mode} · {ago(w, time - r.since * 1000)}</Text>
-              </Text>
-            ))}
-          </Box>
-        )}
 
         {kept && (
           <Box flexDirection="column">

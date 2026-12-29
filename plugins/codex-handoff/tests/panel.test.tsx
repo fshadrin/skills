@@ -4,6 +4,8 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
 import { gitBash, native, parseUsage, readRecords } from '../hooks/panel-data'
+import { findJobs, idTime, readTitle } from '../hooks/panel-running'
+import type { Files, Known } from '../hooks/panel-running'
 import { when, words } from '../hooks/panel-words'
 
 const NOW = Date.UTC(2030, 0, 10, 12, 0)
@@ -26,7 +28,6 @@ const ONE = [
   'account\tmain\tnone',
   `usage\tmain\t1\t${at(NOW)}\tno`,
   `window\tmain\t10080\t56\t43\t${at(NOW) + 4 * 86400}\tlive`,
-  `running\tsearch-box\tfix-1\tfix\t${at(NOW) - 600}`,
   'end',
 ].join('\n')
 const TWO = [
@@ -39,17 +40,68 @@ const TWO = [
   'end',
 ].join('\n')
 
-type World = { files: Record<string, string>; panel: string; ran: string[][]; isPlaced: boolean; error: string; prompts: (readonly string[] | undefined)[] }
+// Codex's own files, as Codex CLI 0.180 and the Codex app write them.
+const CODEX = '/home/someone/.codex'
+const stamp = (ms: number) => new Date(ms).toISOString()
+const uuid = (ms: number, n: number) => `${ms.toString(16).padStart(12, '0').replace(/^(.{8})/, '$1-')}-7000-8000-${String(n).padStart(12, '0')}`
+const row = (ms: number, type: string, payload: object) => `${JSON.stringify({ timestamp: stamp(ms), ordinal: 1, type, payload })}\n`
+const turn = (ms: number, type: 'task_started' | 'task_complete' | 'turn_aborted', began = ms) => row(ms, 'event_msg', { type, turn_id: uuid(began, 9) })
+type Made = { n: number; born: number; cwd: string; parent?: string; helper?: string; app?: boolean; title?: string; rest: string; lock?: boolean; home?: string; day?: number }
+/** Adds one session file, and its lock unless told not to. Returns its id and its path. */
+function session(files: Record<string, string>, one: Made): { id: string; path: string } {
+  const id = uuid(one.born, one.n)
+  const home = one.home ?? CODEX
+  const path = `${home}/sessions/${stamp(one.day ?? one.born).slice(0, 10).replaceAll('-', '/')}/rollout-x-${id}.jsonl`
+  const helper = one.parent ? { parent_thread_id: one.parent, source: { subagent: { thread_spawn: { parent_thread_id: one.parent, agent_path: `/root/${one.helper}` } } }, agent_path: `/root/${one.helper}` } : {}
+  files[path] =
+    row(one.born, 'session_meta', { session_id: one.parent ?? id, id, cwd: one.cwd, originator: one.app ? 'Codex Desktop' : 'codex_exec', ...helper, base_instructions: { text: 'You are "Codex". '.repeat(900) } }) +
+    row(one.born, 'response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '# AGENTS.md instructions' }] }) +
+    (one.title ? row(one.born, 'event_msg', { type: 'item_completed', turn_id: uuid(one.born, 9), item: { type: 'UserMessage', id: 'x', content: [{ type: 'text', text: one.title }] } }) : '') +
+    one.rest
+  if (one.lock !== false) files[`${home}/thread-writer-locks/${id}.lock`] = ''
+  return { id, path }
+}
+const TREE = '/home/someone/codex-handoff/worktrees/shop-search-box'
+/** A run through codex-handoff that began 12 minutes ago, in a worktree of the project "shop". */
+const RUN = (): Record<string, string> => {
+  const files: Record<string, string> = { [`${TREE}/.git`]: 'gitdir: /home/someone/shop/.git/worktrees/shop-search-box\n' }
+  session(files, { n: 1, born: NOW - 12 * 60_000, cwd: TREE, title: '# Build the "search" box\n\nMore.', rest: turn(NOW - 12 * 60_000, 'task_started') + row(NOW - 60_000, 'response_item', {}) })
+  return files
+}
+/** `Files` over a plain object, with a count of the bytes read. */
+const disk = (all: Record<string, string>) => {
+  const count = { bytes: 0 }
+  const get = async (path: string) => {
+    if (all[path] === undefined) throw new Error('ENOENT')
+    return all[path]
+  }
+  const files: Files = {
+    list: async path => {
+      const names = Object.keys(all).filter(one => one.startsWith(`${path}/`)).map(one => ({ name: one.slice(path.length + 1) }))
+      if (!names.length) throw new Error('ENOENT')
+      return names
+    },
+    stat: async path => ({ size: (await get(path)).length }),
+    read: async (path, { offset = 0, length = Infinity } = {}) => {
+      const part = (await get(path)).slice(offset, offset + length)
+      count.bytes += part.length
+      return part
+    },
+  }
+  return { files, count }
+}
+
+type World = { codex: Record<string, string>;  files: Record<string, string>; panel: string; ran: string[][]; isPlaced: boolean; error: string; prompts: (readonly string[] | undefined)[] }
 
 /** What stands for the computer: files, cx.sh and the chat. */
 function computer(on: On, change: Partial<World> = {}, env: Record<string, string> = {}): World {
-  const world: World = { files: { ...FILES }, panel: ONE, ran: [], isPlaced: true, error: '', prompts: [], ...change }
+  const world: World = { codex: {}, files: { ...FILES }, panel: ONE, ran: [], isPlaced: true, error: '', prompts: [], ...change }
   mock.env(on, { HOME: '/home/someone', LANG: 'en_US.UTF-8', ...env })
   mock.store(on)
   const file = (path: string) => {
     // On Windows the engine hands over D:\\home\\someone\\... for /home/someone/...
     const plain = path.replaceAll('\\', '/').replace(/^[A-Za-z]:/, '')
-    const text = plain.startsWith(`${HOME}/`) ? world.files[plain.slice(HOME.length + 1)] : undefined
+    const text = (plain.startsWith(`${HOME}/`) ? world.files[plain.slice(HOME.length + 1)] : undefined) ?? world.codex[plain]
     if (text === undefined) throw new Error(`no such file: ${path}`)
     return text
   }
@@ -59,7 +111,11 @@ function computer(on: On, change: Partial<World> = {}, env: Record<string, strin
   on('ui.open', () => ({ value: { isPlaced: world.isPlaced } }) as never)
   on('ui.close', () => ({ value: undefined }))
   on('fs.stat', (_, e) => ({ value: { size: file(e.path).length, kind: 'file', mtimeMs: 0 } }) as never)
-  on('fs.read', (_, e) => ({ value: file(e.path) }) as never)
+  on('fs.read', (_, e) => {
+    const { offset = 0, length = Infinity } = e as { offset?: number; length?: number }
+    return { value: file(e.path).slice(offset, offset + length) } as never
+  })
+  on('fs.list', async (_, e) => ({ value: await disk(world.codex).files.list((e.path ?? '').replaceAll('\\', '/').replace(/^[A-Za-z]:/, '')) }) as never)
   on('process.run', (_, e) => {
     const argv = [...(e as unknown as { argv: string[] }).argv]
     world.ran.push(argv)
@@ -93,7 +149,7 @@ test('usage, modes, runs and the week, on every surface', async ($, on) => {
     const ui = await $.ui.mount({ ...PANE, surface })
     for (const text of [
       '56% used', '43% of the time gone', 'Resets Mon 14 Jan, 21:00', 'Ahead of pace', 'Checked just now',
-      'Claude Max (Opus) · ChatGPT Plus', 'search-box / fix-1', 'login-page / review-1', '· failed',
+      'Claude Max (Opus) · ChatGPT Plus', 'search-box / build', 'login-page / review-1', '· failed',
       '2 runs · 5M tokens', '1 reviews recorded: 4 problems found, 3 confirmed',
     ])
       expect(await ui.find({ type: 'Text', text }), `${surface}: ${text}`).toBeDefined()
@@ -234,7 +290,7 @@ const closer = {
 }
 test('while it is open the files are read each minute, and nothing runs once it is closed', { plugins: [closer] }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
-  const world = computer(on)
+  const world = computer(on, { codex: RUN() })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(60 * 60_000)
   expect(world.ran.length).toBe(0)
@@ -248,6 +304,109 @@ test('while it is open the files are read each minute, and nothing runs once it 
   await $.command.run({ command: 'close-it', args: '' } as never)
   await clock.advance(60 * 60_000)
   expect(world.ran.length).toBe(2)
+})
+
+const BAND = { plugin: 'codex-handoff', component: 'AbovePrompt', props: { hasSurvey: false, bodyColumns: 100 } } as const
+const start = ($: Engine) => $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+test('what Codex works on stands above the message box in every chat, and goes when it is done', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const world = computer(on, { codex: RUN() })
+  await start($)
+  await clock.settle()
+  for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface } as never)
+    for (const text of ['Codex is working', 'shop: Build the "search" box', '12 min · codex-handoff'])
+      expect(await ui.find({ type: 'Text', text }), `${surface}: ${text}`).toBeDefined()
+    await ui.unmount()
+  }
+  expect(world.ran.length).toBe(0)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as never)
+  const path = Object.keys(world.codex).find(one => one.endsWith('.jsonl')) ?? ''
+  await clock.advance(10 * 60_000)
+  expect(await ui.find({ type: 'Text', text: 'no sign of life for 11 min' })).toBeDefined()
+  world.codex[path] += turn(NOW + 11 * 60_000, 'task_complete', NOW - 12 * 60_000)
+  await clock.advance(60_000)
+  expect(await ui.find({ type: 'Text', text: 'Codex is working' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('its buttons open the panel and hide the line for this chat', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const world = computer(on, { codex: RUN() })
+  await start($)
+  await clock.settle()
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as never)
+  await $.ui.press(press('live-open'))
+  await clock.settle()
+  expect(world.ran.length).toBe(1)
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  for (const text of ['Working now', 'shop', '12 min · codex-handoff']) expect(await pane.find({ type: 'Text', text }), text).toBeDefined()
+  await $.ui.press(press('live-hide'))
+  await clock.advance(60_000)
+  expect(await ui.find({ type: 'Text', text: 'Codex is working' })).toBeUndefined()
+  expect(await pane.find({ type: 'Text', text: '13 min · codex-handoff' })).toBeDefined()
+  await pane.unmount()
+  await ui.unmount()
+})
+
+test('the panel says so when Codex works on nothing, and so does the text answer', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const world = computer(on)
+  await open($)
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: words.en.idle })).toBeDefined()
+  await ui.unmount()
+  world.isPlaced = false
+  expect((await open($))?.text).toContain(words.en.idle)
+  world.codex = RUN()
+  expect((await open($))?.text).toContain('- shop: Build the "search" box (12 min · codex-handoff)')
+})
+
+test('working, waiting, cut off: only what works is found, with its helpers', async () => {
+  const H = 3_600_000
+  const all = RUN()
+  const born = NOW - 30 * H
+  const app = session(all, { n: 2, born, day: born + 13 * H, cwd: 'D:\\Work\\garden', app: true, title: 'Plan the garden', rest: turn(born, 'task_started') + turn(NOW - H, 'task_complete', born) })
+  for (const [n, helper] of [[3, 'watering'], [4, 'plants']] as const)
+    session(all, { n, born: NOW - n * 60_000, cwd: 'D:\\Work\\garden', app: true, parent: app.id, helper, rest: turn(NOW - n * 60_000, 'task_started') })
+  session(all, { n: 5, born: NOW - 5 * 60_000, cwd: '/x/waits', app: true, rest: turn(NOW - 5 * 60_000, 'task_started') + turn(NOW, 'turn_aborted') })
+  session(all, { n: 6, born: NOW - 5 * H, cwd: '/x/cut-off', app: true, rest: turn(NOW - 3 * H, 'task_started') })
+  session(all, { n: 7, born: NOW - 5 * 60_000, cwd: '/x/closed', lock: false, rest: turn(NOW - 5 * 60_000, 'task_started') })
+  session(all, { n: 8, born: NOW - 60_000, cwd: '/x/just-opened', rest: '' })
+  const words = JSON.stringify(turn(NOW, 'task_complete'))
+  const long = session(all, { n: 9, born: NOW - 2 * H, cwd: '/x/long', home: '/second', rest: turn(NOW - 2 * H, 'task_started') + row(NOW, 'response_item', { turn_id: uuid(NOW - 2 * H, 9), text: words }).repeat(3000) })
+  all['/home/someone/.codex/thread-writer-locks/.coordination.lock'] = ''
+  const { files, count } = disk(all)
+  const known: Known = new Map()
+  const homes = [CODEX, '/second']
+  const jobs = await findJobs(files, homes, NOW, known)
+  expect(jobs.map(job => [job.project, job.task, job.title, job.via, job.helpers.join(), NOW - job.startedAt])).toEqual([
+    ['garden', null, 'Plan the garden', 'app', 'plants,watering', 4 * 60_000],
+    ['shop', 'shop-search-box', 'Build the "search" box', 'handoff', '', 12 * 60_000],
+    ['long', null, null, 'other', '', 2 * H],
+  ])
+  // Nothing new: nothing but the untitled one's opening is read again. Then its end, and a new turn of another.
+  all[long.path] += turn(NOW, 'task_complete', NOW - 2 * H)
+  all[app.path] += turn(NOW + 1000, 'task_started')
+  count.bytes = 0
+  const later = await findJobs(files, homes, NOW + 2000, known)
+  expect(later.map(job => job.project)).toEqual(['garden', 'shop'])
+  expect(later[0]?.startedAt).toBe(NOW + 1000)
+  expect(count.bytes < 10_000).toBe(true)
+})
+
+test('a Codex that keeps no locks, and pieces of its files', async () => {
+  const all: Record<string, string> = {}
+  session(all, { n: 1, born: NOW, cwd: '/x/one', lock: false, rest: turn(NOW, 'task_started') })
+  session(all, { n: 2, born: NOW, cwd: '/x/two', lock: false, rest: turn(NOW, 'task_started') + turn(NOW, 'task_complete') })
+  expect((await findJobs(disk(all).files, [CODEX], NOW, new Map())).map(job => job.project)).toEqual(['one'])
+  expect(await findJobs(disk({}).files, [CODEX], NOW, new Map())).toEqual([])
+  expect(idTime('01a2b679-9779-7a53-b31c-0585066c852b')).toBe(0x01a2b6799779)
+  expect(idTime('not-an-id')).toBeNull()
+  expect(readTitle('{"item":{"type":"UserMessage","content":[{"type":"text","text":"cut')).toBeNull()
+  expect(readTitle(`{"item":{"type":"UserMessage","content":[{"type":"text","text":"${'a'.repeat(200)}"`)?.length).toBe(90)
 })
 
 test('paths, cut-short answers and logs of other versions', () => {
