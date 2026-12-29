@@ -3,6 +3,7 @@
 # Run: bash tests/cx-test.sh [unix|cmd] [perl]   (cmd: a Windows codex.cmd; perl: pretend there is no timeout command)
 set -- "$(cd "$(dirname "$0")/.." && pwd)/skills/codex-handoff/cx.sh" "${1:-unix}" "${2:-}"
 # Nothing of the user's own setup may leak in: with their codex-handoff folder set, the resume tests would clear a real stop.
+unset CX_TEST_WRITE CX_TEST_DELETE
 unset CODEX_HOME CODEX_HANDOFF_HOME CODEX_HANDOFF_WORKTREES CX_EFFORT CX_MODEL CX_ROUNDS CX_EXTRA_ROUND CX_LOW_OK CX_BUDGET CX_LEAD CX_CLAUDE
 B() { printf 'brief\nAnswer each: none\n'; }  # a brief whose report has no fixed form
 set -e; CX=$1; T=$(mktemp -d); gitdir=$(dirname "$(command -v git)"); export HOME="$T/home with space"; H="$HOME/codex-handoff"; R="$H/runs/self"; W="$H/worktrees/self"; W2=$W-b
@@ -24,11 +25,13 @@ case "$NORESUME $*" in 1*" resume "*) echo '{"type":"error","message":"no rollou
 [ -n "$BURN" ] && echo "$BURNLINE" >> "$BURN"
 while [ $# -gt 0 ]; do [ "$1" = -o ] && [ -z "$NOANSWER" ] && printf '%s\n' "${ANSWER:-answer}" > "$2"; [ "$1" = -o ] && [ -n "$STDIN" ] && cat > "$STDIN"; shift; done
 [ -n "$WRITES" ] && for f in $WRITES; do echo "$SID $$" >> "$f"; done
+[ -z "$CX_TEST_WRITE" ] || printf 'new\n' > "$CX_TEST_WRITE"
+[ -z "$CX_TEST_DELETE" ] || rm -- "$CX_TEST_DELETE"
 echo "{\"type\":\"thread.started\",\"thread_id\":\"$SID\"}"; echo '{"type":"turn.completed"}'
 F
 chmod +x "$T/bin/codex"
 else printf '%s\r\n' '@echo off' 'echo %*>>"%~dp0..\args"' 'if "%1"=="login" (echo %LOGIN%& exit /b 0)' 'if "%LIMITIN%"=="main" if not "%CODEX_HOME%"=="" set LIMITHIT=' 'if "%LIMITIN%"=="backup" if "%CODEX_HOME%"=="" set LIMITHIT=' 'if not "%LIMITHIT%"=="" (echo {"type":"thread.started","thread_id":"%SID%"}& echo {"type":"turn.failed","error":{"message":"%LIMITHIT%"}}& exit /b 1)' 'echo {"type":"thread.started","thread_id":"%SID%"}' 'echo {"type":"turn.completed"}' 'if "%NOANSWER%"=="" call :w %*' 'exit /b 0' ':w' 'if "%~1"=="" exit /b 0' 'if "%~1"=="-o" goto o' 'shift' 'goto w' ':o' 'echo answer>%2' > "$T/bin/codex.cmd"; fi
-cd "$T/main"; git init -q .; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
+cd "$T/main"; git init -q .; git config core.autocrlf false; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
 git worktree add -q "$W" -b cx/self; git worktree add -q "$W2" -b cx/self-b; mkdir "$T/x"; git worktree add -q "$T/x/self" -b cx/elsewhere
 for n in a b c d e f g h i j partial -x; do B > "$R/$n-brief.md"; B > "$T/outside/$n-brief.md"; done
 set +e; fail=0; n=0
@@ -58,7 +61,9 @@ t no "run folder outside runs" "must be under" bash "$CX" read "$T/outside" e "$
 t no "fix resuming the judge" "did not build" bash "$CX" fix "$R" e "$W" judge
 t no "fix with unknown session" "did not build" bash "$CX" fix "$R" e "$W" other
 t no "fix without a session" "needs the build" bash "$CX" fix "$R" e "$W"
+printf 'May change: /bad\nMay change:\n' >> "$R/f-brief.md"
 export SID=builder; t ok "fix resuming the builder" bash "$CX" fix "$R" f "$W" builder; has "fix args" "-s workspace-write resume builder"
+n=$((n+1)); ! grep -E 'allowed files|CHANGED OUTSIDE' <<< "$out" || { echo "FAIL: fix checked the allowed files"; fail=1; }
 t no "name with a path" "run name may only" bash "$CX" read "$R" ../x "$R"
 t no "name starting with a dash" "run name may only" bash "$CX" read "$R" -x "$R"
 t no "bad effort" "unknown effort" env CX_EFFORT=silly bash "$CX" read "$R" g "$R"
@@ -531,5 +536,57 @@ if [ "$2" = unix ]; then
   br z8 "Answer each: 1"; desc="a fix that names everything"; out=$(CX_EXTRA_ROUND=z8 WRITES="both.txt stray.txt" ANSWER="$(A2 '1 | fixed | both.txt | seen' 'other | changed | ./stray.txt | the list is made from it')" bash "$CX" fix "$R" z8 "$W" builder 2>&1); says "every file this round changed is named by an answer (2)"; says "1 of 1 points fixed"
   br z9 "Answer each: none"; desc="a fix without points"; out=$(CX_EXTRA_ROUND=z9 WRITES="stray.txt" bash "$CX" fix "$R" z9 "$W" builder 2>&1); says "z9-changes.diff"; saysnot "answers:"
   rm -rf "$W/before.txt" "$W/both.txt" "$W/stray.txt" "$W/src"; git -C "$W" reset -q
+fi
+# A build can name the files it may change. Bad lines must stop it before even the sign-in check.
+bad_paths() {
+  { B; printf 'May change: %s\n' "$1"; } > "$R/paths-brief.md"
+  t no "bad May change: $1" "$2" bash "$CX" build "$R" paths "$W"
+}
+was=$(wc -l < "$A")
+bad_paths '  ' 'empty'
+bad_paths 'a, , b' 'empty'
+bad_paths 'a,' 'empty'
+bad_paths 'a, C:/x' 'relative'
+bad_paths 'C:\x' 'relative'
+bad_paths '/x' 'relative'
+bad_paths '\\server\share' 'relative'
+bad_paths 'a/../b' '..'
+bad_paths 'a..b' '..'
+bad_paths $'a\nMay change: b' 'more than one'
+is2 "no call to Codex for invalid paths" [ "$was" = "$(wc -l < "$A")" ]
+is2 "no run recorded for invalid paths" [ ! -e "$R/paths-run.txt" ]
+t ok "read ignores invalid May change lines" bash "$CX" read "$R" paths "$W"
+saysnot "allowed files"; saysnot "CHANGED OUTSIDE"
+br quiet "Answer each: none"
+WRITES=quiet.txt t ok "ordinary build stays quiet" bash "$CX" build "$R" quiet "$W"
+saysnot "allowed files"; saysnot "CHANGED OUTSIDE"
+br still $'Answer each: none\nMay change: src/'
+t ok "nothing changed" bash "$CX" build "$R" still "$W"
+says "cx: only allowed files changed."; saysnot "CHANGED OUTSIDE"
+if [ "$2" = unix ]; then
+  mkdir -p "$W/src/deep" "$W/src2" "$W/other"
+  echo old > "$W/delete me"; echo prior > "$W/staged"; echo old > "$W/edit me"
+  git -C "$W" add -- 'delete me' staged
+  echo unstaged >> "$W/staged"; echo prior > "$W/untracked"
+  echo ignored.txt > "$W/.gitignore"
+  idx=$(git -C "$W" ls-files --stage)
+  br paths1 $'Answer each: none\r\nMay change:  ./exact file , src/ , other, literal[1]  \r'
+  CX_TEST_WRITE='edit me' CX_TEST_DELETE='delete me' WRITES='src/deep/new src2/new other/file literal1 ignored.txt' \
+    t ok "added, edited and deleted outside" bash "$CX" build "$R" paths1 "$W"
+  is2 "one complete list with literal paths, no earlier work" grep -Fxq 'cx: CHANGED OUTSIDE THE ALLOWED FILES: delete me, edit me, ignored.txt, literal1, other/file, src2/new.' <<< "$out"
+  saysnot "only allowed files"
+  is2 "deletion left alone" [ ! -e "$W/delete me" ]
+  is2 "edit left alone" grep -qx new "$W/edit me"
+  is2 "addition left alone" [ -s "$W/src2/new" ]
+  is2 "index left alone" [ "$idx" = "$(git -C "$W" ls-files --stage)" ]
+  br paths2 $'Answer each: 1\r\nMay change:  ./exact file , src/ , edit me  \r'
+  CX_TEST_WRITE='exact file' CX_TEST_DELETE='edit me' WRITES=src/deep/new ANSWER="$(A2 '1 | done | exact file | seen')" \
+    t ok "all changes covered" bash "$CX" build "$R" paths2 "$W"
+  says "answers: 1 of 1 points done"; saysnot "CHANGED OUTSIDE"
+  is2 "exact success line" grep -Fxq 'cx: only allowed files changed.' <<< "$out"
+  br paths3 $'Answer each: none\nMay change: src/'
+  out=$(NOANSWER=1 WRITES=staged bash "$CX" build "$R" paths3 "$W" 2>&1); x=$?
+  is2 "a failed build stays failed" [ "$x" = 1 ]
+  says "cx: CHANGED OUTSIDE THE ALLOWED FILES: staged."
 fi
 git worktree remove --force "$W"; git worktree remove --force "$W2"; cd /; rm -rf "$T"; echo "$2 ${3:-timeout}: $n checks, fail=$fail"; exit $fail

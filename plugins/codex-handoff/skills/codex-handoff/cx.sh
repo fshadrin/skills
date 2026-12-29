@@ -129,6 +129,23 @@ form() { perl -e '
   sub lines { my $f = shift; open(my $h, "<", $f) or return (); my @l = <$h>; s/[\r\n]+$// for @l; return @l; }
   my %good = (build => "done", fix => "fixed", read => "ok");
   my %rest = (build => ["not done", "not checked"], fix => ["skipped", "not checked"], read => ["problem", "not checked"]);
+  if ($cmd eq "paths") {
+    my @named = map { /^\s*May change:\s*(.*)$/ ? $1 : () } lines(shift);
+    exit 0 unless @named;
+    if (@named > 1) { print "the brief has more than one \"May change:\" line"; exit 1 }
+    my @paths = split /,/, $named[0], -1;
+    if (!@paths) { print "the \"May change:\" line is empty"; exit 1 }
+    for (@paths) {
+      s/^\s+|\s+$//g;
+      if (!length) { print "empty path in \"May change:\""; exit 1 }
+      if (m{^(?:[A-Za-z]:|[/\\])}) { print "\"May change:\" paths must be relative to the project: $_"; exit 1 }
+      if (/\.\./) { print "a \"May change:\" path may not contain .. : $_"; exit 1 }
+      s{\\}{/}g if $^O eq "msys" || $^O eq "cygwin";
+      s{(?:^|/)\K(?:\./|/)+}{}g;
+      $_ = "./" unless length;
+    }
+    print join("\n", @paths); exit 0;
+  }
   if ($cmd eq "ids") {
     my @named = map { /^[\s>*_-]*answer each[*_]*\s*:[*_]*\s*(.*?)[\s*_.]*$/i ? $1 : () } lines(shift);
     exit 0 unless @named;
@@ -765,6 +782,8 @@ case "$name" in ''|[.-]*|*[!A-Za-z0-9._-]*) die "run name may only use letters, 
 run=$(cd "$run" 2>/dev/null && here) || die "no such run folder: $2"
 brief="$run/$name-brief.md"
 [ -s "$brief" ] || die "missing or empty brief: $brief"
+may_change=
+if [ "$mode" = build ]; then may_change=$(form paths "$brief" 2>&1) || die "$may_change"; fi
 points=$(form ids "$brief" 2>&1) || die "$points"
 [ "$mode" = read ] || [ -n "$points" ] || die "the brief has no line that names its numbered points, so the report could not be checked: number the requirements, cases or findings and add a line such as 'Answer each: 1-9, C1-C4' to $brief. For work that can't be answered point by point: 'Answer each: none'"
 [ "$points" != none ] || points=
@@ -848,6 +867,39 @@ bring() {
       }
       print $l or exit 1;
     }' "$src" 2>/dev/null > "$dst.cx-new" && touch -r "$src" "$dst.cx-new" && mv "$dst.cx-new" "$dst" || { rm -f "$dst.cx-new" 2>/dev/null; return 1; }
+}
+# Compare only files outside the allowed paths. Include ignored files without putting their contents in Git.
+# Keep the names and fingerprints in memory across the run, including any account switch.
+outside_files() {
+  perl -MFile::Find -MDigest::SHA -MJSON::PP -e '
+    use strict;
+    my ($phase, $paths) = @ARGV;
+    my @allowed = split /\n/, $paths;
+    my %now;
+    # File::Find normally just warns and skips unreadable directories. Never report a clean comparison then.
+    local $SIG{__WARN__} = sub { die @_ };
+    find({no_chdir => 1, wanted => sub {
+      return if $_ eq ".";
+      if (m{/\.git$}) { $File::Find::prune = 1; return }
+      my $path = substr($_, 2);
+      my $mode = (lstat $_)[2] // die "$_: $!";
+      return if -d _;
+      for my $p (@allowed) {
+        return if $p eq "./" || $path eq $p || ($p =~ m{/$} && index($path, $p) == 0);
+      }
+      if (-l _) { $now{$path} = "link:" . (readlink($_) // die "$_: $!"); return }
+      return unless -f _;
+      open(my $h, "<:raw", $_) or die "$_: $!";
+      $now{$path} = "$mode:" . Digest::SHA->new(256)->addfile($h)->hexdigest;
+    }}, ".");
+    if ($phase eq "before") { print encode_json(\%now); exit 0 }
+    my $before = decode_json(do { local $/; <STDIN> });
+    my @changed = grep { !exists $now{$_} || $now{$_} ne $before->{$_} } keys %$before;
+    push @changed, grep { !exists $before->{$_} } keys %now;
+    s/[\r\n]/?/g for @changed;
+    print @changed ? "cx: CHANGED OUTSIDE THE ALLOWED FILES: " . join(", ", sort @changed) . ".\n"
+                   : "cx: only allowed files changed.\n";
+  ' -- "$1" "$may_change"
 }
 # The files in the worktree as they are now, new ones too, as a Git tree. The branch, the index and the files stay as
 # they are. Env files are left out.
@@ -965,6 +1017,7 @@ echo "$mode $work" > "$run/$name-run.txt" && [ -s "$run/$name-run.txt" ] || die 
 given=$brief; before_tree=
 if [ -n "$points" ]; then given="$run/$name-prompt.md"; { cat "$brief"; form text "$mode" "$points"; } > "$given" || die "cannot write $given"; fi
 [ "$mode" != fix ] || before_tree=$(tree_now)
+if [ -n "$may_change" ]; then files_before=$(outside_files before) || files_before=; fi
 begun=$(date +%s)
 launch "$session" "$given" "$limit"
 [ "$result" != limit ] || snapshot
@@ -1005,6 +1058,10 @@ echo "$rc" > "$run/$name-exit.txt"
 # Did the report answer every point, and did a fix change only what its answers name? A paid run is not refused for
 # its report: what is missing is said, and Claude looks there first.
 checked=
+if [ -n "$may_change" ]; then
+  if [ -n "$files_before" ] && comparison=$(outside_files after <<< "$files_before"); then checked="$comparison$nl"
+  else checked="cx: could not compare the allowed files. Check the work folder by hand.$nl"; fi
+fi
 if [ "$mode" = fix ] && [ "$result" != limit ]; then
   if [ -n "$before_tree" ] && after_tree=$(tree_now); then
     git diff --no-ext-diff --no-textconv --no-renames "$before_tree" "$after_tree" > "$run/$name-changes.diff" 2>/dev/null
