@@ -2,6 +2,10 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.15.0 (2026-12-29)
+
+- **Two lanes: a clear job stays whole.** Five questions decide whether a job is clear, and any doubt means it isn't. Then Claude builds it alone and Codex reviews it once. It isn't cut to fill Codex's lane, and there is no plan run. A second review runs only when a repair changed normal use. Big, risky and creative work is unchanged, and so are the other modes. The reason is one test with one run of each setup: equal results, in 10 minutes for Claude alone against 22 for two lanes and 39 with Codex's plan and reviews. That test didn't include this exact way of working, so its effect is still to be measured: these jobs are recorded in `pieces.csv` with the word `clear-job`.
+
 ## 1.14.0 (2026-12-29)
 
 - **Every finished task is recorded, whoever built it.** `cx.sh piece start` and `cx.sh piece done` write one line per task to `pieces.csv`: the modes, who built and reviewed it, the first review's findings, the repairs, the time, and the tokens Codex and Claude used. `runs-log.csv` knows only Codex's runs, so work Claude built couldn't be compared with work Codex built.
