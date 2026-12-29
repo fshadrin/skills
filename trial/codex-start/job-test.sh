@@ -19,8 +19,10 @@ echo "{\"type\":\"assistant\",\"requestId\":\"r$RANDOM$RANDOM\",\"timestamp\":\"
 cat "$STUB/reply"; exit "$(cat "$STUB/rc" 2>/dev/null || echo 0)"
 S
 chmod +x "$t/home/.local/bin/claude"
+# Git Bash splits PATH at the colon of D:/, so the pretend Claude needs its /d/ form; without it the real one would run.
+stub=$(cd "$t/home/.local/bin" && pwd); [ "$(PATH="$stub:$PATH"; command -v claude)" = "$stub/claude" ] || { echo "the pretend Claude is not first on PATH"; exit 1; }
 reply() { perl -MJSON::PP -e 'print encode_json({is_error=>JSON::PP::false,result=>"looked\n$ARGV[0]",modelUsage=>{($ARGV[1]//"claude-opus-5-6")=>{}}})' "$@" > "$t/reply"; }
-job() { HOME="$t/home" STUB="$t" CODEX_HOME="$t/codexhome" ANTHROPIC_API_KEY=k START_CX="$cx" START_SEND="${send:-yes}" START_REPO="$t/repo" START_JOBS="$t/jobs" START_SHARED="$t/shared" CODEX_THREAD_ID="${chat:-}" PATH="$t/home/.local/bin:$PATH" bash "$t/safe/job.sh" "$@" > "$t/out" 2>&1; }
+job() { HOME="$t/home" STUB="$t" CODEX_HOME="$t/codexhome" ANTHROPIC_API_KEY=k START_CX="$cx" START_SEND="${send:-yes}" START_REPO="$t/repo" START_JOBS="$t/jobs" START_SHARED="$t/shared" CODEX_THREAD_ID="${chat:-}" PATH="$stub:$PATH" bash "$t/safe/job.sh" "$@" > "$t/out" 2>&1; }
 field() { tail -n 1 "$t/shared/pieces.csv" | tr -d '\r' | cut -d, -f"$1"; }
 echo "date,task,batch,start,minutes,budget,lead,builder,reviewer,found,confirmed,repairs,handed_over,codex_runs,codex_fixes,codex_minutes,codex_tokens,claude,claude_new_in,claude_cached_in,claude_out,claude_shared,version" > "$t/shared/pieces.csv"
 usage() { echo "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"total_tokens\":$2}}}}" >> "$t/codexhome/sessions/2026/01/01/rollout-x-$1.jsonl"; }
