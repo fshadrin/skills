@@ -109,7 +109,7 @@ Know the risk first. OpenAI's Terms of Use tell users not to "circumvent any rat
 
 `/codex-panel` opens a panel beside the chat in Claude Code. It shows how much of Codex's limit is used and when it resets, your modes, what Codex is working on now, the latest runs, and the last seven days. Press a button to change a mode, for this chat or for every project. If you have a second ChatGPT account, you choose there which one runs use first. If Codex is stopped, that is where you let it run again. The panel speaks English and Korean, with a button to switch.
 
-<p align="center"><img src="assets/panel-en.png" alt="The control panel, showing usage, mode buttons and the latest runs" width="60%"></p>
+<p align="center"><img src="assets/panel-en.png" alt="The control panel, showing what Codex works on, usage, mode buttons and the latest runs" width="60%"></p>
 
 You need Claude Code 2.1.286 or later. It draws in the terminal, in the Code tab of the Claude desktop app and in the VS Code extension. In other places, `/codex-panel` answers in text or isn't there; use the commands below. Opening it starts no Codex run and uses no tokens.
 
