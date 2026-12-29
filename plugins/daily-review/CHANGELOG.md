@@ -2,6 +2,10 @@
 
 What changed in each version of daily-review, newest first. Dates are the day the version reached `main` (UTC).
 
+## 0.3.1 (2026-12-29)
+
+- `/daily-review:bigger`, after its first real use: it also looks at the open pull requests and the latest test runs on GitHub, says what to do when the plan has no estimates or a job is already under way, and compares the last two weeks with the two before.
+
 ## 0.3.0 (2026-12-29)
 
 - New: `/daily-review:bigger` reads the project's plan and proposes one bigger job, with what really stands in its way and the checks to build first. It follows Addy Osmani's article "Your Ambition is your Agent's Bottleneck": divide each estimate by 30, then sort what stops you into real limits, old habits and missing checks. The big job is still built in small pieces, and nothing starts without the user's yes.
