@@ -10,7 +10,7 @@ B() { printf 'brief\nAnswer each: none\n'; }  # a brief whose report has no fixe
 
 # Each group has a private home, Git repository and fake Codex. Keep sequences
 # that inspect earlier runs together. Start the expensive groups first.
-groups="access stops plans transfer resets pace forecast choice answers hooks starts paths records"
+groups="access stops plans transfer resets pace forecast choice answers hooks starts paths records accounts-gaps"
 # Keep the real process-list test away from other fake Codex processes.
 serial=
 if [ "$2" = unix ] && ! (pwd -W) >/dev/null 2>&1; then
@@ -19,7 +19,7 @@ else
   groups="$groups restart"
 fi
 # The paused sign-in and elapsed-time checks should not compete with other groups.
-if [ "$2" = unix ]; then serial="$serial regressions deadline"; fi
+if [ "$2" = unix ]; then serial="$serial records-gaps regressions deadline"; fi
 if [ -n "${CX_TEST_GROUPS:-}" ]; then
   chosen=; alone=
   for name in $CX_TEST_GROUPS; do
@@ -42,7 +42,7 @@ export PATH="$T/bin:$gitdir:/usr/bin:/bin:/c/Windows/System32"; export A="$T/arg
 if [ "$2" = unix ]; then cat > "$T/bin/codex" <<'F'
 #!/bin/sh
 echo "$* key=$CODEX_API_KEY" >> "$A"
-if [ "$1" = login ] && [ -n "$CX_TEST_PAUSE" ]; then
+if [ "$1" = "${CX_TEST_PAUSE_AT:-login}" ] && [ -n "$CX_TEST_PAUSE" ]; then
   touch "$CX_TEST_PAUSE.ready"
   while [ ! -e "$CX_TEST_PAUSE.go" ]; do sleep 0.1; done
 fi
@@ -100,17 +100,249 @@ is() { n=$((n+1)); local d=$1; shift; "$@" >/dev/null 2>&1 || { echo "FAIL: $d";
 
 # Only the first test exercises a missing model.
 if [ "$4" != access ]; then export CX_CLAUDE=n/a SID=builder; fi
-case $4 in
-regressions)
 # Wait until the first copy has checked the stop and the run name, then let another copy finish.
 pause_read() {
-  CX_TEST_PAUSE="$T/$1" bash "$CX" read "$R" "$1" "$W" > "$T/$1.out" 2>&1 & paused=$!
+  CX_TEST_PAUSE_AT=${2:-login} CX_TEST_PAUSE="$T/$1" bash "$CX" read "$R" "$1" "$W" > "$T/$1.out" 2>&1 & paused=$!
   local i=0
   while [ ! -e "$T/$1.ready" ]; do
-    i=$((i+1)); [ "$i" -lt 200 ] && kill -0 "$paused" 2>/dev/null || { echo "FAIL: $1 never reached login"; fail=1; break; }
+    i=$((i+1)); [ "$i" -lt 200 ] && kill -0 "$paused" 2>/dev/null || { echo "FAIL: $1 never reached ${2:-login}"; fail=1; break; }
     sleep 0.1
   done
 }
+case $4 in
+records-gaps)
+# A failed first line must not be hidden by later writes. In a new conversation
+# fail partway through copying the original brief instead.
+echo saved > "$R/a-carry.md"
+t no "a carry file reserves the name" "already used" bash "$CX" read "$R" a "$W"
+is "no launch with an old carry file" test ! -e "$A"
+mkdir -p "$S" "$T/backup"
+printf "codex_backup: %s\n" "$T/backup" > "$H/plans.md"
+echo '{}' > "$S/rollout-x-same.jsonl"
+cat > "$T/broken" <<'F'
+echo() {
+  case "$SID $*" in "same The work was cut off"*) return 1 ;; esac
+  builtin echo "$@"
+}
+cat() {
+  case "$*" in */c-brief.md) printf partial; return 1 ;; esac
+  command cat "$@"
+}
+F
+for b in b c; do
+  : > "$A"; rm -f "$H"/codex-out-*.txt
+  if [ "$b" = b ]; then sid=same; else sid=new; fi
+  SID=$sid LIMITIN=main LIMITHIT="You've hit your usage limit." BASH_ENV="$T/broken" \
+    t no "incomplete carry ($sid)" "cannot write" bash "$CX" read "$R" "$b" "$W"
+  is "no second launch ($sid)" test "$(grep -c '^exec ' "$A")" = 1
+done
+# A new conversation needs the first part's events, even if it had no messages.
+cat > "$T/drop-events" <<'F'
+mv() {
+  command mv "$@" || return 1
+  case "$2" in *-part1.jsonl) rm -f "$2" ;; esac
+}
+F
+: > "$A"; rm -f "$H"/codex-out-*.txt
+SID=lost LIMITIN=main LIMITHIT="You've hit your usage limit." BASH_ENV="$T/drop-events" \
+  t no "missing first-part events" "cannot write" bash "$CX" read "$R" h "$W"
+is "missing events prevent a second launch" test "$(grep -c '^exec ' "$A")" = 1
+rm -f "$H"/codex-out-*.txt "$H/plans.md"
+
+# Fail after returning the header of a multi-line old log. Reading the header
+# alone still works, so the failure happens in the replacement pipeline.
+cat > "$T/short-read" <<'F'
+tr() {
+  if [ "$*" = '-d \r' ] && [ "${col:-}" = tokens ]; then
+    IFS= read -r first || return 1
+    printf '%s\n' "$first"
+    if IFS= read -r rest; then return 1; fi
+  else command tr "$@"; fi
+}
+F
+log="$H/runs-log.csv"
+printf '%s\n' 'date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session' \
+  '2026-12-17T00:00Z,old,r,read,xhigh,m,1,0,yes,ok,1%,2%,n/a,n/a,codex,b,l,s' > "$log"
+cp "$log" "$T/intact"
+BASH_ENV="$T/short-read" x 0 "failed log upgrade reported" "could not write" bash "$CX" read "$R" i "$W"
+is "a failed upgrade keeps the original log" cmp "$T/intact" "$log"
+
+# Two tasks with the same leaf and start time are independent.
+for branch in a b; do
+  folder="$H/runs/$branch/todo"; mkdir -p "$folder"
+  printf 'start: %s\nsession: none\n' "$now" > "$folder/piece.txt"
+  t ok "finish $branch/todo" bash "$CX" piece done "$folder" claude codex 2 1 0 yes "$branch"
+done
+is "both nested tasks recorded" test "$(tail -n 2 "$H/pieces.csv" | cut -d, -f2,3)" = $'a/todo,a\nb/todo,b'
+
+# Windows cannot create this Unix filename. Supply the same literal key there.
+folder="$H/runs/"'alpha\new'; : > "$T/literal"
+if (pwd -W) >/dev/null 2>&1; then
+  folder="$H/runs/literal"
+  cat > "$T/literal" <<'F'
+tr() {
+  if [ "${FUNCNAME[1]:-}" = flat ]; then
+    IFS= read -r key
+    [ "$key" != literal ] || key='alpha\new'
+    command tr "$@" <<< "$key"
+  else command tr "$@"; fi
+}
+F
+fi
+mkdir "$folder"
+t ok "start literal task" bash "$CX" piece start "$folder"
+BASH_ENV="$T/literal" t ok "finish literal task" bash "$CX" piece done "$folder" claude codex 2 1 0 yes
+is "the key contains a literal backslash" test "$(tail -n 1 "$H/pieces.csv" | cut -d, -f2)" = 'alpha\new'
+sed '/^end: /d' "$folder/piece.txt" > "$T/open"; mv "$T/open" "$folder/piece.txt"
+cp "$H/pieces.csv" "$T/literal-rows"
+BASH_ENV="$T/literal" t ok "retry literal task" bash "$CX" piece done "$folder" claude codex 2 1 0 yes
+is "literal retry restores end" grep -q '^end: ' "$folder/piece.txt"
+is "literal retry preserves row count" cmp "$T/literal-rows" "$H/pieces.csv"
+echo "read $W" > "$folder/review-run.txt"
+BASH_ENV="$T/literal" t ok "findings of the literal task" bash "$CX" findings "$folder" review 2 1
+BASH_ENV="$T/literal" t no "the literal task's findings only once" "already recorded" bash "$CX" findings "$folder" review 2 1
+
+# Hold the first writer between the empty check and the header until its
+# competitor finishes (or the wait expires because the competitor is locked out).
+cat > "$T/hold" <<'F'
+hold_header() {
+  if (set -C; : > "$RACE.first") 2>/dev/null; then
+    local i=0
+    while [ ! -e "$RACE.done" ] && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i+1)); done
+  fi
+}
+set -T
+trap 'case "$BASH_COMMAND" in echo*head*" > "*|echo*date,task,*" > "*) hold_header ;; esac' DEBUG
+F
+writer() (
+  export BASH_ENV="$T/hold" RACE="$file"
+  case "$kind" in
+    runs-log) bash "$CX" read "$R" "$1" "$W" ;;
+    review-results) bash "$CX" findings "$R" "$1" 2 1 ;;
+    pieces) bash "$CX" piece done "$H/runs/$1" claude codex 2 1 0 yes ;;
+  esac
+  rc=$?; touch "$file.done"; exit "$rc"
+)
+for b in d e; do mkdir "$H/runs/$b"; t ok "start $b" bash "$CX" piece start "$H/runs/$b"; done
+for kind in runs-log review-results pieces; do
+  file="$H/$kind.csv"; rm -f "$file"
+  writer d > "$T/left" 2>&1 & pid=$!
+  writer e > "$T/right" 2>&1; right=$?; wait "$pid"; left=$?
+  col=3; [ "$kind" != pieces ] || col=2
+  n=$((n+1))
+  [ "$left,$right" = 0,0 ] && [ "$(grep -c '^date,task,' "$file")" = 1 ] &&
+    [ "$(cut -d, -f"$col" "$file" | tail -n +2 | sort)" = $'d\ne' ] ||
+    { echo "FAIL: concurrent $kind"; cat "$T/left" "$T/right" "$file"; fail=1; }
+  if [ "$kind" = runs-log ]; then
+    # Repeat with a log from before the tokens column. Both old and new rows must survive.
+    cut -d, -f1-18 "$file" > "$T/old"; mv "$T/old" "$file"
+    writer f > "$T/left" 2>&1 & pid=$!
+    writer g > "$T/right" 2>&1; right=$?; wait "$pid"; left=$?
+    n=$((n+1))
+    [ "$left,$right" = 0,0 ] && [ "$(cut -d, -f3 "$file" | tail -n +2 | sort)" = $'d\ne\nf\ng' ] &&
+      awk -F, 'NF != 23 { exit 1 }' "$file" ||
+      { echo "FAIL: concurrent log upgrade"; cat "$T/left" "$T/right" "$file"; fail=1; }
+  fi
+done
+
+# Restore exactly the state after the row was written but before end was saved.
+t ok "start a separate task" bash "$CX" piece start "$R"
+t ok "finish the separate task" bash "$CX" piece done "$R" claude codex 2 1 0 yes
+sed '/^end: /d' "$R/piece.txt" > "$T/open"; mv "$T/open" "$R/piece.txt"
+cp "$H/pieces.csv" "$T/rows"
+t ok "retry an interrupted finish" bash "$CX" piece done "$R" claude codex 2 1 0 yes
+is "the marker is finished" grep -q '^end: ' "$R/piece.txt"
+is "no second row" cmp "$T/rows" "$H/pieces.csv"
+
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/timeout"; chmod +x "$T/bin/timeout"
+echo 'BEGIN { *CORE::GLOBAL::fork = sub () { undef } } 1;' > "$T/bin/NoFork.pm"
+: > "$A"
+PERL5LIB="$T/bin" PERL5OPT=-MNoFork t no "failed fork" "fork" bash "$CX" check
+is "failed fork never starts Codex" test ! -s "$A"
+;;
+accounts-gaps)
+BK="$T/backup home"; BS="$BK/sessions/2026/12/18"; mkdir -p "$S" "$BS"
+printf "${good}codex_reports: plus\ncodex_backup: %s\n" "$BK" > "$H/plans.md"
+hit="You've hit your usage limit."; mark="$H/codex-out-main.txt"; stamp=2026-12-18T10:00:00
+rec "$stamp.09Z" "$(win 20 $soon)" > "$F"
+rec "$stamp.08Z" "$(win 5 $soon)" > "$BS/rollout-backup.jsonl"
+touch "$H/codex-stopped.md"
+x 0 "resume with the older 20% record" "on the main account" bash "$CX" resume
+is "resume saved the 20% reading" grep -qF "$stamp.09Z " "$H/codex-resumed.txt"
+if [ "$2" = unix ]; then
+  # E starts before A, but will report its limit after A's newer session disappears.
+  LIMITIN=main LIMITHIT="$hit" pause_read e exec; late=$paused
+fi
+src="$S/rollout-builder.jsonl"; copy="$BS/rollout-builder.jsonl"
+{ echo '{"type":"session_meta"}'
+  rec "$stamp.1Z" "$(win 63 $soon)" | sed 's/token_count/token\\u005fcount/;s/rate_limits/rate\\u005flimits/'
+  tok "$stamp.1Z" 77
+} > "$src"
+# Pause B in exec so A can finish without racing the sign-in timeout.
+if [ "$2" = unix ]; then pause_read b exec; fi
+LIMITIN=main LIMITHIT="$hit" x 0 "A continues on backup" "in the same conversation" bash "$CX" read "$R" a "$W"
+is "main read the escaped usage" grep -qF "record: $stamp.1Z " "$mark"
+is "backup kept its own usage" grep -qF 'week=5%->5%' <<< "$out"
+is "the copy kept the token totals" grep -qF '"total_tokens":77' "$copy"
+if [ "$2" = unix ]; then
+  cp "$mark" "$T/saved"
+  touch "$T/b.go"; wait "$paused"; first=$?
+  is "B finished on main" test "$first" = 0
+  is "B used the unchanged main record" grep -qF 'week=63%->63%' "$T/b.out"
+  is "B left A's warning intact" cmp -s "$T/saved" "$mark"
+  cp "$T/saved" "$mark"
+fi
+
+rm "$src"
+x 0 "the older resume cannot override A's warning" "account: backup" bash "$CX" account
+rm -f "$H/codex-resumed.txt"
+x 0 "only the older 20% remains" "account: backup" bash "$CX" account
+if [ "$2" = unix ]; then
+  touch "$T/e.go"; wait "$late"; first=$?
+  is "E finished on backup" test "$first" = 0
+  is "E hit the main limit on the older record" grep -q ',e-part1,read,.*,limit,20%,20%,.*,main,' "$H/runs-log.csv"
+  is "E did not replace A's warning" cmp -s "$T/saved" "$mark"
+  rec "$stamp.1Z" "$(win 63 $soon)" > "$F"
+  x 0 "A's unchanged reading is still blocked after E" "account: backup" bash "$CX" account
+  cp "$T/saved" "$mark"
+fi
+rec "$stamp.09Z" "$(win 95 $((now - 2700)) 300)" "$(win 20 $soon)" > "$F"
+x 0 "a passed reset from the older record cannot reopen main" "account: backup" bash "$CX" account
+rec "$stamp.100Z" "$(win 21 $soon)" > "$F"
+x 0 "different usage at the same instant" "account: backup" bash "$CX" account
+rec "$stamp.1001Z" "$(win 22 $soon)" > "$F"
+x 0 "a fraction later main has room" "account=main" bash "$CX" read "$R" c "$W"
+is "newer usage clears the warning" test ! -e "$mark"
+
+if [ "$2" = unix ]; then
+  LIMITIN=main LIMITHIT="$hit" pause_read d exec
+  mkdir "$mark"; touch "$T/d.go"; wait "$paused"
+  is "a failed warning write is reported" grep -qF "could not save" "$T/d.out"
+  rmdir "$mark"
+fi
+
+# With no readable timestamp at the limit, the warning itself dates the evidence.
+for missing in none unread; do
+  rm -f "$F" "$mark"
+  if [ "$missing" = unread ]; then echo broken > "$F.zst"; name=g; else name=f; fi
+  LIMITIN=main LIMITHIT="$hit" x 0 "limit with $missing" "went on with the backup account" bash "$CX" read "$R" "$name" "$W"
+  is "saved $missing" grep -q "^record: $missing" "$mark"
+  rm -f "$F.zst"
+  for offset in -3600 60; do
+    at=$(perl -MPOSIX=strftime -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(time + $ARGV[0]))' -- "$offset")
+    rec "$at" "$(win 20 $soon)" > "$F"
+    if [ "$offset" -lt 0 ]; then x 0 "reading predates $missing warning" "account: backup" bash "$CX" account
+    else x 0 "reading after $missing warning" "account: main" bash "$CX" account; fi
+  done
+done
+# A warning from an older version gives only the minute.
+printf 'Out since 2026-12-18T10:00Z: limit\ntried: 0\nrecord: none\n' > "$mark"
+rec 2026-12-18T10:00:20Z "$(win 20 $soon)" > "$F"
+x 0 "reading in the minute of an old warning" "account: backup" bash "$CX" account
+rec 2026-12-18T10:01:00Z "$(win 20 $soon)" > "$F"
+x 0 "reading after the minute of an old warning" "account: main" bash "$CX" account
+;;
+regressions)
 pause_read a
 LIMITHIT="You've hit your usage limit." x 3 "another run stops Codex" "CODEX IS STOPPED" bash "$CX" read "$R" b "$W"
 touch "$T/a.go"; wait "$paused"; first=$?; n=$((n+1))
