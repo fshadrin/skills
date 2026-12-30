@@ -4,7 +4,7 @@
 # To run just some groups, put CX_TEST_GROUPS="forecast pace plans" in front.
 set -- "$(cd "$(dirname "$0")/.." && pwd)/skills/codex-handoff/cx.sh" "${1:-unix}" "${2:-}"
 # Nothing of the user's own setup may leak in: with their codex-handoff folder set, the resume tests would clear a real stop.
-unset CX_TEST_WRITE CX_TEST_DELETE CX_TEST_PAUSE
+unset CX_TEST_WRITE CX_TEST_DELETE CX_TEST_PAUSE NORESUME
 unset CODEX_HOME CODEX_HANDOFF_HOME CODEX_HANDOFF_WORKTREES CX_EFFORT CX_MODEL CX_ROUNDS CX_EXTRA_ROUND CX_LOW_OK CX_BUDGET CX_LEAD CX_CLAUDE
 B() { printf 'brief\nAnswer each: none\n'; }  # a brief whose report has no fixed form
 
@@ -49,15 +49,30 @@ fi
 [ "$1 $2" = "login status" ] && { echo "$LOGIN" >&2; [ "$LOGIN" != "Not logged in" ]; exit; }
 [ "$1" = --version ] && exit
 [ "$SID" = hang ] && { trap '' TERM; sleep 20; sleep 20; }
-# LIMITIN=main|backup: only that account is out. NORESUME: exit status when asked to resume.
+# LIMITIN=main|backup: only that account is out. NORESUME: failure or exit status on resume.
 [ "$LIMITIN" = main ] && [ -n "$CODEX_HOME" ] && LIMITHIT=; [ "$LIMITIN" = backup ] && [ -z "$CODEX_HOME" ] && LIMITHIT=
 case "$*" in *" resume "*)
-  [ "$NORESUME" != 1 ] || echo '{"type":"error","message":"no rollout found"}'
-  [ -z "$NORESUME" ] || exit "$NORESUME" ;;
+  if [ -n "$NORESUME" ]; then
+    id=$SID
+    case "$NORESUME" in
+      missing) echo "warning: retrying connection" >&2 ;;
+      mismatch) id=${SID}2 ;;
+      other) echo "stream disconnected" >&2; exit 1 ;;
+      started) echo '{"type":"turn.started"}' ;;
+      worked) echo kept > work.txt; echo '{"type":"item.completed","item":{"type":"command_execution","exit_code":0}}' ;;
+      completed) echo '{"type":"turn.completed"}' ;;
+      broken) echo '{"type":' ;;
+      event) echo '{"type":"error","message":"no rollout found"}' ;;
+      duplicate) echo '{"type":"turn.started","type":"error","message":"no rollout found"}' ;;
+      *) exit "$NORESUME" ;;
+    esac
+    echo "Error: thread/resume: thread/resume failed: no rollout found for thread id $id (code -32600)" >&2
+    exit 1
+  fi ;;
 esac
 if [ -n "$LIMITHIT" ]; then
   echo "{\"type\":\"thread.started\",\"thread_id\":\"$SID\"}"
-  [ "$NORESUME" != 1 ] || echo '{"type":"item.completed","item":{"type":"agent_message","text":"Finished the first check"}}'
+  [ "$NORESUME" != missing ] || echo '{"type":"item.completed","item":{"type":"agent_message","text":"Finished the first check"}}'
   echo "{\"type\":\"turn.failed\",\"error\":{\"message\":\"$LIMITHIT\"}}"; exit 1
 fi
 [ -n "$NOISE" ] && { echo "warning: usage limit information is unavailable" >&2; echo '{"type":"item.completed","item":{"type":"error","message":"You have hit your usage limit, said a warning"}}'; echo '{"type":"error","message":"stream disconnected"}'; exit 1; }
@@ -97,6 +112,11 @@ tok() { echo "{\"timestamp\":\"$1\",\"type\":\"event_msg\",\"payload\":{\"type\"
 good='claude_plan: big\r\nclaude_model: Opus\r\nchatgpt_plan: plus\r\ntighter: codex\r\nbudget: claude-first\r\nlead: Supervisor\r\n'
 logged() { n=$((n+1)); tail -${3:-1} "$H/runs-log.csv" | head -1 | grep -q "$2" || { echo "FAIL: $1 -> $(tail -2 "$H/runs-log.csv")"; fail=1; }; }
 is() { n=$((n+1)); local d=$1; shift; "$@" >/dev/null 2>&1 || { echo "FAIL: $d"; fail=1; }; }
+starts() {
+  local count
+  count=$(grep -Fc "/$1.md" "$A")
+  is "$1: expected $2 Codex starts, saw $count" test "$count" = "$2"
+}
 
 # Only the first test exercises a missing model.
 if [ "$4" != access ]; then export CX_CLAUDE=n/a SID=builder; fi
@@ -422,10 +442,31 @@ LOGIN="Logged in using an API key" t no "check with an API key" "another way" ba
 LOGIN="Logged in using an API key" t no "run with an API key" "another way" bash "$CX" read "$R" a "$R"
 [ "$2" = cmd ] || LOGIN="Not logged in" t no "check when signed out" "is not signed in" bash "$CX" check
 printf '#!/bin/sh\nexit 1\n' > "$T/bin/git"; chmod +x "$T/bin/git"; t no "check with a git that does not work" "Git is not installed" bash "$CX" check; rm "$T/bin/git"; hash -r
-t ok "build in linked worktree" bash "$CX" build "$R" a "$W"; has "build args" "exec -m gpt-6.3-astra -c model_reasoning_effort=high -c model_provider=openai -s workspace-write"
+t ok "build in linked worktree" bash "$CX" build "$R" a "$W"; has "build args" "exec -m gpt-6.3-astra -c model_reasoning_effort=high -c model_provider=openai -s workspace-write --json"; starts a 1
+bad_call() {
+  local mode=$1 name=$2 usage="usage: cx.sh $1 <run-folder> <name> <work-folder>"
+  shift 2
+  [ "$mode" != fix ] || usage="$usage <session-id>"
+  B > "$R/$name-brief.md"; : > "$A"
+  t no "$name" "$usage" bash "$CX" "$mode" "$R" "$name" "$@"
+  is "$name: exact usage" grep -qxF "cx: $usage" <<< "$out"
+  starts "$name" 0
+  is "$name: no sign-in" test ! -s "$A"
+  is "$name: only the brief" test "$(find "$R" -name "$name*")" = "$R/$name-brief.md"
+}
+for mode in read build; do
+  bad_call "$mode" "$mode-builder" "$W" builder
+  bad_call "$mode" "$mode-empty" "$W" ""
+  bad_call "$mode" "$mode-short"
+done
+bad_call fix fix-extra "$W" builder extra
+bad_call fix fix-missing "$W"
+is "missing session explained" grep -qF "fix needs the build's session id" <<< "$out"
+bad_call fix fix-empty "$W" ""
+is "empty session explained" grep -qF "fix needs the build's session id" <<< "$out"
 t no "name reused" "already used" bash "$CX" build "$R" a "$W"
 echo 1 > "$R/partial-exit.txt"; t no "leftover exit file" "already used" bash "$CX" read "$R" partial "$R"
-export SID=judge; t ok "read in worktree" env CODEX_API_KEY=x bash "$CX" read "$R" b "$W"; has "read args" "model_reasoning_effort=xhigh -c model_provider=openai --skip-git-repo-check -s read-only"
+export SID=judge; t ok "read in worktree" env CODEX_API_KEY=x bash "$CX" read "$R" b "$W"; has "read args" "model_reasoning_effort=xhigh -c model_provider=openai --skip-git-repo-check -s read-only --json"; starts b 1
 [ "$(tr -d "\r" < "$R/b.md")" = answer ] || { echo "FAIL: no answer file"; fail=1; }; [ "$2" = cmd ] || { tail -1 "$A" | grep -q 'key=$' || { echo "FAIL: API key passed on"; fail=1; }; }
 t ok "read in clean main checkout" bash "$CX" read "$R" c "$T/main"
 touch "$T/main/.env.example"; t ok "read with only .env.example" bash "$CX" read "$R" d "$T/main"
@@ -437,9 +478,8 @@ t no "build in another task's worktree" "different tasks" bash "$CX" build "$R" 
 t no "run folder outside runs" "must be under" bash "$CX" read "$T/outside" e "$T/main"
 t no "fix resuming the judge" "did not build" bash "$CX" fix "$R" e "$W" judge
 t no "fix with unknown session" "did not build" bash "$CX" fix "$R" e "$W" other
-t no "fix without a session" "needs the build" bash "$CX" fix "$R" e "$W"
 printf 'May change: /bad\nMay change:\n' >> "$R/f-brief.md"
-export SID=builder; t ok "fix resuming the builder" bash "$CX" fix "$R" f "$W" builder; has "fix args" "-s workspace-write resume builder"
+export SID=builder; t ok "fix resuming the builder" bash "$CX" fix "$R" f "$W" builder; has "fix args" "-s workspace-write resume builder"; starts f 1
 n=$((n+1)); ! grep -E 'allowed files|CHANGED OUTSIDE' <<< "$out" || { echo "FAIL: fix checked the allowed files"; fail=1; }
 t no "name with a path" "run name may only" bash "$CX" read "$R" ../x "$R"
 t no "name starting with a dash" "run name may only" bash "$CX" read "$R" -x "$R"
@@ -834,6 +874,7 @@ transfer)
 mkdir -p "$S"; { echo '{"type":"session_meta"}'; rec 2026-12-18T09:00:00Z "$(win 99.0 $soon)"; tok 2026-12-18T09:00:01Z 77; } > "$S/rollout-x-builder.jsonl"
 echo half > "$W/half-done.txt"; echo secret > "$W/.env"; echo local > "$W/.env.local"; before=$(git -C "$W" status --porcelain --ignored)
 LIMITIN=main LIMITHIT=$HIT x 0 "a limit on main: the run goes on with the backup" "in the same conversation" bash "$CX" build "$R" k2 "$W"; is "same conversation" grep -q -- "-s workspace-write resume builder .*k2.md" "$T/args"
+starts k2 2
 logged "the first part in the log" ",k2-part1,build,.*,limit,.*,main,1[.0-9]*,[^,]*$" 2; logged "the second part in the log" ",k2,build,.*,ok,.*,backup,1[.0-9]*,[^,]*$"
 is "the first part's events are kept" grep -q "usage limit" "$R/k2-part1.jsonl"; is "the answer is under the run's name" test -s "$R/k2.md"; is "the run is told to look first" grep -q "look at git status" "$R/k2-carry.md"
 is "no stop" test ! -e "$H/codex-stopped.md"; is "main is known to be out" test -s "$H/codex-out-main.txt"
@@ -850,12 +891,46 @@ x 0 "account, on backup" "account: backup. The main account comes first" bash "$
 sleep 1; echo '{"newer":1}' >> "$S/rollout-x-builder.jsonl"; CX_EXTRA_ROUND=k4 t ok "a fix of the other account's session" bash "$CX" fix "$R" k4 "$W" builder; logged "the fix ran on the backup" ",k4,fix,.*,backup,1[.0-9]*,[^,]*$"; is "with the newer copy" grep -q newer "$BS/rollout-x-builder.jsonl"
 rm "$S/rollout-x-builder.jsonl" "$BS/rollout-x-builder.jsonl"
 if [ "$2" = unix ]; then fresh; echo '{}' > "$S/rollout-x-builder.jsonl"
-  NORESUME=1 LIMITIN=main LIMITHIT=$HIT x 0 "a conversation the other account can't read: a new one goes on" "in a new conversation" bash "$CX" read "$R" k5 "$W"; is "with the brief" grep -q "brief of k5" "$R/k5-carry.md"
+  NORESUME=missing LIMITIN=main LIMITHIT=$HIT x 0 "conversation not found: a new one goes on" "in a new conversation" bash "$CX" read "$R" k5 "$W"; is "with the brief" grep -q "brief of k5" "$R/k5-carry.md"
   is "the new conversation gets the last message before the limit" grep -q "Finished the first check" "$R/k5-carry.md"
-  is "the failed resume's events are kept" grep -q "no rollout found" "$R/k5-part2.jsonl"
-  logged "the failed try in the log" ",k5-part2,read,.*,failed,.*,backup,1[.0-9]*,[^,]*$" 2; rm -f "$S/rollout-x-builder.jsonl" "$BS/rollout-x-builder.jsonl"; fi
+  is "the failed resume's empty event file is kept" test -f "$R/k5-part2.jsonl"
+  is "no events on a missing session" test ! -s "$R/k5-part2.jsonl"
+  is "the failed resume's stderr is kept" grep -qF "no rollout found for thread id builder (code -32600)" "$R/k5-part2-stderr.txt"
+  logged "the failed try in the log" ",k5-part2,read,.*,failed,.*,backup,1[.0-9]*,[^,]*$" 2
+  starts k5 3
+  is "the last start is fresh" grep -q "read-only --json .*/k5.md" <<< "$(tail -1 "$A")"
+  for failure in started worked completed broken other mismatch event duplicate; do
+    fresh; B > "$R/$failure-brief.md"
+    NORESUME=$failure LIMITIN=main LIMITHIT=$HIT x 1 "resume: $failure" "work may already have been done" bash "$CX" build "$R" "$failure" "$W"
+    starts "$failure" 2
+    is "$failure: resumed the builder" grep -q " resume builder .*/$failure.md" "$A"
+    is "$failure: original events" grep -q "usage limit" "$R/$failure-part1.jsonl"
+    case "$failure" in
+      other) message="stream disconnected"; is "other: no events" test ! -s "$R/$failure.jsonl" ;;
+      mismatch) message="no rollout found for thread id builder2 (code -32600)"; is "mismatch: no events" test ! -s "$R/$failure.jsonl" ;;
+      *) message="no rollout found for thread id builder (code -32600)"; is "$failure: resumed events" test -s "$R/$failure.jsonl" ;;
+    esac
+    is "$failure: stderr" grep -qF "$message" "$R/$failure-stderr.txt"
+    is "$failure: brief" test "$(cat "$R/$failure-brief.md")" = "$(B)"
+    is "$failure: resume instructions" grep -q "look at git status" "$R/$failure-carry.md"
+    is "$failure: session" test -s "$BS/rollout-x-builder.jsonl"
+    logged "$failure: failed resume" ",$failure,build,.*,failed,.*,backup,"
+  done
+  is "resumed work stays" grep -qx kept "$W/work.txt"
+  # Block the copy even where chmod cannot deny access. The original session still exists.
+  fresh; B > "$R/copy-brief.md"
+  rm -f "$BS/rollout-x-builder.jsonl"; mkdir "$BS/rollout-x-builder.jsonl.cx-new"
+  LIMITIN=main LIMITHIT=$HIT x 4 "cannot copy the session" "work may already have been done" bash "$CX" build "$R" copy "$W"
+  starts copy 1
+  is "original session stays" test -s "$S/rollout-x-builder.jsonl"
+  is "original events stay" grep -q "usage limit" "$R/copy.jsonl"
+  logged "only the main account ran" ",copy,build,.*,limit,.*,main,"
+  rmdir "$BS/rollout-x-builder.jsonl.cx-new"; rm -f "$S/rollout-x-builder.jsonl"
+fi
 fresh; LIMITIN=main LIMITHIT=$HIT x 0 "no session file: a new conversation goes on" "in a new conversation" bash "$CX" read "$R" k6 "$W"
+starts k6 2
 fresh; LIMITHIT=$HIT x 3 "a limit on both accounts stops Codex" "CODEX IS STOPPED" bash "$CX" read "$R" k7 "$W"; is "stop reason" grep -q "the main account has no room either" "$H/codex-stopped.md"
+starts k7 2
 x 0 "resume with two accounts" "may run again, on the main account" bash "$CX" resume; t ok "a run on main again" bash "$CX" read "$R" k8 "$W"; logged "main again in the log" ",k8,read,.*,main,1[.0-9]*,[^,]*$"
 fresh; usage backup 90.0 $soon; LIMITIN=main LIMITHIT=$HIT x 4 "the other account is at 85%: ask first" "Nothing is lost" bash "$CX" read "$R" k9 "$W"; is "not stopped" test ! -e "$H/codex-stopped.md"
 ;;
