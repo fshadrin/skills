@@ -246,7 +246,9 @@ js() { perl -MJSON::PP -e '
       my $own = !defined $r->{limit_id} || $r->{limit_id} eq "codex";
       return unless $own || defined $r->{rate_limit_reached_type} || $r->{spend_control_reached};
       my $t = $d->{timestamp}; return unless defined $t && !ref $t && $t =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z?$/;
-      (my $k = $t) =~ s/Z$//; return if $k lt $bt;
+      (my $k = $t) =~ s/Z$//;
+      if ($k =~ /\./) { $k =~ s/0+$//; $k =~ s/\.$//; }  # .1 and .100, or whole seconds and .000
+      return if $k lt $bt;
       # Two records with the same time: the one that says more is used wins, and a reached limit or spend cap above
       # all, so the answer does not depend on the order of files and lines.
       my $bad = (defined $r->{rate_limit_reached_type} || $r->{spend_control_reached}) ? 1000 : -1;
@@ -484,9 +486,20 @@ out_of() {
   elif [ -n "$backup" ]; then why="$1. The second account was not used: $(backup_why)"; fi
   stop_codex "$why" "$2"
 }
+# Stop writers and every launch take the same lock. Perl closes it on exec, so independent runs
+# can overlap. Keep the lock file in place so waiters always lock the same file.
+gate='use strict; my $stop = shift; my $lock;
+  open($lock, ">>", "$stop.lock") && flock($lock, 2) or die "cannot lock $stop: $!\n";'
 stop_codex() {
-  [ -s "$stopfile" ] || printf 'Codex stopped %s\nWhy: %s\nUsage record: %s\nOnly the user restarts it. After their OK: cx.sh resume\n' "$(date -u +%Y-%m-%dT%H:%MZ)" "$1" "${2:-none}" 2>/dev/null > "$stopfile"
-  rm -f "$home/codex-resumed.txt" 2>/dev/null
+  printf 'Codex stopped %s\nWhy: %s\nUsage record: %s\nOnly the user restarts it. After their OK: cx.sh resume\n' "$(date -u +%Y-%m-%dT%H:%MZ)" "$1" "${2:-none}" |
+    perl -e "$gate"'
+      unless (-s $stop) {
+        open(my $f, ">", $stop) or exit 1;
+        print $f <STDIN>;
+        close $f;
+      }
+      unlink $ARGV[0];
+    ' "$stopfile" "$home/codex-resumed.txt" 2>/dev/null
   if [ ! -s "$stopfile" ] || [ -e "$home/codex-resumed.txt" ]; then
     unsaved="cx: CODEX IS STOPPED ($1), but the stop could not be saved in $home. Start no Codex run. Tell the user that the folder can't be written and that nothing will block the next run"
     return 1
@@ -526,12 +539,15 @@ plans() {
 if [ "${1:-}" = plans ]; then plans; exit 0; fi
 # The plugin version this script belongs to, so that tasks built with different versions can be compared.
 version=$(sed -n 's/.*"version"[^"]*"\([^"]*\)".*/\1/p' "$(dirname "$0")/../../.claude-plugin/plugin.json" 2>/dev/null | head -n 1); version=${version:-n/a}
+flat() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
+# All three CSVs use the same task key. Escape % first so a literal %2C stays distinct from a comma.
+task_key() { local key=${1##*/}; key=${key//%/%25}; flat "${key//,/%2C}"; }
 # What a review was worth: how many findings it made and how many held up when Claude checked them. One line per review
 # run in review-results.csv, with the effort and tokens runs-log.csv has for that run, so that reviews that never find
 # anything real can be seen and dropped.
 if [ "${1:-}" = findings ]; then
   [ $# -eq 5 ] || die "usage: cx.sh findings <run-folder> <review run's name> <findings made> <findings confirmed>"
-  frun=$(cd "$2" 2>/dev/null && here) || die "no such run folder: $2"; fname=$3; task=$(basename "$frun")
+  frun=$(cd "$2" 2>/dev/null && here) || die "no such run folder: $2"; fname=$3; task=$(task_key "$frun")
   case "$fname" in ''|[.-]*|*[!A-Za-z0-9._-]*) die "not a run name: $fname" ;; esac
   grep -q '^read ' "$frun/$fname-run.txt" 2>/dev/null || die "'$fname' is not a read run in $frun"
   for v in "$4" "$5"; do case "$v" in ''|*[!0-9]*) die "the two counts must be whole numbers: findings made, then findings confirmed" ;; esac; done
@@ -566,8 +582,8 @@ if [ "${1:-}" = piece ]; then
   batch=${10:-n/a}; case "$batch" in *[!A-Za-z0-9._/-]*) die "a batch name may only use letters, digits, dot, dash and underscore" ;; esac
   begun=$(sed -n 's/^start: \([0-9][0-9]*\)$/\1/p' "$mark" 2>/dev/null); [ -n "$begun" ] || die "this task has no start: run cx.sh piece start $3 when a task begins"
   ! grep -q '^end: ' "$mark" || die "this task is already in pieces.csv"
-  task=$(basename "$prun"); iso() { date -u -d "@$1" +%Y-%m-%dT%H:%MZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%MZ; }
-  cx=$(cat "$home/runs-log.csv" 2>/dev/null | tr -d '\r' | awk -F, -v t="$(tr ',' ' ' <<< "$task")" -v from="$(iso "$begun")" '
+  task=$(task_key "$prun"); iso() { date -u -d "@$1" +%Y-%m-%dT%H:%MZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%MZ; }
+  cx=$(cat "$home/runs-log.csv" 2>/dev/null | tr -d '\r' | awk -F, -v t="$task" -v from="$(iso "$begun")" '
     $2 == t && $1 >= from { n++; if ($4 == "fix") f++; m += $7; if ($19 ~ /^[0-9]+$/) k += $19; else gap = 1 } END { print n + 0 "," f + 0 "," m + 0 "," (gap ? "n/a" : k + 0) }')
   # Claude's tokens: this session's own record and its subagents', messages from the start of the task to now, each once.
   claude=n/a,n/a,n/a shared=n/a
@@ -598,7 +614,7 @@ if [ "${1:-}" = piece ]; then
   pcs="$home/pieces.csv"
   [ -s "$pcs" ] || echo "date,task,batch,start,minutes,budget,lead,builder,reviewer,found,confirmed,repairs,handed_over,codex_runs,codex_fixes,codex_minutes,codex_tokens,claude,claude_new_in,claude_cached_in,claude_out,claude_shared,version" > "$pcs" || die "cannot write $pcs"
   low() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
-  echo "$(iso "$now"),$(low "$task"),$batch,$(iso "$begun"),$(( (now - begun + 30) / 60 )),$(low "${CX_BUDGET:-$(plan budget)}"),$(low "${CX_LEAD:-$(plan lead)}"),$4,$5,$6,$7,$8,$9,$cx,$(low "${CX_CLAUDE:-n/a}"),$claude,$shared,$version" >> "$pcs" || die "cannot write $pcs"
+  echo "$(iso "$now"),$task,$batch,$(iso "$begun"),$(( (now - begun + 30) / 60 )),$(low "${CX_BUDGET:-$(plan budget)}"),$(low "${CX_LEAD:-$(plan lead)}"),$4,$5,$6,$7,$8,$9,$cx,$(low "${CX_CLAUDE:-n/a}"),$claude,$shared,$version" >> "$pcs" || die "cannot write $pcs"
   echo "end: $now" >> "$mark"
   echo "cx: recorded in $pcs: $(tail -n 1 "$pcs")"; exit 0
 fi
@@ -928,7 +944,6 @@ carry_brief() {
   [ "$1" = same ] || { printf '\nThe conversation of the cut-off run is not available. Its last messages:\n\n'; js said "$run/$name-part1.jsonl"; [ "$mode" != fix ] || echo "This is a fix of earlier work in this folder. The earlier briefs and answers are in $run (read them, don't change them)."; printf '\nThe brief:\n\n'; cat "$given"; }
 }
 log="$home/runs-log.csv"; head="date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session,tokens,claude,account,version,answers"
-flat() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
 log_run() {  # log_run <name in the log>
   # A log from before one of these columns gets it now, with n/a for the runs already there.
   for col in tokens claude account version answers; do
@@ -959,13 +974,14 @@ log_run() {  # log_run <name in the log>
         mv "$log.new" "$log" && rm -f "$old"; } 2>/dev/null || rm -f "$log.new"
     done
   fi
-  echo "$(date -u +%Y-%m-%dT%H:%MZ),$(flat "$(basename "$run")"),$1,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid,${tokens:-n/a},$(flat "${CX_CLAUDE:-n/a}"),$acct,$version,$answers$more" >> "$log" ||
+  echo "$(date -u +%Y-%m-%dT%H:%MZ),$(task_key "$run"),$1,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid,${tokens:-n/a},$(flat "${CX_CLAUDE:-n/a}"),$acct,$version,$answers$more" >> "$log" ||
     echo "cx: could not write $log" >&2
 }
 model=${CX_MODEL:-gpt-6.3-astra}
 answers=n/a
-# launch <session to resume, or nothing> <file with what Codex is told> <seconds>: one Codex process, and what came of it.
+# launch <session to resume, or nothing> <file with what Codex is told> <seconds> [account switch message]
 launch() {
+  local notice=${4:-}
   # The provider is set here so that one in the user's own settings can't take over.
   set -- "$1" "$2" "$3" exec -m "$model" -c "model_reasoning_effort=$effort" -c model_provider=openai
   if [ "$mode" = read ]; then set -- "$@" --skip-git-repo-check -s read-only; else set -- "$@" -s workspace-write; fi
@@ -973,7 +989,19 @@ launch() {
   local input=$2 secs=$3; shift 3
   week_before=$(used "$before" 10080); five_before=$(used "$before" 300); started=$(date +%s); rc=0
   cd -P . 2>/dev/null
-  limited "$secs" "$codex" "$@" --json -o "$out/$name.md" - < "$input" > "$out/$name.jsonl" 2> "$out/$name-stderr.txt" || rc=$?
+  # Check inside the timeout, immediately before exec. Keep timeout errors in the usual file.
+  # Until the event log opens, stdout goes to the caller's stderr for the switch message.
+  limited "$secs" perl -e "$gate"'
+    exit 3 if -e $stop;
+    my ($log, $notice) = splice @ARGV, 0, 2;
+    print "$notice\n" if length $notice;
+    open STDOUT, ">", $log or die "$log: $!";
+    exec @ARGV or exit 127;
+  ' "$stopfile" "$out/$name.jsonl" "$notice" "$codex" "$@" --json -o "$out/$name.md" - < "$input" >&2 2> "$out/$name-stderr.txt" || rc=$?
+  if [ "$rc" = 3 ] && [ ! -e "$out/$name.jsonl" ]; then
+    echo 3 > "$run/$name-exit.txt"
+    stopped >&2; exit 3
+  fi
   ev=$(js events "$run/$name.jsonl")
   done=no; grep -qx 'turn completed' <<< "$ev" && done=yes
   [ -s "$run/$name.md" ] || done=no  # no answer, nothing to show
@@ -1013,7 +1041,12 @@ if [ "$step" = 3 ] && ! low_ok && ! spare; then
 fi
 signed_in
 [ "$two" = no ] || [ "$mode" != fix ] || bring "$session" || die "session $session was run on the $(other "$acct") account and its file can't be read, so it can't go on here. Give the fix as a build run with a brief that names the review's findings, and count it as a fix round"
-echo "$mode $work" > "$run/$name-run.txt" && [ -s "$run/$name-run.txt" ] || die "cannot write $run/$name-run.txt, so this round could not be counted"
+# Another copy can have passed the earlier file checks too. Only the creator of the marker may proceed.
+if ! (set -C; echo "$mode $work" > "$run/$name-run.txt") 2>/dev/null; then
+  [ ! -e "$run/$name-run.txt" ] || die "'$name' was already used in this run folder: pick a new name"
+  die "cannot write $run/$name-run.txt, so this round could not be counted"
+fi
+[ -s "$run/$name-run.txt" ] || die "cannot write $run/$name-run.txt, so this round could not be counted"
 given=$brief; before_tree=
 if [ -n "$points" ]; then given="$run/$name-prompt.md"; { cat "$brief"; form text "$mode" "$points"; } > "$given" || die "cannot write $given"; fi
 [ "$mode" != fix ] || before_tree=$(tree_now)
@@ -1037,8 +1070,8 @@ if [ "$result" = limit ] && [ -n "$switched" ]; then
     old=$sid; same=no; [ -z "$old" ] || ! bring "$old" || [ -z "$(find "$sessions/" "${sessions%/sessions}/archived_sessions/" -name "rollout-*$old*.jsonl" 2>/dev/null | head -n 1)" ] || same=yes
     sleep 1  # the records of the two parts are told apart by their time, in whole seconds
     if [ "$same" = yes ]; then
-      echo "cx: THE LIMIT OF THE $(tr 'a-z' 'A-Z' <<< "$from") ACCOUNT IS REACHED. The run goes on with the $to account, in the same conversation" >&2
-      before=$orec; carry_brief same > "$run/$name-carry.md"; launch "$old" "$run/$name-carry.md" "$left"
+      before=$orec; carry_brief same > "$run/$name-carry.md"
+      launch "$old" "$run/$name-carry.md" "$left" "cx: THE LIMIT OF THE $(tr 'a-z' 'A-Z' <<< "$from") ACCOUNT IS REACHED. The run goes on with the $to account, in the same conversation"
       left=$((limit - (now - begun)))
       # The other account may not be able to read the conversation. That fails before any turn is completed.
       if [ "$result" = failed ] && ! grep -qx 'turn completed' <<< "$ev" && [ "$rc" -ne 124 ] && [ "$rc" -ne 137 ] && [ "$left" -ge 300 ]; then
@@ -1047,8 +1080,8 @@ if [ "$result" = limit ] && [ -n "$switched" ]; then
       fi
     fi
     if [ "$same" = no ]; then
-      echo "cx: the run goes on with the $to account in a new conversation, with the brief and the work so far" >&2
-      before=$(reading); carry_brief new > "$run/$name-carry.md"; launch "" "$run/$name-carry.md" "$left"
+      before=$(reading); carry_brief new > "$run/$name-carry.md"
+      launch "" "$run/$name-carry.md" "$left" "cx: the run goes on with the $to account in a new conversation, with the brief and the work so far"
     fi
     [ "$result" != limit ] || snapshot
     echo "cx: this run began on the $from account and went on with the $to account. Tell the user in the next report" >&2
@@ -1062,15 +1095,24 @@ if [ -n "$may_change" ]; then
   if [ -n "$files_before" ] && comparison=$(outside_files after <<< "$files_before"); then checked="$comparison$nl"
   else checked="cx: could not compare the allowed files. Check the work folder by hand.$nl"; fi
 fi
+changes=
 if [ "$mode" = fix ] && [ "$result" != limit ]; then
-  if [ -n "$before_tree" ] && after_tree=$(tree_now); then
-    git diff --no-ext-diff --no-textconv --no-renames "$before_tree" "$after_tree" > "$run/$name-changes.diff" 2>/dev/null
-    git diff --no-ext-diff --no-renames --name-only -z "$before_tree" "$after_tree" 2>/dev/null | tr '\n\0' '?\n' > "$run/$name-changes.txt"
+  if [ -n "$before_tree" ] && after_tree=$(tree_now) &&
+    git diff --no-ext-diff --no-textconv --no-renames "$before_tree" "$after_tree" > "$run/$name-changes.diff" 2>/dev/null; then
     [ ! -s "$run/$name-changes.diff" ] || checked="cx: this round's own diff: $run/$name-changes.diff$nl"
-  else checked="cx: what this round changed could not be recorded: compare it by hand$nl"; fi
+    if (set -o pipefail; git diff --no-ext-diff --no-renames --name-only -z "$before_tree" "$after_tree" 2>/dev/null | tr '\n\0' '?\n' > "$run/$name-changes.txt"); then
+      changes="$run/$name-changes.txt"
+    else
+      rm -f "$run/$name-changes.txt"
+      checked="${checked}cx: the list of changed files could not be recorded: compare it by hand$nl"
+    fi
+  else
+    rm -f "$run/$name-changes.diff"
+    checked="cx: what this round changed could not be recorded: compare it by hand$nl"
+  fi
 fi
 if [ -n "$points" ] && [ "$result" = ok ]; then
-  said=$(form check "$mode" "$points" "$run/$name.md" "$run/$name-changes.txt")
+  said=$(form check "$mode" "$points" "$run/$name.md" "$changes")
   answers=$(head -n 1 <<< "$said"); answers=${answers:-n/a}; checked="$checked$(tail -n +2 <<< "$said")$nl"
 fi
 log_run "$name"

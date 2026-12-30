@@ -1,0 +1,17 @@
+# Repair briefs and follow-up reviews
+
+For step 7 of `SKILL.md`.
+
+Put every confirmed problem into one numbered list. **Whoever built it fixes it** (in Two lanes a problem that survived two rounds goes to the other model). If Codex did, the list goes in `fix-brief.md` for a `fix` run (step 4) with the build's session ID, in the same worktree; show the user `fix.md` too. If Claude did, Claude fixes it.
+
+**Number the findings `F1`, `F2` and so on, with the line `Answer each: F1-F5` (step 3).** The script asks for one answer per finding: `fixed`, `skipped` or `not checked`. Codex may skip a finding that is wrong, or whose repair would break something the task asks for, if it gives the evidence. Judge that evidence yourself. If it holds, record the finding as wrong and don't send it again; if it doesn't, send it back with the reason. Tests and checks from earlier rounds that are to be run again get their own points.
+
+**A repair changes nothing else.** After a `fix` run the script saves what that round changed as `<name>-changes.diff`, without the work from before it, and names the files that no answer names. Read that diff before the review: every change must belong to a finding. Take out what doesn't, or have Codex take it out, also when it looks like an improvement, and say so to the user if it is worth a task of its own. When Claude does the repair, the same rule holds for Claude's own diff.
+
+**Ask for the cause from the first round on.** For each problem, whoever fixes it gives the cause, looks for the same fault elsewhere in this change and fixes it there too, and adds a test that fails without the fix, or says why a test isn't possible. The same fault outside this change is reported, not fixed, so that the round stays small. Put this in the brief of every round (`fix-brief.md`, `fix-2-brief.md`, and so on), next to the list.
+
+**Keep a repair from needing a repair.** Every fix brief also lists what earlier rounds fixed, each with its test, to be run again before the report. Where a fix has no test, the brief names the check that was done by hand, and that is repeated. When a finding is about a rule that an earlier round already changed, the builder first writes down every state that rule has to handle, with the right result for each, and turns that list into tests; only then does it change the code. If the right result for a state isn't known, that goes to the user or the plan, not into another patch.
+
+Then verify again as in step 6; a fresh session in the same reviewer role checks each blocking finding and its fix.
+
+**A follow-up review checks the fix, not the whole change again.** Its brief gives the goal in one line, the earlier findings by number with what was done about each, and the fix round's own diff (`git diff <commit before the round>..HEAD`; commit the round first; after a `fix` run it is also in `<name>-changes.diff`, as long as nothing was changed since). It asks for two things only: is each finding really fixed, and did the fix break anything in the lines it touched or in what calls them. It says that the rest of the change was reviewed already and is out of scope. The script runs a review named `review-2` or later at `high` effort; put `CX_EFFORT=xhigh` in front where the fix itself changed risky logic. If a fix round changed the design and not only the reported lines, say so and give that review the whole diff again as a first review would get it: it still counts as a review run.
