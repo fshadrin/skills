@@ -2,6 +2,15 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.18.0 (2026-12-30)
+
+- **The skill's text is a third shorter.** `SKILL.md` went from 58 KB to 39 KB, so every chat that uses the skill reads less. The rules are the same. Two parts that only some tasks need moved to files of their own: Planner mode (`references/planner.md`) and repair rounds (`references/repairs.md`).
+- **No run starts after Codex was stopped.** A run that was still getting ready when another one reached the limit started anyway. The stop is now checked again at the very moment Codex is started, also when a run changes accounts.
+- **A run name can't be used by two runs at once.** Two runs with the same name, started at the same moment, wrote over each other's answer. Now only the first one starts.
+- **A failed comparison is no longer reported as "changed no file".** When Git can't compare a repair round, the script says so.
+- Two usage records of the same moment, one written with fractions of a second, are now read as the same time, so a reached limit isn't missed. A comma in a task's folder name no longer breaks the records; it is written as `%2C` there.
+- The guides say what a copied skill lacks compared with the whole plugin, which commands update it, and what the automatic tests cover. The Korean and Russian guides now also describe the setting that lets Codex use its week faster.
+
 ## 1.17.0 (2026-12-29)
 
 - **A build brief can name the files it may change.** With one line such as `May change: README.md, src/`, the script compares the worktree before and after the build and names every other file that was added, changed or deleted. It only tells: nothing is undone and the run's exit code stays the same. A line it can't use (empty, more than one, a full path, a path with `..`) stops the run before Codex starts. Briefs without the line work as before.

@@ -3,7 +3,7 @@
 # Run: bash tests/cx-test.sh [unix|cmd] [perl]   (cmd: a Windows codex.cmd; perl: pretend there is no timeout command)
 set -- "$(cd "$(dirname "$0")/.." && pwd)/skills/codex-handoff/cx.sh" "${1:-unix}" "${2:-}"
 # Nothing of the user's own setup may leak in: with their codex-handoff folder set, the resume tests would clear a real stop.
-unset CX_TEST_WRITE CX_TEST_DELETE
+unset CX_TEST_WRITE CX_TEST_DELETE CX_TEST_PAUSE
 unset CODEX_HOME CODEX_HANDOFF_HOME CODEX_HANDOFF_WORKTREES CX_EFFORT CX_MODEL CX_ROUNDS CX_EXTRA_ROUND CX_LOW_OK CX_BUDGET CX_LEAD CX_CLAUDE
 B() { printf 'brief\nAnswer each: none\n'; }  # a brief whose report has no fixed form
 
@@ -17,8 +17,8 @@ if [ "$2" = unix ] && ! (pwd -W) >/dev/null 2>&1; then
 else
   groups="$groups restart"
 fi
-# The elapsed-time check should not compete with other groups.
-if [ "$2" = unix ]; then serial="$serial deadline"; fi
+# The paused sign-in and elapsed-time checks should not compete with other groups.
+if [ "$2" = unix ]; then serial="$serial regressions deadline"; fi
 root=$(mktemp -d) || exit 1
 gitdir=$(dirname "$(command -v git)") || exit 1
 
@@ -32,13 +32,24 @@ export PATH="$T/bin:$gitdir:/usr/bin:/bin:/c/Windows/System32"; export A="$T/arg
 if [ "$2" = unix ]; then cat > "$T/bin/codex" <<'F'
 #!/bin/sh
 echo "$* key=$CODEX_API_KEY" >> "$A"
+if [ "$1" = login ] && [ -n "$CX_TEST_PAUSE" ]; then
+  touch "$CX_TEST_PAUSE.ready"
+  while [ ! -e "$CX_TEST_PAUSE.go" ]; do sleep 0.1; done
+fi
 [ "$1 $2" = "login status" ] && { echo "$LOGIN" >&2; [ "$LOGIN" != "Not logged in" ]; exit; }
 [ "$1" = --version ] && exit
 [ "$SID" = hang ] && { trap '' TERM; sleep 20; sleep 20; }
-# LIMITIN=main|backup: only that account is out. NORESUME: this account can't read the other one's conversation.
+# LIMITIN=main|backup: only that account is out. NORESUME: exit status when asked to resume.
 [ "$LIMITIN" = main ] && [ -n "$CODEX_HOME" ] && LIMITHIT=; [ "$LIMITIN" = backup ] && [ -z "$CODEX_HOME" ] && LIMITHIT=
-case "$NORESUME $*" in 1*" resume "*) echo '{"type":"error","message":"no rollout found"}'; exit 1 ;; esac
-[ -n "$LIMITHIT" ] && { echo "{\"type\":\"thread.started\",\"thread_id\":\"$SID\"}"; echo "{\"type\":\"turn.failed\",\"error\":{\"message\":\"$LIMITHIT\"}}"; exit 1; }
+case "$*" in *" resume "*)
+  [ "$NORESUME" != 1 ] || echo '{"type":"error","message":"no rollout found"}'
+  [ -z "$NORESUME" ] || exit "$NORESUME" ;;
+esac
+if [ -n "$LIMITHIT" ]; then
+  echo "{\"type\":\"thread.started\",\"thread_id\":\"$SID\"}"
+  [ "$NORESUME" != 1 ] || echo '{"type":"item.completed","item":{"type":"agent_message","text":"Finished the first check"}}'
+  echo "{\"type\":\"turn.failed\",\"error\":{\"message\":\"$LIMITHIT\"}}"; exit 1
+fi
 [ -n "$NOISE" ] && { echo "warning: usage limit information is unavailable" >&2; echo '{"type":"item.completed","item":{"type":"error","message":"You have hit your usage limit, said a warning"}}'; echo '{"type":"error","message":"stream disconnected"}'; exit 1; }
 [ -n "$BURN" ] && echo "$BURNLINE" >> "$BURN"
 while [ $# -gt 0 ]; do [ "$1" = -o ] && [ -z "$NOANSWER" ] && printf '%s\n' "${ANSWER:-answer}" > "$2"; [ "$1" = -o ] && [ -n "$STDIN" ] && cat > "$STDIN"; shift; done
@@ -80,6 +91,85 @@ is() { n=$((n+1)); local d=$1; shift; "$@" >/dev/null 2>&1 || { echo "FAIL: $d";
 # Only the first test exercises a missing model.
 if [ "$4" != access ]; then export CX_CLAUDE=n/a SID=builder; fi
 case $4 in
+regressions)
+# Wait until the first copy has checked the stop and the run name, then let another copy finish.
+pause_read() {
+  CX_TEST_PAUSE="$T/$1" bash "$CX" read "$R" "$1" "$W" > "$T/$1.out" 2>&1 & paused=$!
+  local i=0
+  while [ ! -e "$T/$1.ready" ]; do
+    i=$((i+1)); [ "$i" -lt 200 ] && kill -0 "$paused" 2>/dev/null || { echo "FAIL: $1 never reached login"; fail=1; break; }
+    sleep 0.1
+  done
+}
+pause_read a
+LIMITHIT="You've hit your usage limit." x 3 "another run stops Codex" "CODEX IS STOPPED" bash "$CX" read "$R" b "$W"
+touch "$T/a.go"; wait "$paused"; first=$?; n=$((n+1))
+[ "$first" = 3 ] && grep -q 'CODEX IS STOPPED' "$T/a.out" && [ "$(grep -c '^exec ' "$A")" = 1 ] ||
+  { echo "FAIL: launch after stop, exit $first: $(cat "$T/a.out")"; fail=1; }
+rm -f "$H/codex-stopped.md"
+
+: > "$A"; pause_read c
+out=$(bash "$CX" read "$R" c "$W" 2>&1); second=$?
+touch "$T/c.go"; wait "$paused"; first=$?; n=$((n+1))
+{ [ "$first,$second" = 2,0 ] || [ "$first,$second" = 0,2 ]; } &&
+  grep -q 'already used' <<< "$out $(cat "$T/c.out")" && [ "$(grep -c '^exec ' "$A")" = 1 ] ||
+  { echo "FAIL: simultaneous run name, exits $first,$second, launches $(grep -c '^exec ' "$A")"; fail=1; }
+
+# Fail each half of the comparison in turn, after a fix really changed a file.
+t ok "build for the comparison" bash "$CX" build "$R" d "$W"
+export REAL_GIT="$(command -v git)"
+cat > "$T/bin/git" <<'G'
+#!/bin/sh
+case "$1 $CX_TEST_DIFF $*" in
+  "diff names "*--name-only*) exit 1 ;;
+  "diff patch "*--no-textconv*) echo incomplete; exit 1 ;;
+esac
+exec "$REAL_GIT" "$@"
+G
+chmod +x "$T/bin/git"
+for part in names patch; do
+  echo 'Answer each: 1' > "$R/$part-brief.md"
+  out=$(CX_TEST_DIFF=$part WRITES=changed ANSWER=$'ANSWERS\n1 | fixed | changed | seen' bash "$CX" fix "$R" "$part" "$W" builder 2>&1); got=$?; n=$((n+1))
+  [ "$got" = 0 ] && grep -q 'could not be recorded' <<< "$out" && grep -q '1 of 1 points fixed' <<< "$out" &&
+    ! grep -Eq 'changed no file|every file this round|CHANGED, BUT' <<< "$out" ||
+    { echo "FAIL: failed Git comparison ($part) -> $got $out"; fail=1; }
+  if [ "$part" = names ]; then
+    is "a failed file list keeps the valid patch" grep -q '^+builder ' "$R/names-changes.diff"
+    is "the patch is still reported" grep -q 'names-changes.diff' <<< "$out"
+    is "the failed file list is discarded" test ! -e "$R/names-changes.txt"
+  else
+    is "a partial patch is discarded" test ! -e "$R/patch-changes.diff"
+  fi
+done
+rm "$T/bin/git"; hash -r
+
+mkdir -p "$S"
+for order in first last; do
+  { [ "$order" = first ] && rec 2026-12-18T23:10:00Z "$(win 100 $soon)"
+    rec 2026-12-18T23:10:00.000Z "$(win 20 $soon)"
+    [ "$order" = last ] && rec 2026-12-18T23:10:00Z "$(win 100 $soon)"
+  } > "$F"
+  lim "equal times with different precision, limit $order" "week: 100% used"
+  rm -f "$H/codex-stopped.md"
+done
+rm "$F"
+
+comma="$H/runs/app,west"; space="$H/runs/app west"
+mkdir "$comma" "$space"; B > "$comma/review-1-brief.md"; B > "$space/review-1-brief.md"
+CLAUDE_CODE_SESSION_ID= t ok "start the comma task" bash "$CX" piece start "$comma"
+tok 2099-01-01T00:00:00Z 321 > "$S/rollout-builder.jsonl"
+t ok "read in a task with a comma" bash "$CX" read "$comma" review-1 "$W"
+tok 2099-01-01T00:00:00Z 987 > "$S/rollout-builder.jsonl"
+CX_EFFORT=high t ok "same review name in a task with a space" bash "$CX" read "$space" review-1 "$W"
+t ok "record its findings" bash "$CX" findings "$comma" review-1 2 1
+t ok "the other task has its own findings" bash "$CX" findings "$space" review-1 3 2
+t no "duplicate findings with a comma" "already recorded" bash "$CX" findings "$comma" review-1 2 1
+n=$((n+1)); [ "$(cut -d, -f2- "$H/review-results.csv" | tail -n +2)" = "app%2Cwest,review-1,xhigh,321,2,1
+app west,review-1,high,987,3,2" ] ||
+  { echo "FAIL: review accounting with a comma: $(cat "$H/review-results.csv")"; fail=1; }
+CLAUDE_CODE_SESSION_ID= t ok "finish the comma task" bash "$CX" piece done "$comma" claude codex 2 1 0 yes
+is "only the comma task's run and tokens" test "$(tail -1 "$H/pieces.csv" | cut -d, -f2,14,17)" = "app%2Cwest,1,321"
+;;
 access)
 # A run with no Claude model named is refused before Codex starts; every other test names one.
 t no "a run with no Claude model named" "CX_CLAUDE is not set" bash "$CX" read "$R" a "$W"; n=$((n+1)); [ ! -e "$A" ] || ! grep -q exec "$A" || { echo "FAIL: Codex was started without CX_CLAUDE"; fail=1; }
@@ -257,7 +347,10 @@ x 3 "the run after a reached limit is refused" "Never assume a reset" bash "$CX"
 LIMITHIT="Disk quota exceeded" x 1 "another error that mentions a quota is not a reached limit" "finished=no" bash "$CX" read "$R" s2 "$W"; n=$((n+1)); [ ! -e "$H/codex-stopped.md" ] || { echo "FAIL: stopped by a disk quota"; fail=1; }
 LIMITHIT="Image service out of credits" x 1 "another service's credits are not a reached limit" "finished=no" bash "$CX" read "$R" s4 "$W"; n=$((n+1)); [ ! -e "$H/codex-stopped.md" ] || { echo "FAIL: stopped by another service"; fail=1; }
 LIMITHIT="Image service has reached its spend limit." x 1 "another service's spend limit is not a reached limit" "finished=no" bash "$CX" read "$R" s7 "$W"; n=$((n+1)); [ ! -e "$H/codex-stopped.md" ] || { echo "FAIL: stopped by another service's spend limit"; fail=1; }
-LIMITHIT="You've reached your spend limit. Contact your administrator for more access." x 3 "the gateway's spend limit stops Codex" "CODEX IS STOPPED" bash "$CX" read "$R" s5 "$W"; bash "$CX" resume >/dev/null
+# Leave a directory where saving the stop must remove the previous resume marker, even on Windows.
+rm -f "$H/codex-resumed.txt"; mkdir "$H/codex-resumed.txt"
+LIMITHIT="You've reached your spend limit. Contact your administrator for more access." x 3 "the gateway's spend limit stops Codex even if saving the stop fails" "the stop could not be saved" bash "$CX" read "$R" s5 "$W"
+rmdir "$H/codex-resumed.txt"; bash "$CX" resume >/dev/null
 echo keep > "$H/.cx-write-test"; t ok "a run leaves other files in the folder alone" bash "$CX" read "$R" s6 "$W"; n=$((n+1)); [ "$(cat "$H/.cx-write-test")" = keep ] && [ -z "$(ls "$H"/.cx-write.* 2>/dev/null)" ] || { echo "FAIL: write check left or lost a file"; fail=1; }
 rm "$F"; rec 2026-12-18T08:05:00Z "$(win 20.0 $((now - 60)))" null false codex '"workspace_owner_credits_depleted"' | sed 's/"limit_id":"codex"/"limit_id":null/' > "$F"; lim "a record whose limit has no name" "CODEX IS STOPPED"; bash "$CX" resume >/dev/null
 rec 2026-12-18T08:06:00Z "$(win 20.0 $soon)" > "$F"
@@ -363,14 +456,15 @@ case $4 in
 transfer)
 # A limit on one account: the same call goes on with the other one, here in the same conversation.
 mkdir -p "$S"; { echo '{"type":"session_meta"}'; rec 2026-12-18T09:00:00Z "$(win 99.0 $soon)"; tok 2026-12-18T09:00:01Z 77; } > "$S/rollout-x-builder.jsonl"
-echo half > "$W/half-done.txt"; echo secret > "$W/.env"; before=$(git -C "$W" status --porcelain --ignored)
+echo half > "$W/half-done.txt"; echo secret > "$W/.env"; echo local > "$W/.env.local"; before=$(git -C "$W" status --porcelain --ignored)
 LIMITIN=main LIMITHIT=$HIT x 0 "a limit on main: the run goes on with the backup" "in the same conversation" bash "$CX" build "$R" k2 "$W"; is "same conversation" grep -q -- "-s workspace-write resume builder .*k2.md" "$T/args"
 logged "the first part in the log" ",k2-part1,build,.*,limit,.*,main,1[.0-9]*,[^,]*$" 2; logged "the second part in the log" ",k2,build,.*,ok,.*,backup,1[.0-9]*,[^,]*$"
 is "the first part's events are kept" grep -q "usage limit" "$R/k2-part1.jsonl"; is "the answer is under the run's name" test -s "$R/k2.md"; is "the run is told to look first" grep -q "look at git status" "$R/k2-carry.md"
 is "no stop" test ! -e "$H/codex-stopped.md"; is "main is known to be out" test -s "$H/codex-out-main.txt"
 is "the conversation was copied" test -s "$BS/rollout-x-builder.jsonl"; n=$((n+1)); ! grep -q 99 "$BS/rollout-x-builder.jsonl" && grep -q 77 "$BS/rollout-x-builder.jsonl" || { echo "FAIL: main's usage record went along, or the tokens did not"; fail=1; }
-saved=refs/codex-handoff/self/k2; is "work so far is saved" git -C "$W" cat-file -e "$saved:half-done.txt"; is "without env files" bash -c '! git -C "$1" cat-file -e "$2:.env"' _ "$W" "$saved"
-is "the worktree is as it was" test "$before" = "$(git -C "$W" status --porcelain --ignored)"; rm "$W/half-done.txt" "$W/.env"
+saved=refs/codex-handoff/self/k2; is "work so far is saved" git -C "$W" cat-file -e "$saved:half-done.txt"
+is "the saved work excludes .env and .env.local" test "$(git -C "$W" ls-tree -r --name-only "$saved")" = half-done.txt
+is "the worktree is as it was" test "$before" = "$(git -C "$W" status --porcelain --ignored)"; rm "$W/half-done.txt" "$W/.env" "$W/.env.local"
 if [ "$2" = unix ]; then mkdir "$T/spy"; printf '#!/bin/sh\necho "$CODEX_HOME" > "%s/seen"\nexec "%s/bin/codex" "$@"\n' "$T" "$T" > "$T/spy/codex"; chmod +x "$T/spy/codex"
   PATH="$T/spy:$PATH" t ok "the next run uses the backup folder" bash "$CX" read "$R" k3 "$W"; n=$((n+1)); [ "$(cd "$(cat "$T/seen")" 2>/dev/null && pwd -P)" = "$(cd "$BK" && pwd -P)" ] || { echo "FAIL: CODEX_HOME -> $(cat "$T/seen")"; fail=1; }
 else t ok "the next run uses the backup account" bash "$CX" read "$R" k3 "$W"; fi
@@ -381,6 +475,8 @@ sleep 1; echo '{"newer":1}' >> "$S/rollout-x-builder.jsonl"; CX_EXTRA_ROUND=k4 t
 rm "$S/rollout-x-builder.jsonl" "$BS/rollout-x-builder.jsonl"
 if [ "$2" = unix ]; then fresh; echo '{}' > "$S/rollout-x-builder.jsonl"
   NORESUME=1 LIMITIN=main LIMITHIT=$HIT x 0 "a conversation the other account can't read: a new one goes on" "in a new conversation" bash "$CX" read "$R" k5 "$W"; is "with the brief" grep -q "brief of k5" "$R/k5-carry.md"
+  is "the new conversation gets the last message before the limit" grep -q "Finished the first check" "$R/k5-carry.md"
+  is "the failed resume's events are kept" grep -q "no rollout found" "$R/k5-part2.jsonl"
   logged "the failed try in the log" ",k5-part2,read,.*,failed,.*,backup,1[.0-9]*,[^,]*$" 2; rm -f "$S/rollout-x-builder.jsonl" "$BS/rollout-x-builder.jsonl"; fi
 fresh; LIMITIN=main LIMITHIT=$HIT x 0 "no session file: a new conversation goes on" "in a new conversation" bash "$CX" read "$R" k6 "$W"
 fresh; LIMITHIT=$HIT x 3 "a limit on both accounts stops Codex" "CODEX IS STOPPED" bash "$CX" read "$R" k7 "$W"; is "stop reason" grep -q "the main account has no room either" "$H/codex-stopped.md"
@@ -402,9 +498,18 @@ t ok "the same reset time is not tried twice" bash "$CX" read "$R" m6 "$W"; logg
 # The usual case: the last record before the limit reads 98% of the 5 hours. Its reset counts, not the week's. passed <new 5 hours' reset> <new week's>: time goes by, the record and the mark stay.
 five=$(( $(date +%s) + 9000 )); passed() { for f in "$F" "$H/codex-out-main.txt"; do sed "s/\"resets_at\":$five}/\"resets_at\":$1}/; s/\"resets_at\":$week}/\"resets_at\":$2}/" "$f" > "$T/k" && cat "$T/k" > "$f"; done; five=$1; week=$2; }
 fresh; week=$((soon + 1)); rec 2026-12-18T19:30:00Z "$(win 98.0 $five 300)" "$(win 47.0 $week)" >> "$F"; hour=1931
-LIMITIN=main LIMITHIT=$HIT x 0 "a limit at 98% of the 5 hours" "went on with the backup account" bash "$CX" read "$R" m9 "$W"; x 0 "out until the 5 hours reset" "account: backup" bash "$CX" account
+# Use these two switches to try both timeout statuses. The fake exits right away, with time for a third launch.
+switch_at_limit() {
+  if [ "$2" = unix ]; then
+    echo '{}' > "$BS/rollout-x-builder.jsonl"
+    NORESUME=$3 LIMITIN=main LIMITHIT=$HIT x 1 "$4: resume exits $3" "exit=$3 finished=no" bash "$CX" read "$R" "$1" "$W"
+    is "resume on backup after $4" grep -q "went on with the backup account" <<< "$out"
+    is "no new conversation after exit $3" test "$(grep -Fc "/$1.md " "$A")" = 2
+  else LIMITIN=main LIMITHIT=$HIT x 0 "$4" "went on with the backup account" bash "$CX" read "$R" "$1" "$W"; fi
+}
+switch_at_limit m9 "$2" 124 "a limit at 98% of the 5 hours"; x 0 "out until the 5 hours reset" "account: backup" bash "$CX" account
 passed $(( $(date +%s) - 600 )) $week; x 0 "back once the 5 hours have reset, with the week not over" "account: main" bash "$CX" account
-LIMITIN=main LIMITHIT=$HIT x 0 "still out after that reset" "went on with the backup account" bash "$CX" read "$R" m10 "$W"; x 0 "that reset is not tried twice" "account: backup" bash "$CX" account
+switch_at_limit m10 "$2" 137 "still out after that reset"; x 0 "that reset is not tried twice" "account: backup" bash "$CX" account
 passed $five $(( $(date +%s) - 400 )); x 0 "but the week's reset counts after it" "account: main" bash "$CX" account; fresh; hour=1940
 usage main 3.0 $soon; t ok "a newer main record with room" bash "$CX" read "$R" m7 "$W"; logged "not back on main" ",m7,read,.*,main,1[.0-9]*,[^,]*$"
 ;;
@@ -585,8 +690,15 @@ if [ "$2" = unix ] && ! (pwd -W) >/dev/null 2>&1; then
 fi
 ;;
 deadline)
-if [ "$2" = unix ]; then sed 's/limit=1800/limit=2/' "$CX" > "$T/short.sh"; export SID=hang; s=$(date +%s); bash "$T/short.sh" read "$R" i "$R" >/dev/null; s=$(( $(date +%s)-s )); x=$(cat "$R/i-exit.txt"); n=$((n+1))
-  { [ "$x" = 124 ] || [ "$x" = 137 ]; } && [ $s -lt 15 ] || { echo "FAIL: time limit: exit $x after ${s}s"; fail=1; }; fi
+if [ "$2" = unix ]; then
+  # Time the hung command, including the grace period. Sign-in and logging can take seconds in Git Bash.
+  sed 's/limit=1800/limit=2/
+       s|^  limited "\$secs"|  start=$SECONDS; &|
+       s|^  if \[ "\$rc" = 3 \] && \[ ! -e|  echo "$((SECONDS - start))" > "$run/elapsed"; &|' "$CX" > "$T/short.sh"
+  SID=hang bash "$T/short.sh" read "$R" i "$R" >/dev/null
+  s=$(cat "$R/elapsed"); x=$(cat "$R/i-exit.txt"); n=$((n+1))
+  { [ "$x" = 124 ] || [ "$x" = 137 ]; } && [ "$s" -lt 15 ] || { echo "FAIL: time limit: exit $x after ${s}s"; fail=1; }
+fi
 ;;
 answers)
 : > "$A"
