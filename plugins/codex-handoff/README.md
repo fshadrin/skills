@@ -16,7 +16,7 @@ Read https://raw.githubusercontent.com/fshadrin/skills/main/plugins/codex-handof
 
 Claude asks before installing anything. You need a paid Claude plan and ChatGPT Plus or higher. If Claude can only copy the skill, you can still hand work to Codex. The control panel, live activity display, commands and stop reminders require the full plugin.
 
-On Windows and Linux, [automated checks](https://github.com/fshadrin/skills/actions/workflows/test.yml) cover installation up to the sign-in prompt and test the script with a simulated Codex. The same checks run [on a Mac](https://github.com/fshadrin/skills/actions/workflows/mac-test.yml) when GitHub has one available.
+On Windows and Linux, [automated checks](https://github.com/fshadrin/skills/actions/workflows/test.yml) verify that setup reports `Codex is not signed in` after installation and test the script with a simulated Codex. The same checks run [on a Mac](https://github.com/fshadrin/skills/actions/workflows/mac-test.yml) when GitHub has one available.
 
 <details>
 <summary><b>Prefer the terminal?</b></summary>
