@@ -14,7 +14,7 @@ codex-handoff는 Claude와 OpenAI의 코딩 AI인 Codex가 한 팀으로 일하�
 https://raw.githubusercontent.com/fshadrin/skills/main/plugins/codex-handoff/SETUP.md 를 읽고 codex-handoff를 설치해 줘. 설명은 한국어로 쉽게 해 줘.
 ```
 
-유료 Claude 요금제와 ChatGPT Plus 이상의 요금제가 필요합니다. Claude가 스킬만 복사할 수 있는 경우에도 Codex에 작업을 맡길 수 있습니다. 제어판, 실시간 작업 표시, 명령어, 중지 알림은 플러그인 전체를 설치해야 사용할 수 있습니다.
+유료 Claude 요금제와 ChatGPT Plus 이상의 요금제가 필요합니다. Claude가 스킬만 복사할 수 있는 경우에도 Codex에 작업을 맡길 수 있습니다. 제어판, 실시간 작업 표시, 명령어, Codex 중지 알림은 플러그인 전체를 설치해야 사용할 수 있습니다.
 
 Windows와 Linux에서는 [자동 테스트](https://github.com/fshadrin/skills/actions/workflows/test.yml)로 설치 후 점검 시 `Codex is not signed in`(Codex에 로그인하지 않음)이라는 메시지가 나오는지 확인하고 모의 Codex로 스크립트를 검사합니다. GitHub에서 Mac을 사용할 수 있을 때는 [Mac에서도 같은 테스트를 합니다](https://github.com/fshadrin/skills/actions/workflows/mac-test.yml).
 
@@ -100,7 +100,7 @@ Codex에게 이 계획을 반박해 보라고 해 줘. 가장 먼저 문제가 �
 | `supervisor mode로 해 줘` | Claude가 계획하고 만듭니다. Codex는 검토하고, 문제가 있으면 진행을 막을 수 있습니다 |
 | `lead mode로 해 줘` | Codex가 긴 프로젝트를 계획하고 여러 단계로 나누어 만듭니다. Claude가 단계마다 확인합니다 |
 
-Claude의 사용 한도가 먼저 소진된다면 `주간 사용량이 70%로 표시될 때까지는 Codex를 평소보다 빠르게 써도 돼`라고 말하세요. 스크립트는 사용률을 정수로 올림하므로 69.1%도 70%로 계산해 주간 사용 속도 제한을 다시 적용합니다. 다른 한도는 그대로 적용되며, 주간 한도를 일찍 소진할 수 있습니다.
+Claude의 사용 한도가 먼저 소진된다면 `Codex의 주간 사용량이 70%로 표시될 때까지는 주간 한도를 평소보다 빨리 써도 돼`라고 말하세요. 스크립트는 사용률을 정수로 올림합니다. 그래서 69.1%도 70%로 계산하고, 그때부터 주간 한도를 쓰는 속도를 다시 제한합니다. 다른 한도는 그대로 적용되며, 주간 한도를 일찍 소진할 수 있습니다.
 
 ### 두 번째 ChatGPT 계정
 
@@ -138,7 +138,7 @@ Codex가 한도에 도달해 정지된 동안에는, 사용자가 다시 실행�
 
 데스크톱 앱에서 설치했다면 설치할 때 쓴 문장을 다시 붙여 넣으세요.
 
-터미널에서 플러그인 전체를 설치했다면 Claude Code에 아래 두 명령어를 순서대로 실행해 달라고 한 뒤 Claude를 완전히 종료하고 다시 여세요.
+터미널에서 플러그인 전체를 설치했다면 Claude Code에 아래 두 명령어를 순서대로 실행해 달라고 하세요. 두 명령어의 실행이 끝나면 Claude를 완전히 종료하고 다시 여세요.
 
 ```
 claude plugin marketplace update fshadrin-skills
