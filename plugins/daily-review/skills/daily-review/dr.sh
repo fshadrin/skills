@@ -52,6 +52,33 @@ plugins() { # the installed plugins, one a line: name, tab, folder, tab, on or o
     my $all = eval { decode_json(scalar <STDIN>) }; exit unless ref $all eq "ARRAY";
     for my $p (@$all) { next unless $p->{id}; my ($n) = split /\@/, $p->{id}; print "$n\t", $p->{installPath} // "", "\t", ($p->{enabled} ? "on" : "off"), "\n" }' 2>/dev/null
 }
+run_jobs() { # failed jobs and their failed steps, or cancellations when no job failed
+  local jobs
+  jobs=$(cd "$repo" && GH_PROMPT_DISABLED=1 limit 10 gh run view "$1" --json jobs </dev/null) || {
+    case $? in
+      124|142) echo "  - Reading job details timed out." ;;
+      *) echo "  - Could not read job details." ;;
+    esac
+    return
+  }
+  perl -0777 -MJSON::PP -e '
+    binmode STDOUT, ":utf8";
+    my $jobs = decode_json(scalar <STDIN>)->{jobs};
+    exit 1 unless ref $jobs eq "ARRAY";
+    my (@failed, @cancelled);
+    for my $job (@$jobs) {
+      my $name = $job->{name};
+      push @cancelled, "$name cancelled" if $job->{conclusion} eq "cancelled";
+      next unless $job->{conclusion} eq "failure";
+      my @steps = map { $_->{name} } grep { $_->{conclusion} eq "failure" } @{$job->{steps} // []};
+      push @failed, "$name failed" . (@steps ? ": " . join(", ", @steps) : " (no failed step reported)");
+    }
+    my @lines = @failed ? @failed : @cancelled;
+    print "  - No failed or cancelled job reported.\n" unless @lines;
+    for (@lines) {
+      s/[\r\n]/ /g; print "  - $_\n";
+    }' <<< "$jobs" || echo "  - Could not read job details."
+}
 newest_model() { # the Claude model of the newest chat on this computer, or nothing
   local f; f=$(find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" -maxdepth 2 -name '*.jsonl' -mtime -7 -exec ls -t {} + 2>/dev/null | head -1)
   [ -z "$f" ] || tail -c 3000000 "$f" | grep -oE '"model":"claude-[^"]*"' | tail -1 | cut -d'"' -f4
@@ -86,8 +113,15 @@ in_project() { # in_project <path>: the path from the project folder down, or no
   done
 }
 git_store() { (cd "$1" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P); } # shared by all worktrees of a repository
+check_id() {
+  case "$1" in ''|*/*|*\\*|.*) die "'$1' is not a change id" ;; esac
+}
+shared_as() { # shared_as <id>: a closed change as the other projects see it, without the date
+  local why; why=$(awk '/^## Why/ { on = 1; next } /^## / { on = 0 } on && NF { print; exit }' "$D/closed/$1/change.md")
+  echo "$project: [$(field "$D/closed/$1" kind)] $(field "$D/closed/$1" title). Why: $(text "$why")"
+}
 find_change() { # find_change <folder> <id>
-  case "$2" in ''|*/*|*\\*|.*) die "'$2' is not a change id" ;; esac
+  check_id "$2"
   [ -f "$D/$1/$2/change.md" ] || die "no change $2 in $1. See: dr.sh pending"
   C="$D/$1/$2"
 }
@@ -224,10 +258,23 @@ collect)
           if [ "$prs" = FAILED ]; then echo "Not read: gh could not list pull requests (not signed in, or no access)."
           else
             echo "Merged pull requests:"; printf '%s\n' "${prs:-- none}"
-            runs=$(cd "$repo" && GH_PROMPT_DISABLED=1 gh run list --limit 60 --json conclusion,workflowName,headBranch,createdAt --jq ".[] | select(.createdAt >= \"$iso\") | \"\(.conclusion) \(.workflowName) on \(.headBranch)\"" 2>/dev/null) || runs=
+            rows=$(cd "$repo" && GH_PROMPT_DISABLED=1 gh run list --limit 60 --json conclusion,workflowName,headBranch,createdAt,databaseId --jq ".[] | select(.createdAt >= \"$iso\") | \"\(.createdAt)\t\(.databaseId)\t\(.conclusion) \(.workflowName) on \(.headBranch)\"" 2>/dev/null) || rows=
+            # A workflow name can span lines. Only a new run starts with the timestamp and ID columns.
+            rows=$(awk -F '\t' '
+              NR > 1 { printf "%s", (NF >= 3 && $1 ~ /^[0-9-]+T/ && $2 ~ /^[0-9]+$/) ? "\n" : " " }
+              { sub(/\r$/, ""); printf "%s", $0 }' <<< "$rows")
+            runs=$(cut -f3- <<< "$rows")
             total=$(grep -c . <<< "$runs"); failed=$(grep -c '^failure ' <<< "$runs")
             echo "CI runs: $total, failed: $failed."; ciruns=$total; cifailed=$failed
-            [ "$failed" = 0 ] || grep '^failure ' <<< "$runs" | sort | uniq -c | sed 's/^ */- /' | head -10
+            if [ "$failed" != 0 ]; then
+              grep '^failure ' <<< "$runs" | sort | uniq -c | sed 's/^ */- /' | head -10
+              # Sort by creation time before limiting the detail calls. Keep IDs out of the groups above.
+              awk -F '\t' '$3 ~ /^failure /' <<< "$rows" | sort -r | head -5 |
+                while IFS=$'\t' read -r created id run; do
+                  printf -- '- %s (run %s)\n' "${run#failure }" "$id"
+                  run_jobs "$id"
+                done
+            fi
           fi
         fi ;;
       esac
@@ -384,6 +431,8 @@ approve)
   done < "$targets"
   while IFS=$'\t' read -r k abs; do
     [ -n "$k" ] || continue
+    # Only an explicit record of absence lets undo remove a file. A backup may go missing.
+    [ -f "$C/base/$k" ] || : > "$C/base/$k.absent" || die "cannot record that $abs is new"
     mkdir -p "$(dirname "$abs")" && cp "$C/new/$k" "$abs" || die "could not write $abs. Files before it in $id were written: check them."
     echo "written: $abs"
   done < "$targets"
@@ -410,27 +459,51 @@ close)
   mv "$C" "$D/closed/$id" || die "cannot move $id"
   event "$how" "$id" "$(field "$D/closed/$id" kind)" "$(field "$D/closed/$id" title)"
   if [ "$how" = done ]; then  # a proven change is offered to the other projects on this computer
-    why=$(awk '/^## Why/ { on = 1; next } /^## / { on = 0 } on && NF { print; exit }' "$D/closed/$id/change.md")
-    mkdir -p "$home/_shared" && echo "$today $project: [$(field "$D/closed/$id" kind)] $(field "$D/closed/$id" title). Why: $(text "$why")" >> "$home/_shared/proven.md"
+    mkdir -p "$home/_shared" && echo "$today $(shared_as "$id")" >> "$home/_shared/proven.md"
   fi
   echo "daily-review: $id closed as $how."
   ;;
 
 undo)
-  need_setup; find_change open "${1:-}"; id=$1
+  need_setup; id=${1:-}; check_id "$id"
+  C="$D/open/$id"
+  [ -d "$C" ] || C="$D/closed/$id"
+  [ -d "$C" ] || die "$id was never applied in this project."
+  [ -f "$C/change.md" ] && [ -r "$C/change.md" ] || die "missing change.md for $id, so nothing was taken back."
+  # Approval is appended after the proposal, which can itself contain an example of "undone:".
+  case $(awk -F: '/^(approved|undone): ./ { state=$1 } END { print state }' "$C/change.md") in
+    approved) ;;
+    undone) die "$id was already undone." ;;
+    *) die "$id was never applied in this project." ;;
+  esac
   [ -n "${2:-}" ] || die "say why: dr.sh undo $id \"<why>\""
-  while IFS=$'\t' read -r k abs; do  # nothing is taken back unless every file still is what the change wrote
+  byhand=  # a change proposed without files has an empty list and no copies; an empty list beside copies is damaged
+  [ ! -f "$C/targets" ] || [ -s "$C/targets" ] || [ -n "$(ls -A "$C/new" 2>/dev/null)" ] || byhand=" It named no files: take back by hand what was done for it."
+  [ -n "$byhand" ] || { [ -f "$C/targets" ] && [ -s "$C/targets" ] && [ -r "$C/targets" ]; } || die "no saved copy for $id, so nothing was taken back."
+  while IFS=$'\t' read -r k abs || [ -n "$k" ]; do  # check even a last target without a newline
     [ -n "$k" ] || continue
-    [ -f "$abs" ] && cmp -s "$abs" "$C/new/$k" || die "$abs changed after $id was applied, so nothing was taken back. Undo it by hand: the earlier version is $C/base/$k"
+    [ -f "$C/new/$k" ] && [ -s "$C/new/$k" ] && [ -r "$C/new/$k" ] || die "no saved copy of the applied file $abs, so nothing was taken back."
+    hint=
+    if [ ! -f "$C/base/$k.absent" ]; then
+      [ -f "$C/base/$k" ] && [ -r "$C/base/$k" ] || die "no saved copy of the original $abs, so nothing was taken back."
+      hint=" The earlier version is $C/base/$k"
+    fi
+    [ -f "$abs" ] && cmp -s "$abs" "$C/new/$k" || die "$abs changed after $id was applied, so nothing was taken back.$hint"
   done < "$C/targets"
-  while IFS=$'\t' read -r k abs; do
+  while IFS=$'\t' read -r k abs || [ -n "$k" ]; do
     [ -n "$k" ] || continue
-    if [ -f "$C/base/$k" ]; then cp "$C/base/$k" "$abs" || die "could not restore $abs"; echo "restored: $abs"; else rm -f "$abs"; echo "removed: $abs"; fi
+    if [ -f "$C/base/$k.absent" ]; then rm -f "$abs" || die "could not remove $abs"; echo "removed: $abs"
+    else cp "$C/base/$k" "$abs" || die "could not restore $abs"; echo "restored: $abs"; fi
   done < "$C/targets"
   printf '\nundone: %s %s\n' "$today" "$(flat "$2")" >> "$C/change.md"
-  mv "$C" "$D/closed/$id" || die "cannot move $id"
+  [ "$C" = "$D/closed/$id" ] || mv "$C" "$D/closed/$id" || die "cannot move $id"
   event undone "$id" "$(field "$D/closed/$id" kind)" "$(field "$D/closed/$id" title)"
-  echo "daily-review: $id taken back. Nothing was committed."
+  # What was taken back here is no longer offered to the other projects.
+  shared="$home/_shared/proven.md"
+  if [ -f "$shared" ]; then
+    LINE=$(shared_as "$id") awk 'substr($0, 12) != ENVIRON["LINE"]' "$shared" > "$shared.new" && mv "$shared.new" "$shared" || echo "daily-review: could not take $id out of $shared" >&2
+  fi
+  echo "daily-review: $id taken back. Nothing was committed.$byhand"
   ;;
 
 record)

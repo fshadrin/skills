@@ -128,8 +128,8 @@ You can also just answer in words: "yes, apply it", "no", "show me the diff".
 - **Nothing changes without your yes.** A proposed change is a copy in the plugin's own folder until you approve it. A scheduled run never approves.
 - **One change a day.**
 - **Checked before it is applied.** If a file changed since the change was staged, nothing is written.
-- **Every applied change can be taken back** with one command, as long as the files were not edited since.
-- **Session records are read on your computer only.** Counts and short excerpts go into the facts file in `~/daily-review`. Nothing is sent anywhere by the script.
+- **Undo works even after a change is closed.** The files must still match what daily-review wrote, and the saved copies must be intact. Undo removes a file only if daily-review recorded that it created it. Older changes that added files need to be undone by hand.
+- **The script reads session records locally.** Claude receives a summary that can include short excerpts from your messages and errors. The script can also query GitHub. Codex run totals and the unused-tools report cover all projects on this computer.
 - **Nothing is committed for you.** Approved files are written to disk; committing is yours.
 - **Records stay out of your repository.** They are kept in `~/daily-review/<project>`. Set `DAILY_REVIEW_HOME` to keep them elsewhere.
 - **A change is closed only when it is proven in effect**, with the evidence written down. A change with no proof after seven days is dropped.
