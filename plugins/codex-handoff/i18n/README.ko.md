@@ -8,13 +8,15 @@ codex-handoff는 Claude와 OpenAI의 코딩 AI인 Codex가 한 팀으로 일하�
 
 ## 설치
 
-컴퓨터용 Claude 앱에서 **Code** 탭을 열고 **Local**을 선택한 다음, 아래 문장을 그대로 붙여 넣으세요. 일반 채팅이나 휴대폰 앱에서는 설치되지 않습니다. 필요한 것을 Claude가 모두 준비해 주고, 무언가를 설치하기 전에는 먼저 물어봅니다.
+컴퓨터용 Claude 앱에서 **Code** 탭을 열고 **Local**을 선택한 다음, 아래 문장을 그대로 붙여 넣으세요. 일반 채팅이나 휴대폰 앱에서는 설치되지 않습니다. Claude는 설치 전에 먼저 허락을 구합니다.
 
 ```
 https://raw.githubusercontent.com/fshadrin/skills/main/plugins/codex-handoff/SETUP.md 를 읽고 codex-handoff를 설치해 줘. 설명은 한국어로 쉽게 해 줘.
 ```
 
-유료 Claude 요금제와 ChatGPT Plus 이상의 요금제가 필요합니다. 변경할 때마다 Windows, Mac, Linux에서 설치 과정과 스크립트를 [자동으로 테스트합니다](https://github.com/fshadrin/skills/actions/workflows/test.yml).
+유료 Claude 요금제와 ChatGPT Plus 이상의 요금제가 필요합니다. Claude가 스킬만 복사할 수 있는 경우에도 Codex에 작업을 맡길 수 있습니다. 제어판, 실시간 작업 표시, 명령어, 중지 알림은 플러그인 전체를 설치해야 사용할 수 있습니다.
+
+Windows와 Linux에서는 [자동 테스트](https://github.com/fshadrin/skills/actions/workflows/test.yml)로 로그인 요청이 표시될 때까지 설치 과정을 확인하고 모의 Codex로 스크립트를 검사합니다. GitHub에서 Mac을 사용할 수 있을 때는 [Mac에서도 같은 테스트를 합니다](https://github.com/fshadrin/skills/actions/workflows/mac-test.yml).
 
 <details>
 <summary><b>터미널을 사용하시나요?</b></summary>
@@ -98,6 +100,8 @@ Codex에게 이 계획을 반박해 보라고 해 줘. 가장 먼저 문제가 �
 | `supervisor mode로 해 줘` | Claude가 계획하고 만듭니다. Codex는 검토하고, 문제가 있으면 진행을 막을 수 있습니다 |
 | `lead mode로 해 줘` | Codex가 긴 프로젝트를 계획하고 여러 단계로 나누어 만듭니다. Claude가 단계마다 확인합니다 |
 
+Claude의 사용 한도가 먼저 소진된다면 `주간 한도의 70%를 쓸 때까지는 Codex를 평소보다 빠르게 써도 돼`라고 말하세요. 그때까지는 주간 사용 속도에 따른 제한이 적용되지 않습니다. 다른 한도는 그대로 적용되며, 주간 한도를 일찍 소진할 수 있습니다.
+
 ### 두 번째 ChatGPT 계정
 
 본인 소유의 두 번째 ChatGPT 계정이 있다면 Codex가 그 계정도 쓸 수 있습니다. `내 두 번째 ChatGPT 계정을 예비로 설정해 줘` 또는 `내 두 번째 ChatGPT 계정을 먼저 써 줘`라고 말하세요. Claude가 두 번째 Codex 폴더를 만들고, 사용자가 그 폴더에서 두 번째 계정으로 로그인하면, `plans.md`에 그 폴더와 먼저 쓸 계정이 저장됩니다.
@@ -132,10 +136,13 @@ Codex가 한도에 도달해 정지된 동안에는, 사용자가 다시 실행�
 
 ## 업데이트
 
-데스크톱 앱에서 설치했다면 설치할 때 쓴 문장을 다시 붙여 넣으세요. 터미널에서 설치했다면 Claude Code에 아래 명령어를 입력하세요.
+데스크톱 앱에서 설치했다면 설치할 때 쓴 문장을 다시 붙여 넣으세요.
+
+터미널에서 플러그인 전체를 설치했다면 Claude Code에 아래 두 명령어를 순서대로 실행해 달라고 한 뒤 Claude를 완전히 종료하고 다시 여세요.
 
 ```
-/plugin marketplace update fshadrin-skills
+claude plugin marketplace update fshadrin-skills
+claude plugin update codex-handoff@fshadrin-skills
 ```
 
 <sub>[MIT](../../../LICENSE) 라이선스 · [변경 내역](../CHANGELOG.md)(영어). 개인 프로젝트이며 Anthropic이나 OpenAI가 만들거나 보증하지 않습니다.</sub>

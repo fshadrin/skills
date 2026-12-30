@@ -14,7 +14,9 @@ In the Claude app on your computer, open the **Code** tab, choose **Local**, and
 Read https://raw.githubusercontent.com/fshadrin/skills/main/plugins/codex-handoff/SETUP.md and set up codex-handoff for me.
 ```
 
-Claude sets everything up and asks before it installs anything. You need a paid Claude plan and ChatGPT Plus or higher. The install and the script are [tested](https://github.com/fshadrin/skills/actions/workflows/test.yml) on Windows, Mac and Linux after every change.
+Claude asks before installing anything. You need a paid Claude plan and ChatGPT Plus or higher. If Claude can only copy the skill, you can still hand work to Codex. The control panel, live activity display, commands and stop reminders require the full plugin.
+
+On Windows and Linux, [automated checks](https://github.com/fshadrin/skills/actions/workflows/test.yml) cover installation up to the sign-in prompt and test the script with a simulated Codex. The same checks run [on a Mac](https://github.com/fshadrin/skills/actions/workflows/mac-test.yml) when GitHub has one available.
 
 <details>
 <summary><b>Prefer the terminal?</b></summary>
@@ -135,10 +137,13 @@ Runs count toward both plans' limits. Briefs, answers and worktrees are kept in 
 
 ## Update
 
-```
-/plugin marketplace update fshadrin-skills
-```
+In the desktop app, paste the original setup message again.
 
-In the desktop app, paste the setup line again.
+If you installed the full plugin from a terminal, ask Claude Code to run both commands in order, then quit and reopen Claude.
+
+```
+claude plugin marketplace update fshadrin-skills
+claude plugin update codex-handoff@fshadrin-skills
+```
 
 <sub>[MIT](../../LICENSE) · [Changes](CHANGELOG.md). A personal project, not made or endorsed by Anthropic or OpenAI.</sub>
