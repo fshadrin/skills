@@ -2,6 +2,13 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.19.3 (2026-12-30)
+
+- **A review can no longer go on in the builder's own chat by mistake.** Only `fix` takes a session ID. `read` and `build` with an extra argument, and `fix` without a session ID, now stop before anything starts.
+- **Work that had begun is not started a second time after an account change.** When a run moves to the other account and its conversation can't be resumed there, a new one starts only if Codex says that the conversation doesn't exist and nothing had begun. In every other case the run stops, keeps its files and logs, and tells you to check the work first. The same goes for a conversation that could not be copied.
+- The guides (English, Korean, Russian) now say exactly what happens at a limit with two accounts, what the restart check can't see (open chats in the Codex app), that the line above the message box can show the first words of a message from another project, and that setup doesn't look for secrets.
+- At 85% of Codex's week the skill always asks first, also when the script would allow the run because the other account has room.
+
 ## 1.19.2 (2026-12-30)
 
 - **With two accounts, a used-up one is no longer picked again too early.** The note that an account is out now goes away only when a newer usage reading shows room. Before, an older reading, an old `resume` or a second run finishing at the same time could clear it.
