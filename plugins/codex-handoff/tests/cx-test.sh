@@ -607,8 +607,14 @@ if [ "$2" = unix ] && ! (pwd -W) >/dev/null 2>&1; then
 fi
 ;;
 deadline)
-if [ "$2" = unix ]; then sed 's/limit=1800/limit=2/' "$CX" > "$T/short.sh"; export SID=hang; s=$(date +%s); bash "$T/short.sh" read "$R" i "$R" >/dev/null; s=$(( $(date +%s)-s )); x=$(cat "$R/i-exit.txt"); n=$((n+1))
-  { [ "$x" = 124 ] || [ "$x" = 137 ]; } && [ $s -lt 15 ] || { echo "FAIL: time limit: exit $x after ${s}s"; fail=1; }; fi
+if [ "$2" = unix ]; then
+  # Time the hung command, including the grace period. Sign-in and logging can take seconds in Git Bash.
+  sed 's/limit=1800/limit=2/
+       s|^  limited "\$secs".*|  start=$SECONDS; &; echo "$((SECONDS - start))" > "$run/elapsed"|' "$CX" > "$T/short.sh"
+  SID=hang bash "$T/short.sh" read "$R" i "$R" >/dev/null
+  s=$(cat "$R/elapsed"); x=$(cat "$R/i-exit.txt"); n=$((n+1))
+  { [ "$x" = 124 ] || [ "$x" = 137 ]; } && [ "$s" -lt 15 ] || { echo "FAIL: time limit: exit $x after ${s}s"; fail=1; }
+fi
 ;;
 answers)
 : > "$A"
