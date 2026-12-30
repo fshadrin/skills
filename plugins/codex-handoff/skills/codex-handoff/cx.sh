@@ -237,7 +237,7 @@ js() { perl -MJSON::PP -e '
   sub win { my $w = shift; return "null" unless ref $w eq "HASH";
     return sprintf(q({"used_percent":%s,"window_minutes":%s,"resets_at":%s}), num($w->{used_percent}), num($w->{window_minutes}), num($w->{resets_at})); }
   if ($cmd eq "reading") {
-    my ($bt, $best, $shown, $worst, @unread) = ("", "", "", -1);
+    my ($bt, $best, $shown, $worst, $seen, @unread) = ("", "", "", -1, 0);
     # One line of a session file: if it is a usage record at least as new as the best so far, it becomes the best.
     my $take = sub {
       my $d = eval { $js->decode($_[0]) }; return unless ref $d eq "HASH" && !ref $d->{type} && ($d->{type} // "") eq "event_msg";
@@ -250,6 +250,7 @@ js() { perl -MJSON::PP -e '
       my $t = $d->{timestamp}; return unless defined $t && !ref $t && $t =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z?$/;
       (my $k = $t) =~ s/Z$//;
       if ($k =~ /\./) { $k =~ s/0+$//; $k =~ s/\.$//; }  # .1 and .100, or whole seconds and .000
+      $seen = 1 if $own;
       return if $k lt $bt;
       # Two records with the same time: the one that says more is used wins, and a reached limit or spend cap above
       # all, so the answer does not depend on the order of files and lines.
@@ -260,34 +261,49 @@ js() { perl -MJSON::PP -e '
       $bt = $k; $shown = $t; $worst = $bad; $best = sprintf(q("rate_limits":{"primary":%s,"secondary":%s,"credits":{"has_credits":%s,"unlimited":%s},"plan_type":%s,"rate_limit_reached_type":%s,"spend_control_reached":%s}),
         $own ? win($r->{primary}) : "null", $own ? win($r->{secondary}) : "null", bool($c->{has_credits}), bool($c->{unlimited}), str($r->{plan_type}), str($r->{rate_limit_reached_type}), bool($r->{spend_control_reached}));
     };
-    while (my $f = <STDIN>) {
-      chomp $f; my $h; my $zst = $f =~ /\.zst$/;  # an older file that Codex compressed
-      my $mtime = (stat $f)[9];
+    # Files that changed last come first. A record cannot be newer than its file, so the first file that last changed
+    # clearly before the best record ends the search: with thousands of sessions only a few are opened.
+    my @files = map { chomp; [$_, (stat $_)[9], -s _] } <STDIN>;
+    for (sort { ($b->[1] // 9e15) <=> ($a->[1] // 9e15) || $b->[0] cmp $a->[0] } @files) {
+      my ($f, $mtime, $size) = @$_; my $h; my $zst = $f =~ /\.zst$/;  # an older file that Codex compressed
+      if ($bt =~ /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})/) {
+        require Time::Local; my $have = eval { Time::Local::timegm($6, $5, $4, $3, $2 - 1, $1) };
+        last if defined $have && defined $mtime && $mtime + 120 < $have;
+      }
       unless ($zst ? open($h, "-|", "zstd", "-dcq", $f) : open($h, "<", $f)) { push @unread, $mtime; next; }
       binmode $h;
-      # The whole file is read, because a long tool output can push the newest record far from the end. Decoding every
+      # Codex adds to the end of a file, so a long one is read from its end: the last MB first, then eight times as
+      # much, up to the whole file, because a long tool output can push the newest record far from the end. A part is
+      # enough once it holds a usage record of Codex itself, or one older than the best so far. Decoding every
       # record took many seconds with hundreds of long sessions, and only the newest is used. So each line that can be
       # a usage record first gets the latest time written anywhere in it, which its own time cannot exceed, and lines
       # are decoded newest first. A line is skipped only when that time is a whole second older than the best record
-      # found so far, in this file or an earlier one, so the result is the same as decoding every line. A line that
+      # found so far, in this file or an earlier one. A line that
       # writes plain letters as \u escapes could hide its name or its time from this first look, so the first look
       # is taken at a copy with those escapes turned back into letters. A very long line is decoded at once instead of being kept, so memory stays small.
-      my @c; my $at = 0;
-      while (my $l = <$h>) {
-        my $odd = $l =~ /\\u00[2-7]/i;
-        my $s = $l; $s =~ s/\\u00([2-7][0-9a-f])/chr(hex($1))/gie if $odd;
-        next unless index($s, "token_count") >= 0;
-        my $top = ""; while ($s =~ /"timestamp"\s*:\s*"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+)/g) { $top = $1 if $1 gt $top; }
-        $top = $top eq "" ? "9" : substr($top, 0, 19);
-        if (length($l) > 65536) { $take->($l) unless $bt ne "" && $top lt substr($bt, 0, 19); next; }
-        push @c, [$top, $at++, $l];
+      for (my $part = 1 << 20; ; $part *= 8) {
+        my $all = $zst || !$size || $part >= $size; $seen = 0;
+        unless ($all) { seek($h, $size - $part, 0) or $all = 1; }
+        seek($h, 0, 0) if $all && !$zst;
+        <$h> unless $all;  # the rest of a line that began before this part
+        my @c; my $at = 0;
+        while (my $l = <$h>) {
+          my $odd = $l =~ /\\u00[2-7]/i;
+          my $s = $l; $s =~ s/\\u00([2-7][0-9a-f])/chr(hex($1))/gie if $odd;
+          next unless index($s, "token_count") >= 0;
+          my $top = ""; while ($s =~ /"timestamp"\s*:\s*"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+)/g) { $top = $1 if $1 gt $top; }
+          $top = $top eq "" ? "9" : substr($top, 0, 19);
+          if (length($l) > 65536) { if ($bt ne "" && $top lt substr($bt, 0, 19)) { $seen = 1 } else { $take->($l) } next; }
+          push @c, [$top, $at++, $l];
+        }
+        for my $e (sort { $b->[0] cmp $a->[0] || $a->[1] <=> $b->[1] } @c) {
+          if ($bt ne "" && $e->[0] lt substr($bt, 0, 19)) { $seen = 1; last; }
+          $take->($e->[2]);
+        }
+        last if $all || $seen;
       }
       # A compressed file that could not be unpacked to its end may hold a newer record than the ones seen.
       push @unread, $mtime if !close($h) && $zst;
-      for my $e (sort { $b->[0] cmp $a->[0] || $a->[1] <=> $b->[1] } @c) {
-        last if $bt ne "" && $e->[0] lt substr($bt, 0, 19);
-        $take->($e->[2]);
-      }
     }
     # A file that could not be read matters only if it changed after the best record was written.
     my $missed = 0;
@@ -355,14 +371,14 @@ js() { perl -MJSON::PP -e '
   }' "$@"; }
 parser=yes; perl -MJSON::PP -e 1 2>/dev/null || parser=no
 # The newest usage record Codex saved, among the files that changed in the last 8 days, so a resumed session counts and
-# an old record in a file touched today can't hide a newer one elsewhere. The files are scanned whole, on this computer;
+# an old record in a file touched today can't hide a newer one elsewhere. The files are read on this computer, each as far back as needed;
 # only that record's numbers are kept and printed, never the conversation.
 reading() {
   [ "$parser" = yes ] || return 0
   # The trailing slash makes find follow a sessions folder that is itself a link. Archived sessions count too.
   for d in "$sessions" "${sessions%/sessions}/archived_sessions"; do
     [ ! -d "$d" ] || find "$d/" \( -name 'rollout-*.jsonl' -o -name 'rollout-*.jsonl.zst' \) -mtime -8 2>/dev/null
-  done | sort -r | js reading  # newest names first, so older lines are skipped sooner; the result does not depend on the order
+  done | js reading
 }
 windows() { grep -oE '"(primary|secondary)":\{[^}]*\}' <<< "$1"; }
 field() { sed -n "s/.*\"$1\":\([0-9][0-9.]*\).*/\1/p" <<< "$2"; }
@@ -831,6 +847,7 @@ if [ "${1:-}" = limits ]; then
     [ "$none" = yes ] || echo "cx: runs use the $acct account"
     rd=$rec; s1=$step; r1=$report; lift1=$lifted
   else rd=$(reading); assess "$rd"; fi
+  now=$(date +%s)  # a record saved while the files were read is not from the future
   [ -z "$rd" ] || echo "cx: Codex usage, last recorded ${rd%% *} (UTC)"
   printf '%s' "$report"
   printf '%s' "$notes"
