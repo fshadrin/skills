@@ -86,8 +86,11 @@ in_project() { # in_project <path>: the path from the project folder down, or no
   done
 }
 git_store() { (cd "$1" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P); } # shared by all worktrees of a repository
+check_id() {
+  case "$1" in ''|*/*|*\\*|.*) die "'$1' is not a change id" ;; esac
+}
 find_change() { # find_change <folder> <id>
-  case "$2" in ''|*/*|*\\*|.*) die "'$2' is not a change id" ;; esac
+  check_id "$2"
   [ -f "$D/$1/$2/change.md" ] || die "no change $2 in $1. See: dr.sh pending"
   C="$D/$1/$2"
 }
@@ -384,6 +387,8 @@ approve)
   done < "$targets"
   while IFS=$'\t' read -r k abs; do
     [ -n "$k" ] || continue
+    # Only an explicit record of absence lets undo remove a file. A backup may go missing.
+    [ -f "$C/base/$k" ] || : > "$C/base/$k.absent" || die "cannot record that $abs is new"
     mkdir -p "$(dirname "$abs")" && cp "$C/new/$k" "$abs" || die "could not write $abs. Files before it in $id were written: check them."
     echo "written: $abs"
   done < "$targets"
@@ -417,18 +422,30 @@ close)
   ;;
 
 undo)
-  need_setup; find_change open "${1:-}"; id=$1
+  need_setup; id=${1:-}; check_id "$id"
+  C="$D/open/$id"
+  [ -f "$C/change.md" ] || C="$D/closed/$id"
+  [ -n "$(field "$C" approved)" ] || die "$id was never applied in this project."
+  [ -z "$(field "$C" undone)" ] || die "$id was already undone."
   [ -n "${2:-}" ] || die "say why: dr.sh undo $id \"<why>\""
+  [ -f "$C/targets" ] && [ -s "$C/targets" ] && [ -r "$C/targets" ] || die "no saved copy for $id, so nothing was taken back."
   while IFS=$'\t' read -r k abs; do  # nothing is taken back unless every file still is what the change wrote
     [ -n "$k" ] || continue
-    [ -f "$abs" ] && cmp -s "$abs" "$C/new/$k" || die "$abs changed after $id was applied, so nothing was taken back. Undo it by hand: the earlier version is $C/base/$k"
+    [ -f "$C/new/$k" ] && [ -s "$C/new/$k" ] && [ -r "$C/new/$k" ] || die "no saved copy of the applied file $abs, so nothing was taken back."
+    hint=
+    if [ ! -f "$C/base/$k.absent" ]; then
+      [ -f "$C/base/$k" ] && [ -r "$C/base/$k" ] || die "no saved copy of the original $abs, so nothing was taken back."
+      hint=" The earlier version is $C/base/$k"
+    fi
+    [ -f "$abs" ] && cmp -s "$abs" "$C/new/$k" || die "$abs changed after $id was applied, so nothing was taken back.$hint"
   done < "$C/targets"
   while IFS=$'\t' read -r k abs; do
     [ -n "$k" ] || continue
-    if [ -f "$C/base/$k" ]; then cp "$C/base/$k" "$abs" || die "could not restore $abs"; echo "restored: $abs"; else rm -f "$abs"; echo "removed: $abs"; fi
+    if [ -f "$C/base/$k.absent" ]; then rm -f "$abs" || die "could not remove $abs"; echo "removed: $abs"
+    else cp "$C/base/$k" "$abs" || die "could not restore $abs"; echo "restored: $abs"; fi
   done < "$C/targets"
   printf '\nundone: %s %s\n' "$today" "$(flat "$2")" >> "$C/change.md"
-  mv "$C" "$D/closed/$id" || die "cannot move $id"
+  [ "$C" = "$D/closed/$id" ] || mv "$C" "$D/closed/$id" || die "cannot move $id"
   event undone "$id" "$(field "$D/closed/$id" kind)" "$(field "$D/closed/$id" title)"
   echo "daily-review: $id taken back. Nothing was committed."
   ;;

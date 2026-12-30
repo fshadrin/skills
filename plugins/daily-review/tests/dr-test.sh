@@ -136,6 +136,7 @@ t ok "weekly" "Changes staged: 1. Approved: 1. Rejected: 0. Proven and closed: 1
 t ok "weekly counts the review" "Reviews: 1 (0 with no change proposed). Lessons kept: 1." bash "$DR" weekly
 DAILY_REVIEW_MORE=1 t ok "a second change when asked for" "only marks it approved" env DAILY_REVIEW_MORE=1 bash "$DR" propose other "Update the tool"
 id2=$(ls "$R/pending"); t ok "reject" "rejected" bash "$DR" reject "$id2" "not now"
+t no "undo a rejected change" "never applied" bash "$DR" undo "$id2" "not applied"
 is "the rejected change is kept" "$(ls "$R/rejected")" "$id2"
 
 # Undo: the files go back, unless one was edited after the change was applied.
@@ -152,6 +153,36 @@ is "the file is as before" "$(cat RULES.md)" "$before"
 n=$((n + 1)); [ ! -e extra.md ] || { echo "FAIL: undo left the new file"; fail=1; }
 t ok "weekly counts the undo" "Taken back: 1." bash "$DR" weekly
 t no "the shared folder's name as a project" "cannot be used" env DAILY_REVIEW_PROJECT=_shared bash "$DR" status
+
+# A closed change keeps its saved files. Check every target before touching the first one.
+echo original > existing.txt
+t ok "stage a change to close" "staged" env DAILY_REVIEW_MORE=1 bash "$DR" propose rule "Close then undo" added.txt existing.txt
+cid=$(ls "$R/pending"); pending="$R/pending/$cid"; closed="$R/closed/$cid"
+sed -i.bak 's/^(the lesson behind it.*/Because./' "$pending/change.md"
+echo added > "$pending/new/1"; echo applied > "$pending/new/2"
+t no "undo before approval" "never applied" bash "$DR" undo "$cid" "too early"
+t ok "apply before closing" "applied" bash "$DR" approve "$cid"
+t ok "close before undo" "closed as done" bash "$DR" close "$cid" done "both files checked"
+history=$(cat "$R/history.csv"); record=$(cat "$closed/change.md")
+echo edited > existing.txt
+t no "undo after editing a closed change" "changed after" bash "$DR" undo "$cid" "too late"
+is "the later edit survives" "$(cat existing.txt)" edited
+echo applied > existing.txt
+for copy in base/2 new/2 targets base/1.absent; do
+  mv "$closed/$copy" "$T/saved"
+  t no "undo without $copy" "no saved copy" bash "$DR" undo "$cid" "missing copy"
+  mv "$T/saved" "$closed/$copy"
+done
+is "refusals leave the first file" "$(cat added.txt)" added
+is "a missing original never means delete" "$(cat existing.txt)" applied
+is "refusals leave the record" "$(cat "$closed/change.md")" "$record"
+is "refusals leave history" "$(cat "$R/history.csv")" "$history"
+t ok "undo after close as done" "taken back" bash "$DR" undo "$cid" "no longer needed"
+is "closed undo restores the original" "$(cat existing.txt)" original
+n=$((n + 1)); [ ! -e added.txt ] || { echo "FAIL: closed undo left the added file"; fail=1; }
+t no "undo twice" "already undone" bash "$DR" undo "$cid" "again"
+is "one undo in the closed record" "$(grep -c '^undone:' "$closed/change.md")" 1
+is "one undo in history" "$(grep -c ",undone,$cid," "$R/history.csv")" 1
 
 # A folder without Git, and a second folder with the same name.
 cd "$T/plain"; echo x > notes.txt
