@@ -2,6 +2,13 @@
 
 What changed in each version of daily-review, newest first. Dates are the day the version reached `main` (UTC).
 
+## 0.3.4 (2026-12-30)
+
+- **Setting up again never empties existing records.** When the note of the project's folder is lost but records are there, setup stops and says so. A setup that was interrupted before anything was recorded can simply be run again.
+- **A damaged or incomplete file list stops an approved change before anything is written.** Before, a change could be marked as applied although nothing, or only part of it, was written.
+- **One file cannot be named twice in a change,** also not under two spellings or through a link.
+- **With `--in`, a change stays inside the worktree you name.** A folder link that leads back to the main checkout is refused.
+
 ## 0.3.3 (2026-12-30)
 
 - **Tests, automatic checks and change notes are found one level down.** When a project folder holds exactly one repository, the review also looks inside it. Before, such a project was told that these were missing. With several repositories below, it still guesses none.

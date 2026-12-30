@@ -316,6 +316,99 @@ printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"
 
 # A change written into another checkout: the main one stays as it was, and undo works there.
 cd "$T/repo one"; git add -A; git commit -q -m "state" --allow-empty; git worktree add -q "$T/wt" -b wt-branch
+git worktree add -q "$T/wt2" -b wt2-branch
+
+# A lost project-root must not turn old records into a fresh set-up.
+export DAILY_REVIEW_PROJECT=retry
+retry="$H/retry"; mkdir -p "$retry/facts"; : > "$retry/notes.md"
+echo "date,event,id,kind,title" > "$retry/history.csv"
+t ok "retry an interrupted set-up" "set up for" bash "$DR" init
+: > "$retry/project-root"
+t ok "retry with an empty project-root" "set up for" bash "$DR" init
+is "retry saved the project root" "$(cat "$retry/project-root")" "$(pwd -P)"
+rm "$retry/project-root"
+for f in lessons.md notes.md decisions.md ideas.md stuck.md history.csv; do echo keep >> "$retry/$f"; done
+cp -R "$retry" "$T/saved"
+t no "missing project-root with records" "project-root" bash "$DR" init
+is "all records left alone" "$(diff -r "$T/saved" "$retry")" ""
+
+# Propose and approve work even on a computer without Perl.
+export DAILY_REVIEW_PROJECT=portable DAILY_REVIEW_MORE=1
+P="$H/portable"; bash "$DR" init > /dev/null
+bash "$DR" propose rule "Portable" portable.txt > /dev/null
+portable=$(ls "$P/pending"); c="$P/pending/$portable"
+echo Because > "$c/change.md"; echo portable > "$c/new/1"
+printf '#!/bin/sh\nexit 127\n' > "$T/bin/perl"; chmod +x "$T/bin/perl"
+t ok "approve without Perl" "applied" bash "$DR" approve "$portable"
+is "file written without Perl" "$(cat portable.txt)" portable
+t ok "propose without Perl" "staged" bash "$DR" propose rule "Another change" RULES.md
+rm "$T/bin/perl"
+
+# A file name can also be an option to echo.
+bash "$DR" propose rule "Dash" -n > /dev/null
+dash=$(ls "$P/pending" | tail -1); c="$P/pending/$dash"
+echo Because > "$c/change.md"; echo branch > "$c/new/1"
+t ok "approve -n in a worktree" "applied" bash "$DR" approve "$dash" --in "$T/wt"
+is "only the worktree got -n" "$([ ! -e ./-n ] && cat "$T/wt/-n")" branch
+t ok "undo -n in a worktree" "taken back" bash "$DR" undo "$dash" "done"
+is "undo removed -n" "$([ ! -e "$T/wt/-n" ] && echo yes)" yes
+
+# Check the whole list before writing even the first file.
+export DAILY_REVIEW_PROJECT=lists DAILY_REVIEW_MORE=1
+L="$H/lists"; bash "$DR" init > /dev/null
+t no "two names for one file" "twice" bash "$DR" propose rule "Duplicate" RULES.md ./RULES.md
+is "no duplicate staged" "$(ls "$L/pending")" ""
+t no "two names for one new file" "twice" bash "$DR" propose rule "Duplicate" new/file ./new/file
+mkdir plugins
+if [ plugins -ef PLUGINS ]; then
+  t no "one existing folder in different cases" "twice" bash "$DR" propose rule "Duplicate" plugins/NEW.md PLUGINS/NEW.md
+fi
+t no "a dot cannot name a new file" "file" bash "$DR" propose rule "Directory" new-folder/.
+bash "$DR" propose rule "Both" first.txt second.txt > /dev/null
+pair=$(ls "$L/pending" | tail -1); pairdir="$L/pending/$pair"
+echo Because > "$pairdir/change.md"; echo one > "$pairdir/new/1"; echo two > "$pairdir/new/2"
+cp "$pairdir/targets" "$T/both"
+for damage in missing empty short unfinished repeated relative extra dot; do
+  case "$damage" in
+    missing) rm "$pairdir/targets" ;;
+    empty) : > "$pairdir/targets" ;;
+    short) head -1 "$T/both" > "$pairdir/targets" ;;
+    unfinished) printf '%s' "$(cat "$T/both")" > "$pairdir/targets" ;;
+    repeated) sed '2s/^2/1/' "$T/both" > "$pairdir/targets" ;;
+    relative) { head -1 "$T/both"; printf '2\tsecond.txt\n'; } > "$pairdir/targets" ;;
+    dot) { head -1 "$T/both"; printf '2\t%s/new-folder/.\n' "$PWD"; } > "$pairdir/targets" ;;
+    extra) { head -1 "$T/both"; printf "2\t%s\tfield\n" "$PWD/second.txt"; } > "$pairdir/targets" ;;
+  esac
+  t no "$damage targets" "targets" bash "$DR" approve "$pair"
+  is "$damage list stays pending and writes nothing" "$([ -d "$pairdir" ] && [ ! -e first.txt ] && [ ! -e second.txt ] && echo yes)" yes
+  [ -d "$pairdir" ] || break
+done
+
+is "no directory created for a dot target" "$([ ! -e new-folder ] && echo yes)" yes
+
+# Two distinct names when staged can coincide in the worktree.
+bash "$DR" propose rule "Overlap" overlap.txt "$T/wt/overlap.txt" > /dev/null
+over=$(ls "$L/pending" | tail -1); c="$L/pending/$over"
+echo Because > "$c/change.md"; echo one > "$c/new/1"; echo two > "$c/new/2"
+t no "same destination in the worktree" "twice" bash "$DR" approve "$over" --in "$T/wt"
+is "neither copy was written" "$([ -e "$T/wt/overlap.txt" ] && echo written)" ""
+
+mkdir "$T/repo one/linked"
+if command -v cygpath > /dev/null; then
+  "$(cygpath -u "$SYSTEMROOT")/System32/cmd.exe" //c mklink //J "$(cygpath -aw "$T/wt/linked")" "$(cygpath -aw "$T/repo one/linked")" > /dev/null 2>&1
+else ln -s "$T/repo one/linked" "$T/wt/linked" 2>/dev/null; fi
+if [ "$T/wt/linked" -ef "$T/repo one/linked" ]; then
+  bash "$DR" propose rule "Redirect" "$T/external.txt" linked/sub/new.txt > /dev/null
+  redir=$(ls "$L/pending" | tail -1); c="$L/pending/$redir"
+  echo Because > "$c/change.md"; echo one > "$c/new/1"; echo two > "$c/new/2"
+  t no "a link back to the main checkout" "outside" bash "$DR" approve "$redir" --in "$T/wt"
+  is "neither the external file nor the linked folder was touched" "$([ ! -e "$T/external.txt" ] && [ ! -e linked/sub ] && echo yes)" yes
+  t ok "a safe worktree and an external file" "applied" bash "$DR" approve "$redir" --in "$T/wt2"
+  is "both destinations" "$(cat "$T/external.txt" "$T/wt2/linked/sub/new.txt")" "$(printf 'one\ntwo')"
+  t ok "undo both destinations" "taken back" bash "$DR" undo "$redir" "done"
+else echo "SKIP: cannot make a folder link in the worktree"; fi
+unset DAILY_REVIEW_PROJECT DAILY_REVIEW_MORE
+
 DAILY_REVIEW_MORE=1 bash "$DR" propose rule "A rule for a branch" RULES.md > /dev/null; idw=$(ls "$R/pending"); Cw="$R/pending/$idw"
 sed -i.bak 's/^(the lesson behind it.*/Because./' "$Cw/change.md"; echo "rule for the branch" >> "$Cw/new/1"; mainbefore=$(cat RULES.md)
 t no "approve --in without a folder" "the folder must exist" bash "$DR" approve "$idw" --in "$T/nowhere"
@@ -326,7 +419,7 @@ ln -s "$T/repo one" "$T/alias" 2> /dev/null; [ ! "$T/alias" -ef "$T/repo one" ] 
 mkdir -p "$T/loose" "$T/wt/inner"; cp RULES.md "$T/loose/"; git init -q "$T/stranger"; cp RULES.md "$T/stranger/"
 for bad in loose stranger wt/inner; do t no "approve --in $bad" "not the top folder of a Git worktree of this project" bash "$DR" approve "$idw" --in "$T/$bad"; done
 # A refusal leaves the change as it was staged: the next try with another folder goes to that folder.
-git worktree add -q "$T/wt2" -b wt2-branch; echo "changed there" >> "$T/wt2/RULES.md"
+echo "changed there" >> "$T/wt2/RULES.md"
 t no "approve --in a worktree whose file differs" "changed since" bash "$DR" approve "$idw" --in "$T/wt2"
 t ok "approve --in a worktree" "applied" bash "$DR" approve "$idw" --in "$T/wt"
 is "the main checkout is untouched" "$(cat RULES.md)" "$mainbefore"
