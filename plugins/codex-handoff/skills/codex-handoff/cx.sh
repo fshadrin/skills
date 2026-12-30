@@ -64,7 +64,7 @@ wthome=$(cd "$WT" && here) || die "cannot open $WT"
 homel=$(spelled "$H"); wtl=$(spelled "${CODEX_HANDOFF_WORKTREES:-$H/worktrees}")  # the same folders as spelled, links not followed
 if timeout --version 2>/dev/null | grep -q GNU; then limited() { timeout --kill-after=5 "$@"; }
 elif command -v perl >/dev/null; then  # macOS has no timeout command
-  limited() { perl -e 'my $t = shift; my $p = fork; if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 }
+  limited() { perl -e 'my $t = shift; my $p = fork; defined $p or die "cx: cannot fork for the time limit: $!\n"; if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 }
     $SIG{ALRM} = sub { kill "TERM", -$p; sleep 5; kill "KILL", -$p; exit 124 };
     alarm $t; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"; }
 else die "no way to set a time limit: install GNU timeout or perl"; fi
@@ -229,7 +229,14 @@ form() { perl -e '
 # Codex's files are JSON, so they are read with a JSON parser (perl's JSON::PP), never by matching text: a tool's
 # output or a conversation can hold the same words. js reading: the newest usage record, by its own time, among the
 # files named on standard input, as "<time> <the fields below>". js events <file>: a run's own events, one per line.
-js() { perl -MJSON::PP -e '
+# UTC seconds are fixed width. Remove insignificant fractional zeros so .1 and .100
+# compare equal, without rounding away any of the smaller fractions.
+time_key='sub time_key {
+  my $t = shift; $t =~ s/Z$//;
+  if ($t =~ /\./) { $t =~ s/0+$//; $t =~ s/\.$//; }
+  return $t;
+}'
+js() { perl -MJSON::PP -e "$time_key"'
   my $cmd = shift; my $js = JSON::PP->new->utf8; binmode STDOUT, ":utf8";
   sub num { my $v = shift; return (defined $v && !ref $v && $v =~ /^-?[0-9]+(\.[0-9]+)?$/) ? $v : "null"; }
   sub str { my $v = shift; return "null" unless defined $v && !ref $v; $v =~ s/[^A-Za-z0-9_.-]//g; return qq("$v"); }
@@ -248,8 +255,7 @@ js() { perl -MJSON::PP -e '
       my $own = !defined $r->{limit_id} || $r->{limit_id} eq "codex";
       return unless $own || defined $r->{rate_limit_reached_type} || $r->{spend_control_reached};
       my $t = $d->{timestamp}; return unless defined $t && !ref $t && $t =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z?$/;
-      (my $k = $t) =~ s/Z$//;
-      if ($k =~ /\./) { $k =~ s/0+$//; $k =~ s/\.$//; }  # .1 and .100, or whole seconds and .000
+      my $k = time_key($t);
       return if $k lt $bt;
       # Two records with the same time: the one that says more is used wins, and a reached limit or spend cap above
       # all, so the answer does not depend on the order of files and lines.
@@ -363,11 +369,12 @@ js() { perl -MJSON::PP -e '
     print $end - $before, "\n" if defined $end && $end >= $before;
   } elsif ($cmd eq "said") {
     # The last three messages Codex wrote in a run, for a run that has to go on without its conversation.
-    my @m; open(my $h, "<", $ARGV[0]) or exit 0; binmode $h;
+    my @m; open(my $h, "<", $ARGV[0]) or exit 1; binmode $h;
     while (my $l = <$h>) {
       my $d = eval { $js->decode($l) }; next unless ref $d eq "HASH" && ($d->{type} // "") eq "item.completed" && ref $d->{item} eq "HASH" && ($d->{item}{type} // "") eq "agent_message";
       my $x = $d->{item}{text}; push @m, substr($x, 0, 3000) if defined $x && !ref $x;
     }
+    close $h or exit 1;
     splice(@m, 0, @m - 3) if @m > 3; print "$_\n\n" for @m;
   } elsif ($cmd eq "events") {
     open(my $h, "<", $ARGV[0]) or exit 3; binmode $h;
@@ -659,15 +666,58 @@ resets() {
 }
 # look <account>: that account's newest usage record, as rec, with its step and report. The account in use stays.
 look() { local was=$acct; use "$1"; rec=$(reading); assess "$rec"; use "$was"; }
+# Writers use the launch lock so a fresh warning cannot replace the one being checked for removal.
+account_mark() {
+  perl -e "$gate$time_key"'
+    my ($op, $mark, $rec) = @ARGV;
+    sub warning_key {
+      my ($text) = @_;
+      my ($at) = $text =~ /^record: (\S+)/m;
+      if (defined $at && ($at eq "none" || $at eq "unread")) {
+        ($at) = $text =~ /^Out since (\S+Z):/;
+        # Older warnings gave only minutes: a reading from that same minute may be from before the limit.
+        $at =~ s/(T\d\d:\d\d)Z$/$1:59.999999Z/ if defined $at;
+      }
+      return unless defined $at && $at =~ /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z?$/;
+      return time_key($at);
+    }
+    my $saved;
+    if (-s $mark) {
+      open(my $f, "<", $mark) or exit 1;
+      $saved = warning_key(join("", <$f>));
+      close $f;
+    }
+    if ($op eq "save") {
+      my $text = join("", <STDIN>);
+      my $at = warning_key($text);
+      # A delayed writer cannot move the warning back. A retry at the same
+      # reading still needs to update which reset was tried.
+      exit 0 if defined $saved && defined $at && $at lt $saved;
+      open(my $f, ">", $mark) or exit 1;
+      print $f $text or exit 1;
+      close $f or exit 1;
+      exit 0;
+    }
+    my $at = warning_key("record: $rec");
+    exit 1 unless defined $saved && defined $at && $at ge $saved;
+    if ($op eq "compare") { print $at gt $saved ? "newer" : "same"; }
+    elsif ($op eq "clear" && $at gt $saved) { unlink $mark; }
+  ' "$stopfile" "$1" "$home/codex-out-$2.txt" "${3:-}"
+}
 # room <account>: can runs use it? Sets rec, step and report. No while its record shows the limit, or a run found it to
 # be out and no newer record shows room. Yes again once the fullest window's reset time passed 5 minutes ago or more:
 # the next run is the test. If that one finds it still out, a reset time up to then doesn't count again ("tried"), and
 # the latest reset time in the record is the next to count.
 room() {
   look "$1"; local mark="$home/codex-out-$1.txt" full last past r tried
-  [ -z "$rec" ] || [ "$rec" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ] || return 0
   if [ -s "$mark" ]; then
-    case "$step" in 0|1|2|3) [ "${rec:-none}" = "$(sed -n 's/^record: //p' "$mark")" ] || return 0 ;; esac
+    # Neither a previous resume nor a reset from an older reading overrides this warning.
+    case "$(account_mark compare "$1" "$rec")" in
+      newer) case "$step" in 0|1|2|3) return 0 ;; esac ;;
+      same) ;;  # the recorded reset may now be due
+      *) return 1 ;;
+    esac
+  elif [ -n "$rec" ] && [ "$rec" = "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ]; then return 0
   elif [ "$step" != 4 ] && ! is_full "$rec" >/dev/null; then return 0; fi
   read -r full last past <<< "$(resets "$rec")"; tried=$(sed -n 's/^tried: //p' "$mark" 2>/dev/null)
   for r in $full $last; do [ "$r" -gt $((now - 300)) ] || [ "$r" -le "${tried:-0}" ] || return 0; done
@@ -682,10 +732,16 @@ pick() {
 spare() { [ "$two" = yes ] || return 1; local s=$step r=$report c=$rec ok=1; if room "$(other "$acct")"; then case "$step" in 0|1|2) ok=0 ;; *) [ -n "$rec" ] || ok=0 ;; esac; fi; step=$s; report=$r; rec=$c; return $ok; }
 # The limit of the account in use is reached: note it, and see whether the other one has room. If not, Codex is stopped.
 out_of() {
-  local why=$1 full last past; switched=
+  local why=$1 full last past since; switched=
   if [ "$two" = yes ]; then
     read -r full last past <<< "$(resets "$2")"
-    printf 'Out since %s: %s\ntried: %s\nrecord: %s\n' "$(date -u +%Y-%m-%dT%H:%MZ)" "$1" "${past:-0}" "${2:-none}" 2>/dev/null > "$home/codex-out-$acct.txt"
+    case "$2" in
+      ''|unread*) since=$(perl -MTime::HiRes=gettimeofday -MPOSIX=strftime -e '
+        my ($s, $us) = gettimeofday(); printf "%s.%06dZ", strftime("%Y-%m-%dT%H:%M:%S", gmtime($s)), $us;') ;;
+      *) since=$(date -u +%Y-%m-%dT%H:%MZ) ;;
+    esac
+    printf 'Out since %s: %s\ntried: %s\nrecord: %s\n' "$since" "$1" "${past:-0}" "${2:-none}" |
+      account_mark save "$acct" || echo "cx: could not save $home/codex-out-$acct.txt. The next run may try the $acct account again. Tell the user" >&2
     [ "$2" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ] || rm -f "$home/codex-resumed.txt" 2>/dev/null
     if room "$(other "$acct")"; then switched=yes; return 0; fi
     why="$1, and the $(other "$acct") account has no room either"
@@ -747,7 +803,22 @@ if [ "${1:-}" = plans ]; then plans; exit 0; fi
 version=$(sed -n 's/.*"version"[^"]*"\([^"]*\)".*/\1/p' "$(dirname "$0")/../../.claude-plugin/plugin.json" 2>/dev/null | head -n 1); version=${version:-n/a}
 flat() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
 # All three CSVs use the same task key. Escape % first so a literal %2C stays distinct from a comma.
-task_key() { local key=${1##*/}; key=${key//%/%25}; flat "${key//,/%2C}"; }
+task_key() {
+  # Keep parent folders below runs so a/todo and b/todo are different tasks.
+  local key=${1##*/} root
+  for root in "$home/runs" "$homel/runs"; do
+    if under "$1" "$root"; then key=${1:${#root}+1}; break; fi
+  done
+  key=${key//%/%25}; flat "${key//,/%2C}"
+}
+# Hold the CSV's own lock while Bash runs the supplied script, including any
+# header change or duplicate check. Pass record contents as arguments only.
+locked_csv() {
+  perl -e "$gate"'
+    system "bash", "-s", "--", $stop, @ARGV;
+    exit($? == 0 ? 0 : 2);
+  ' "$@"
+}
 # What a review was worth: how many findings it made and how many held up when Claude checked them. One line per review
 # run in review-results.csv, with the effort and tokens runs-log.csv has for that run, so that reviews that never find
 # anything real can be seen and dropped.
@@ -759,10 +830,15 @@ if [ "${1:-}" = findings ]; then
   for v in "$4" "$5"; do case "$v" in ''|*[!0-9]*) die "the two counts must be whole numbers: findings made, then findings confirmed" ;; esac; done
   [ "$5" -le "$4" ] || die "more findings confirmed ($5) than made ($4)"
   res="$home/review-results.csv"
-  [ -s "$res" ] || echo "date,task,run,effort,tokens,found,confirmed" > "$res" || die "cannot write $res"
-  if tr -d '\r' < "$res" | awk -F, -v t="$task" -v r="$fname" '$2 == t && $3 == r { hit = 1 } END { exit !hit }'; then die "the findings of '$fname' are already recorded in $res"; fi
-  was=$(tr -d '\r' < "$home/runs-log.csv" 2>/dev/null | awk -F, -v t="$task" -v r="$fname" '$2 == t && $3 == r { e = $5; k = $19 } END { print (e == "" ? "n/a" : e) "," (k == "" ? "n/a" : k) }')
-  echo "$(date -u +%Y-%m-%dT%H:%MZ),$task,$fname,${was:-n/a,n/a},$4,$5" >> "$res" || die "cannot write $res"
+  was=$(tr -d '\r' < "$home/runs-log.csv" 2>/dev/null | TASK_KEY="$task" awk -F, -v r="$fname" '(":" $2) == (":" ENVIRON["TASK_KEY"]) && $3 == r { e = $5; k = $19 } END { print (e == "" ? "n/a" : e) "," (k == "" ? "n/a" : k) }')
+  locked_csv "$res" "$task" "$fname" "$(date -u +%Y-%m-%dT%H:%MZ),$task,$fname,${was:-n/a,n/a},$4,$5" <<'CSV' || exit 2
+  res=$1 task=$2 fname=$3
+  [ -s "$res" ] || echo "date,task,run,effort,tokens,found,confirmed" > "$res" || { echo "cx: cannot write $res" >&2; exit 2; }
+  if TASK_KEY="$task" awk -F, -v r="$fname" '(":" $2) == (":" ENVIRON["TASK_KEY"]) && $3 == r { hit = 1 } END { exit !hit }' "$res"; then
+    echo "cx: the findings of '$fname' are already recorded in $res" >&2; exit 2
+  fi
+  echo "$4" >> "$res" || { echo "cx: cannot write $res" >&2; exit 2; }
+CSV
   echo "cx: recorded in $res: $fname made $4 findings, $5 confirmed"; exit 0
 fi
 # One line per finished task in pieces.csv, whoever built it: runs-log.csv knows only what Codex did. Claude's tokens are
@@ -789,8 +865,8 @@ if [ "${1:-}" = piece ]; then
   begun=$(sed -n 's/^start: \([0-9][0-9]*\)$/\1/p' "$mark" 2>/dev/null); [ -n "$begun" ] || die "this task has no start: run cx.sh piece start $3 when a task begins"
   ! grep -q '^end: ' "$mark" || die "this task is already in pieces.csv"
   task=$(task_key "$prun"); iso() { date -u -d "@$1" +%Y-%m-%dT%H:%MZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%MZ; }
-  cx=$(cat "$home/runs-log.csv" 2>/dev/null | tr -d '\r' | awk -F, -v t="$task" -v from="$(iso "$begun")" '
-    $2 == t && $1 >= from { n++; if ($4 == "fix") f++; m += $7; if ($19 ~ /^[0-9]+$/) k += $19; else gap = 1 } END { print n + 0 "," f + 0 "," m + 0 "," (gap ? "n/a" : k + 0) }')
+  cx=$(cat "$home/runs-log.csv" 2>/dev/null | tr -d '\r' | TASK_KEY="$task" awk -F, -v from="$(iso "$begun")" '
+    (":" $2) == (":" ENVIRON["TASK_KEY"]) && $1 >= from { n++; if ($4 == "fix") f++; m += $7; if ($19 ~ /^[0-9]+$/) k += $19; else gap = 1 } END { print n + 0 "," f + 0 "," m + 0 "," (gap ? "n/a" : k + 0) }')
   # Claude's tokens: this session's own record and its subagents', messages from the start of the task to now, each once.
   claude=n/a,n/a,n/a shared=n/a
   if [ -n "$me" ] && grep -qx "session: $me" "$mark"; then
@@ -818,11 +894,24 @@ if [ "${1:-}" = piece ]; then
     done < <(find "$home/runs" -maxdepth 2 -name piece.txt -exec grep -lx "session: $me" {} +)
   fi
   pcs="$home/pieces.csv"
-  [ -s "$pcs" ] || echo "date,task,batch,start,minutes,budget,lead,builder,reviewer,found,confirmed,repairs,handed_over,codex_runs,codex_fixes,codex_minutes,codex_tokens,claude,claude_new_in,claude_cached_in,claude_out,claude_shared,version" > "$pcs" || die "cannot write $pcs"
   low() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
-  echo "$(iso "$now"),$task,$batch,$(iso "$begun"),$(( (now - begun + 30) / 60 )),$(low "${CX_BUDGET:-$(plan budget)}"),$(low "${CX_LEAD:-$(plan lead)}"),$4,$5,$6,$7,$8,$9,$cx,$(low "${CX_CLAUDE:-n/a}"),$claude,$shared,$version" >> "$pcs" || die "cannot write $pcs"
-  echo "end: $now" >> "$mark"
-  echo "cx: recorded in $pcs: $(tail -n 1 "$pcs")"; exit 0
+  start=$(iso "$begun")
+  row="$(iso "$now"),$task,$batch,$start,$(( (now - begun + 30) / 60 )),$(low "${CX_BUDGET:-$(plan budget)}"),$(low "${CX_LEAD:-$(plan lead)}"),$4,$5,$6,$7,$8,$9,$cx,$(low "${CX_CLAUDE:-n/a}"),$claude,$shared,$version"
+  locked_csv "$pcs" "$task" "$start" "$row" "$mark" "$now" <<'CSV' || exit 2
+  pcs=$1 mark=$5
+  if grep -q '^end: ' "$mark"; then echo "cx: this task is already in pieces.csv" >&2; exit 2; fi
+  [ -s "$pcs" ] || echo "date,task,batch,start,minutes,budget,lead,builder,reviewer,found,confirmed,repairs,handed_over,codex_runs,codex_fixes,codex_minutes,codex_tokens,claude,claude_new_in,claude_cached_in,claude_out,claude_shared,version" > "$pcs" || { echo "cx: cannot write $pcs" >&2; exit 2; }
+  # An interruption after append leaves the original row but no end marker.
+  # awk -v interprets backslash escapes in Unix folder names.
+  saved=$(TASK_KEY="$2" awk -F, -v s="$3" '(":" $2) == (":" ENVIRON["TASK_KEY"]) && $4 == s { print; exit }' "$pcs") || exit 2
+  if [ -z "$saved" ]; then
+    saved=$4
+    printf '%s\n' "$saved" >> "$pcs" || { echo "cx: cannot write $pcs" >&2; exit 2; }
+  fi
+  echo "end: $6" >> "$mark" || { echo "cx: cannot write $mark" >&2; exit 2; }
+  echo "cx: recorded in $pcs: $saved"
+CSV
+  exit 0
 fi
 if [ "${1:-}" = resume ]; then
   [ -e "$stopfile" ] || { echo "cx: Codex was not stopped"; exit 0; }
@@ -1022,7 +1111,7 @@ points=$(form ids "$brief" 2>&1) || die "$points"
 [ "$mode" = read ] || [ -n "$points" ] || die "the brief has no line that names its numbered points, so the report could not be checked: number the requirements, cases or findings and add a line such as 'Answer each: 1-9, C1-C4' to $brief. For work that can't be answered point by point: 'Answer each: none'"
 [ "$points" != none ] || points=
 under "$run" "$home/runs" || under "$run" "$homel/runs" || die "run folder must be under $home/runs: $run"
-for f in .jsonl .md -stderr.txt -exit.txt -run.txt -part1.jsonl -prompt.md -changes.diff -changes.txt; do [ ! -e "$run/$name$f" ] || die "'$name' was already used in this run folder: pick a new name"; done
+for f in .jsonl .md -stderr.txt -exit.txt -run.txt -part1.jsonl -prompt.md -carry.md -changes.diff -changes.txt; do [ ! -e "$run/$name$f" ] || die "'$name' was already used in this run folder: pick a new name"; done
 # Codex refuses to write through a link (a Windows junction), so its own files go by the folder's real path.
 out=$(real "$run") || die "cannot open $run"
 cd "$work" || die "no such folder: $work"
@@ -1095,9 +1184,12 @@ bring() {
   dst=${dst:-"$to/${src#"$from"/}"}; mkdir -p "$(dirname "$dst")" 2>/dev/null
   perl -MJSON::PP -e 'my $js = JSON::PP->new->utf8; open(my $h, "<", $ARGV[0]) or exit 1; binmode $h; binmode STDOUT;
     while (my $l = <$h>) {
-      if (index($l, "rate_limits") >= 0 && index($l, "token_count") >= 0) {
+      if ($l =~ /\\u00[2-7]/i || (index($l, "rate_limits") >= 0 && index($l, "token_count") >= 0)) {
         my $d = eval { $js->decode($l) };
-        if (ref $d eq "HASH" && ref $d->{payload} eq "HASH" && ($d->{payload}{type} // "") eq "token_count") { $d->{payload}{rate_limits} = undef; $l = $js->encode($d) . "\n"; }
+        if (ref $d eq "HASH" && ($d->{type} // "") eq "event_msg" && ref $d->{payload} eq "HASH" &&
+            ($d->{payload}{type} // "") eq "token_count" && ref $d->{payload}{rate_limits} eq "HASH") {
+          $d->{payload}{rate_limits} = undef; $l = $js->encode($d) . "\n";
+        }
       }
       print $l or exit 1;
     }' "$src" 2>/dev/null > "$dst.cx-new" && touch -r "$src" "$dst.cx-new" && mv "$dst.cx-new" "$dst" || { rm -f "$dst.cx-new" 2>/dev/null; return 1; }
@@ -1156,24 +1248,42 @@ snapshot() {
 }
 # What a run is told that goes on for a cut-off one: with "same" in the same conversation, else in a new one.
 carry_brief() {
-  echo "The work was cut off by a usage limit and goes on now. Nothing about the task has changed."
-  [ "$mode" = read ] || echo "What was done so far is in this folder: look at git status and the diff first. In a few lines, say what is done, what is missing and what comes next. Keep finished work, don't redo it."
-  echo "If it is unclear whether a step was completed, check its result before you do it again. Then finish the task and give the complete answer the brief asks for, not only what is new."
-  [ "$1" = same ] || { printf '\nThe conversation of the cut-off run is not available. Its last messages:\n\n'; js said "$run/$name-part1.jsonl"; [ "$mode" != fix ] || echo "This is a fix of earlier work in this folder. The earlier briefs and answers are in $run (read them, don't change them)."; printf '\nThe brief:\n\n'; cat "$given"; }
+  echo "The work was cut off by a usage limit and goes on now. Nothing about the task has changed." || return 1
+  [ "$mode" = read ] || echo "What was done so far is in this folder: look at git status and the diff first. In a few lines, say what is done, what is missing and what comes next. Keep finished work, don't redo it." || return 1
+  echo "If it is unclear whether a step was completed, check its result before you do it again. Then finish the task and give the complete answer the brief asks for, not only what is new." || return 1
+  if [ "$1" = new ]; then
+    printf '\nThe conversation of the cut-off run is not available. Its last messages:\n\n' || return 1
+    js said "$run/$name-part1.jsonl" || return 1
+    [ "$mode" != fix ] || echo "This is a fix of earlier work in this folder. The earlier briefs and answers are in $run (read them, don't change them)." || return 1
+    [ -s "$given" ] && printf '\nThe brief:\n\n' && cat "$given" || return 1
+  fi
+}
+write_carry() {
+  local file="$run/$name-carry.md"
+  carry_brief "$1" > "$file" && [ -s "$file" ] || die "cannot write $file, so the run cannot continue"
 }
 log="$home/runs-log.csv"; head="date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session,tokens,claude,account,version,answers"
 log_run() {  # log_run <name in the log>
   if [ -e "$log" ] && { [ ! -f "$log" ] || [ ! -r "$log" ] || [ ! -w "$log" ]; }; then echo "cx: could not write $log" >&2; return 0; fi
+  local row
+  row="$(date -u +%Y-%m-%dT%H:%MZ),$(task_key "$run"),$1,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid,${tokens:-n/a},$(flat "${CX_CLAUDE:-n/a}"),$acct,$version,$answers"
+  locked_csv "$log" "$head" "$home" "$row" <<'CSV' || echo "cx: could not write $log" >&2
+  log=$1 head=$2 home=$3 tmp="$1.new.$$"
+  # A failed reader can leave a valid-looking header in an incomplete replacement.
+  set -o pipefail
   # A log from before one of these columns gets it now, with n/a for the runs already there.
   for col in tokens claude account version answers; do
-    [ -s "$log" ] || break; was=$(head -n 1 "$log" | tr -d '\r')
-    case "$head" in "$was,$col"|"$was,$col,"*) { tr -d '\r' < "$log" | sed "1s/\$/,$col/; 2,\$s/\$/,n\\/a/" > "$log.new" && mv "$log.new" "$log"; } 2>/dev/null || rm -f "$log.new" ;; esac
+    [ -s "$log" ] || break; was=$(head -n 1 "$log" | tr -d '\r') || exit 2
+    case "$head" in "$was,$col"|"$was,$col,"*)
+      tr -d '\r' < "$log" | sed "1s/\$/,$col/; 2,\$s/\$/,n\\/a/" > "$tmp" && mv "$tmp" "$log" ||
+        { rm -f "$tmp"; exit 2; } ;;
+    esac
   done
   # A log that a newer version gave more columns is kept: this run's line gets n/a in them. Only a log with an
   # unrelated header is set aside.
   more=
   if [ -s "$log" ]; then
-    was=$(head -n 1 "$log" | tr -d '\r')
+    was=$(head -n 1 "$log" | tr -d '\r') || exit 2
     case "$was" in
       "$head") ;;
       "$head",*) more=$(sed 's/[^,]//g; s/,/,n\/a/g' <<< "${was#"$head"}") ;;
@@ -1189,12 +1299,12 @@ log_run() {  # log_run <name in the log>
       [ -s "$old" ] || continue; was=$(head -n 1 "$old" | tr -d '\r')
       case "$head" in "$was"|"$was",*) ;; *) continue ;; esac
       pad=$(sed 's/[^,]//g; s/,/,n\/a/g' <<< "${head#"$was"}")
-      { { echo "$head"; { tail -n +2 "$log"; tail -n +2 "$old" | sed "s|\$|$pad|"; } | tr -d '\r' | grep . | LC_ALL=C sort -s -t, -k1,1; } > "$log.new" &&
-        mv "$log.new" "$log" && rm -f "$old"; } 2>/dev/null || rm -f "$log.new"
+      { { echo "$head" && { tail -n +2 "$log" && tail -n +2 "$old" | sed "s|\$|$pad|"; } | tr -d '\r' | grep . | LC_ALL=C sort -s -t, -k1,1; } > "$tmp" &&
+        mv "$tmp" "$log" && rm -f "$old"; } 2>/dev/null || rm -f "$tmp"
     done
   fi
-  echo "$(date -u +%Y-%m-%dT%H:%MZ),$(task_key "$run"),$1,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid,${tokens:-n/a},$(flat "${CX_CLAUDE:-n/a}"),$acct,$version,$answers$more" >> "$log" ||
-    echo "cx: could not write $log" >&2
+  echo "$4$more" >> "$log"
+CSV
 }
 model=${CX_MODEL:-gpt-6.3-astra}
 answers=n/a
@@ -1238,7 +1348,9 @@ launch() {
   if [ "$done" = no ] && { [ -n "$class" ] || grep -qE "^error .*(You.{1,3}ve hit your usage limit|Your workspace is out of credits\.|You hit your spend cap |Quota exceeded\. Check your plan and billing details\.|Your API .* has reached its spend limit\.|You.{1,3}ve reached your spend limit\.)" <<< "$ev"; }; then
     result=limit; out_of "the run '$name' hit Codex's limit" "$after"
   elif [ "$st" = 4 ] && [ "$after" != "$before" ]; then out_of "the usage record showed the limit after the run '$name'" "$after"
-  elif [ "$result" = ok ] && [ "$two" = yes ]; then rm -f "$home/codex-out-$acct.txt" 2>/dev/null; fi
+  elif [ "$result" = ok ] && [ "$two" = yes ] && [ -s "$home/codex-out-$acct.txt" ]; then
+    case "$st" in 0|1|2|3) account_mark clear "$acct" "$after" ;; esac
+  fi
   ost=$step; orec=$rec; step=$st; report=$rp  # after out_of, ost and orec are about the other account
 }
 if [ -e "$stopfile" ]; then stopped >&2; exit 3; fi
@@ -1289,7 +1401,7 @@ if [ "$result" = limit ] && [ -n "$switched" ]; then
     old=$sid; same=no; [ -z "$old" ] || ! bring "$old" || [ -z "$(find "$sessions/" "${sessions%/sessions}/archived_sessions/" -name "rollout-*$old*.jsonl" 2>/dev/null | head -n 1)" ] || same=yes
     sleep 1  # the records of the two parts are told apart by their time, in whole seconds
     if [ "$same" = yes ]; then
-      before=$orec; carry_brief same > "$run/$name-carry.md"
+      before=$orec; write_carry same
       launch "$old" "$run/$name-carry.md" "$left" "cx: THE LIMIT OF THE $(tr 'a-z' 'A-Z' <<< "$from") ACCOUNT IS REACHED. The run goes on with the $to account, in the same conversation"
       left=$((limit - (now - begun)))
       # The other account may not be able to read the conversation. That fails before any turn is completed.
@@ -1299,7 +1411,7 @@ if [ "$result" = limit ] && [ -n "$switched" ]; then
       fi
     fi
     if [ "$same" = no ]; then
-      before=$(reading); carry_brief new > "$run/$name-carry.md"
+      before=$(reading); write_carry new
       launch "" "$run/$name-carry.md" "$left" "cx: the run goes on with the $to account in a new conversation, with the brief and the work so far"
     fi
     [ "$result" != limit ] || snapshot

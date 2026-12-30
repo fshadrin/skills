@@ -2,6 +2,16 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.19.2 (2026-12-30)
+
+- **With two accounts, a used-up one is no longer picked again too early.** The note that an account is out now goes away only when a newer usage reading shows room. Before, an older reading, an old `resume` or a second run finishing at the same time could clear it.
+- When that note cannot be saved, the run says so.
+- A run that goes on with the other account no longer carries the first account's usage numbers over, also when Codex wrote them in an unusual form.
+- **No lines get lost in the records.** Two tasks that finish at the same moment no longer overwrite each other's lines in `runs-log.csv`, `review-results.csv` and `pieces.csv`, and a failed upgrade of an old log leaves it as it was.
+- **A task is recorded once.** When `piece done` was interrupted, running it again finishes the job without a second line. Tasks in nested run folders with the same last name are kept apart: they are now recorded with their path, such as `a/todo`.
+- When a run cannot be handed over completely after a limit, it stops with a message. Before, Codex could start with half an instruction.
+- Without GNU `timeout`, a command that could not be started under its time limit now gives an error.
+
 ## 1.19.1 (2026-12-30)
 
 - **`cx.sh limits` answers much sooner on a computer with many Codex sessions.** It read every session file of the last 8 days in full. With about 2,550 files on a busy Windows computer that took 136 seconds, and each run waits for the same reading before and after. Now it reads only the end of each file, and in full only the files that were still in use around the time of the newest record found. What it prints is the same.
