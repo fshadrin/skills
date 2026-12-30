@@ -114,7 +114,8 @@ export REAL_GIT="$(command -v git)"
 cat > "$T/bin/git" <<'G'
 #!/bin/sh
 case "$1 $CX_TEST_DIFF $*" in
-  "diff names "*--name-only*|"diff patch "*--no-textconv*) exit 1 ;;
+  "diff names "*--name-only*) exit 1 ;;
+  "diff patch "*--no-textconv*) echo incomplete; exit 1 ;;
 esac
 exec "$REAL_GIT" "$@"
 G
@@ -125,6 +126,13 @@ for part in names patch; do
   [ "$got" = 0 ] && grep -q 'could not be recorded' <<< "$out" && grep -q '1 of 1 points fixed' <<< "$out" &&
     ! grep -Eq 'changed no file|every file this round|CHANGED, BUT' <<< "$out" ||
     { echo "FAIL: failed Git comparison ($part) -> $got $out"; fail=1; }
+  if [ "$part" = names ]; then
+    is "a failed file list keeps the valid patch" grep -q '^+builder ' "$R/names-changes.diff"
+    is "the patch is still reported" grep -q 'names-changes.diff' <<< "$out"
+    is "the failed file list is discarded" test ! -e "$R/names-changes.txt"
+  else
+    is "a partial patch is discarded" test ! -e "$R/patch-changes.diff"
+  fi
 done
 rm "$T/bin/git"; hash -r
 
@@ -139,13 +147,21 @@ for order in first last; do
 done
 rm "$F"
 
-comma="$H/runs/app,west"; mkdir "$comma"; B > "$comma/review-1-brief.md"
+comma="$H/runs/app,west"; space="$H/runs/app west"
+mkdir "$comma" "$space"; B > "$comma/review-1-brief.md"; B > "$space/review-1-brief.md"
+CLAUDE_CODE_SESSION_ID= t ok "start the comma task" bash "$CX" piece start "$comma"
 tok 2099-01-01T00:00:00Z 321 > "$S/rollout-builder.jsonl"
 t ok "read in a task with a comma" bash "$CX" read "$comma" review-1 "$W"
+tok 2099-01-01T00:00:00Z 987 > "$S/rollout-builder.jsonl"
+CX_EFFORT=high t ok "same review name in a task with a space" bash "$CX" read "$space" review-1 "$W"
 t ok "record its findings" bash "$CX" findings "$comma" review-1 2 1
+t ok "the other task has its own findings" bash "$CX" findings "$space" review-1 3 2
 t no "duplicate findings with a comma" "already recorded" bash "$CX" findings "$comma" review-1 2 1
-n=$((n+1)); [ "$(cut -d, -f2- "$H/review-results.csv" | tail -n +2)" = "app west,review-1,xhigh,321,2,1" ] ||
+n=$((n+1)); [ "$(cut -d, -f2- "$H/review-results.csv" | tail -n +2)" = "app%2Cwest,review-1,xhigh,321,2,1
+app west,review-1,high,987,3,2" ] ||
   { echo "FAIL: review accounting with a comma: $(cat "$H/review-results.csv")"; fail=1; }
+CLAUDE_CODE_SESSION_ID= t ok "finish the comma task" bash "$CX" piece done "$comma" claude codex 2 1 0 yes
+is "only the comma task's run and tokens" test "$(tail -1 "$H/pieces.csv" | cut -d, -f2,14,17)" = "app%2Cwest,1,321"
 ;;
 access)
 # A run with no Claude model named is refused before Codex starts; every other test names one.

@@ -540,12 +540,14 @@ if [ "${1:-}" = plans ]; then plans; exit 0; fi
 # The plugin version this script belongs to, so that tasks built with different versions can be compared.
 version=$(sed -n 's/.*"version"[^"]*"\([^"]*\)".*/\1/p' "$(dirname "$0")/../../.claude-plugin/plugin.json" 2>/dev/null | head -n 1); version=${version:-n/a}
 flat() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
+# All three CSVs use the same task key. Escape % first so a literal %2C stays distinct from a comma.
+task_key() { local key=${1##*/}; key=${key//%/%25}; flat "${key//,/%2C}"; }
 # What a review was worth: how many findings it made and how many held up when Claude checked them. One line per review
 # run in review-results.csv, with the effort and tokens runs-log.csv has for that run, so that reviews that never find
 # anything real can be seen and dropped.
 if [ "${1:-}" = findings ]; then
   [ $# -eq 5 ] || die "usage: cx.sh findings <run-folder> <review run's name> <findings made> <findings confirmed>"
-  frun=$(cd "$2" 2>/dev/null && here) || die "no such run folder: $2"; fname=$3; task=$(flat "$(basename "$frun")")
+  frun=$(cd "$2" 2>/dev/null && here) || die "no such run folder: $2"; fname=$3; task=$(task_key "$frun")
   case "$fname" in ''|[.-]*|*[!A-Za-z0-9._-]*) die "not a run name: $fname" ;; esac
   grep -q '^read ' "$frun/$fname-run.txt" 2>/dev/null || die "'$fname' is not a read run in $frun"
   for v in "$4" "$5"; do case "$v" in ''|*[!0-9]*) die "the two counts must be whole numbers: findings made, then findings confirmed" ;; esac; done
@@ -580,8 +582,8 @@ if [ "${1:-}" = piece ]; then
   batch=${10:-n/a}; case "$batch" in *[!A-Za-z0-9._/-]*) die "a batch name may only use letters, digits, dot, dash and underscore" ;; esac
   begun=$(sed -n 's/^start: \([0-9][0-9]*\)$/\1/p' "$mark" 2>/dev/null); [ -n "$begun" ] || die "this task has no start: run cx.sh piece start $3 when a task begins"
   ! grep -q '^end: ' "$mark" || die "this task is already in pieces.csv"
-  task=$(basename "$prun"); iso() { date -u -d "@$1" +%Y-%m-%dT%H:%MZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%MZ; }
-  cx=$(cat "$home/runs-log.csv" 2>/dev/null | tr -d '\r' | awk -F, -v t="$(tr ',' ' ' <<< "$task")" -v from="$(iso "$begun")" '
+  task=$(task_key "$prun"); iso() { date -u -d "@$1" +%Y-%m-%dT%H:%MZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%MZ; }
+  cx=$(cat "$home/runs-log.csv" 2>/dev/null | tr -d '\r' | awk -F, -v t="$task" -v from="$(iso "$begun")" '
     $2 == t && $1 >= from { n++; if ($4 == "fix") f++; m += $7; if ($19 ~ /^[0-9]+$/) k += $19; else gap = 1 } END { print n + 0 "," f + 0 "," m + 0 "," (gap ? "n/a" : k + 0) }')
   # Claude's tokens: this session's own record and its subagents', messages from the start of the task to now, each once.
   claude=n/a,n/a,n/a shared=n/a
@@ -612,7 +614,7 @@ if [ "${1:-}" = piece ]; then
   pcs="$home/pieces.csv"
   [ -s "$pcs" ] || echo "date,task,batch,start,minutes,budget,lead,builder,reviewer,found,confirmed,repairs,handed_over,codex_runs,codex_fixes,codex_minutes,codex_tokens,claude,claude_new_in,claude_cached_in,claude_out,claude_shared,version" > "$pcs" || die "cannot write $pcs"
   low() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
-  echo "$(iso "$now"),$(low "$task"),$batch,$(iso "$begun"),$(( (now - begun + 30) / 60 )),$(low "${CX_BUDGET:-$(plan budget)}"),$(low "${CX_LEAD:-$(plan lead)}"),$4,$5,$6,$7,$8,$9,$cx,$(low "${CX_CLAUDE:-n/a}"),$claude,$shared,$version" >> "$pcs" || die "cannot write $pcs"
+  echo "$(iso "$now"),$task,$batch,$(iso "$begun"),$(( (now - begun + 30) / 60 )),$(low "${CX_BUDGET:-$(plan budget)}"),$(low "${CX_LEAD:-$(plan lead)}"),$4,$5,$6,$7,$8,$9,$cx,$(low "${CX_CLAUDE:-n/a}"),$claude,$shared,$version" >> "$pcs" || die "cannot write $pcs"
   echo "end: $now" >> "$mark"
   echo "cx: recorded in $pcs: $(tail -n 1 "$pcs")"; exit 0
 fi
@@ -972,7 +974,7 @@ log_run() {  # log_run <name in the log>
         mv "$log.new" "$log" && rm -f "$old"; } 2>/dev/null || rm -f "$log.new"
     done
   fi
-  echo "$(date -u +%Y-%m-%dT%H:%MZ),$(flat "$(basename "$run")"),$1,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid,${tokens:-n/a},$(flat "${CX_CLAUDE:-n/a}"),$acct,$version,$answers$more" >> "$log" ||
+  echo "$(date -u +%Y-%m-%dT%H:%MZ),$(task_key "$run"),$1,$mode,$effort,$(flat "$model"),$(( (now - started + 30) / 60 )),$rc,$done,$result,$week_before,$(used "$after" 10080),$five_before,$(used "$after" 300),$(flat "$(plan tighter)"),$(flat "${CX_BUDGET:-$(plan budget)}"),$(flat "${CX_LEAD:-$(plan lead)}"),$sid,${tokens:-n/a},$(flat "${CX_CLAUDE:-n/a}"),$acct,$version,$answers$more" >> "$log" ||
     echo "cx: could not write $log" >&2
 }
 model=${CX_MODEL:-gpt-6.3-astra}
@@ -1096,12 +1098,16 @@ fi
 changes=
 if [ "$mode" = fix ] && [ "$result" != limit ]; then
   if [ -n "$before_tree" ] && after_tree=$(tree_now) &&
-    git diff --no-ext-diff --no-textconv --no-renames "$before_tree" "$after_tree" > "$run/$name-changes.diff" 2>/dev/null &&
-    (set -o pipefail; git diff --no-ext-diff --no-renames --name-only -z "$before_tree" "$after_tree" 2>/dev/null | tr '\n\0' '?\n' > "$run/$name-changes.txt"); then
-    changes="$run/$name-changes.txt"
+    git diff --no-ext-diff --no-textconv --no-renames "$before_tree" "$after_tree" > "$run/$name-changes.diff" 2>/dev/null; then
     [ ! -s "$run/$name-changes.diff" ] || checked="cx: this round's own diff: $run/$name-changes.diff$nl"
+    if (set -o pipefail; git diff --no-ext-diff --no-renames --name-only -z "$before_tree" "$after_tree" 2>/dev/null | tr '\n\0' '?\n' > "$run/$name-changes.txt"); then
+      changes="$run/$name-changes.txt"
+    else
+      rm -f "$run/$name-changes.txt"
+      checked="${checked}cx: the list of changed files could not be recorded: compare it by hand$nl"
+    fi
   else
-    rm -f "$run/$name-changes.diff" "$run/$name-changes.txt"
+    rm -f "$run/$name-changes.diff"
     checked="cx: what this round changed could not be recorded: compare it by hand$nl"
   fi
 fi
