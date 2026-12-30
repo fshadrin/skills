@@ -36,6 +36,73 @@ n=$((n + 1)); grep -q "## GitHub" <<< "$out" && { echo "FAIL: GitHub section wit
 git remote add origin https://github.com/example/example.git
 t ok "collect with gh failing" "gh could not list pull requests" bash "$DR" collect
 
+# GitHub runs: list returns the selected columns, view returns the jobs as JSON.
+cat > "$T/bin/gh" <<'GH'
+#!/bin/sh
+case "$1 $2" in
+  "pr list") exit 0 ;;
+  "run list")
+    row() {
+      if [ "$ids" = yes ]; then printf '2099-01-01T00:%s:00Z\t%s\t' "$1" "$2"; fi
+      echo "$3"
+    }
+    case "$5 $6" in "--json "*databaseId*) ids=yes ;; *) ids=no ;; esac
+    if [ "$DR_TEST_MULTILINE" = yes ]; then
+      row 08 31926489012 "failure Build
+and test on main"
+      exit 0
+    fi
+    row 09 90 "success Build on main"
+    [ "$DR_TEST_GREEN" != yes ] || exit 0
+    row 08 81 "failure Build and test on fix/one"
+    row 01 99 "failure Build on main"
+    row 07 72 "failure Build on main"
+    row 06 45 "failure Build on main"
+    row 05 54 "failure Build on main"
+    row 04 63 "failure Build on main" ;;
+  "run view")
+    echo "$*" >> "$HOME/views"
+    case "$3" in
+      81|31926489012) echo '{"jobs":[{"name":"Linux tests","conclusion":"failure","steps":[{"name":"Setup","conclusion":"success"},{"name":"Run checks","conclusion":"failure"}]}]}' ;;
+      72) exit 1 ;;
+      45) exit 124 ;; # timeout
+      54) echo '{"jobs":[{"name":"Lint","conclusion":"failure","steps":[{"name":"Style","conclusion":"failure"},{"name":"Types","conclusion":"failure"}]},{"name":"Windows","conclusion":"failure","steps":[]},{"name":"Docs","conclusion":"success"}]}' ;;
+      63) echo '{"jobs":[{"name":"Mac","conclusion":"cancelled","steps":[]}]}' ;;
+      *) exit 1 ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+GH
+: > "$HOME/views"
+out=$(bash "$DR" collect)
+is "failed run names the failed job and step" "$(grep -F 'Linux tests' <<< "$out")" "  - Linux tests failed: Run checks"
+is "CI summary and newest five failures" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 7, failed: 6.
+- 1 failure Build and test on fix/one
+- 5 failure Build on main
+- Build and test on fix/one (run 81)
+  - Linux tests failed: Run checks
+- Build on main (run 72)
+  - Could not read job details.
+- Build on main (run 45)
+  - Reading job details timed out.
+- Build on main (run 54)
+  - Lint failed: Style, Types
+  - Windows failed (no failed step reported)
+- Build on main (run 63)
+  - Mac cancelled"
+is "all runs still count in metrics" "$(cut -d, -f4,5 "$R/metrics.new")" "7,6"
+is "only five views, jobs only, newest first" "$(cat "$HOME/views")" "$(printf 'run view %s --json jobs\n' 81 72 45 54 63)"
+: > "$HOME/views"
+out=$(DR_TEST_GREEN=yes bash "$DR" collect)
+is "no failures" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 1, failed: 0."
+is "no view when nothing failed" "$(cat "$HOME/views")" ""
+out=$(DR_TEST_MULTILINE=yes bash "$DR" collect)
+is "a multiline workflow keeps its full name and branch" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 1, failed: 1.
+- 1 failure Build and test on main
+- Build and test on main (run 31926489012)
+  - Linux tests failed: Run checks"
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/gh"
+
 # Claude Code's own session records: two sessions of this project, one of another, one line that is not JSON.
 S="$HOME/.claude/projects/some-slug"; mkdir -p "$S" "$HOME/.claude/projects/other"; ts=$(date -u +%Y-%m-%dT%H:%M:%S.000Z); here=$(pwd -P)
 case "$here" in /?/*) command -v cygpath > /dev/null 2>&1 && here=$(cygpath -m "$here") ;; esac   # as Windows writes it
@@ -139,6 +206,7 @@ t ok "weekly" "Changes staged: 1. Approved: 1. Rejected: 0. Proven and closed: 1
 t ok "weekly counts the review" "Reviews: 1 (0 with no change proposed). Lessons kept: 1." bash "$DR" weekly
 DAILY_REVIEW_MORE=1 t ok "a second change when asked for" "only marks it approved" env DAILY_REVIEW_MORE=1 bash "$DR" propose other "Update the tool"
 id2=$(ls "$R/pending"); t ok "reject" "rejected" bash "$DR" reject "$id2" "not now"
+t no "undo a rejected change" "never applied" bash "$DR" undo "$id2" "not applied"
 is "the rejected change is kept" "$(ls "$R/rejected")" "$id2"
 
 # Undo: the files go back, unless one was edited after the change was applied.
@@ -155,6 +223,68 @@ is "the file is as before" "$(cat RULES.md)" "$before"
 n=$((n + 1)); [ ! -e extra.md ] || { echo "FAIL: undo left the new file"; fail=1; }
 t ok "weekly counts the undo" "Taken back: 1." bash "$DR" weekly
 t no "the shared folder's name as a project" "cannot be used" env DAILY_REVIEW_PROJECT=_shared bash "$DR" status
+
+# A closed change keeps its saved files. Check every target before touching the first one.
+echo original > existing.txt
+t ok "stage a change to close" "staged" env DAILY_REVIEW_MORE=1 bash "$DR" propose rule "Close then undo" added.txt existing.txt
+cid=$(ls "$R/pending"); pending="$R/pending/$cid"; closed="$R/closed/$cid"
+sed -i.bak 's/^(the lesson behind it.*/Because./' "$pending/change.md"
+echo added > "$pending/new/1"; echo applied > "$pending/new/2"
+t no "undo before approval" "never applied" bash "$DR" undo "$cid" "too early"
+t ok "apply before closing" "applied" bash "$DR" approve "$cid"
+t ok "close before undo" "closed as done" bash "$DR" close "$cid" done "both files checked"
+history=$(cat "$R/history.csv"); record=$(cat "$closed/change.md")
+mv "$closed/change.md" "$T/saved"
+t no "undo with a missing change record" "missing change.md" bash "$DR" undo "$cid" "missing record"
+mv "$T/saved" "$closed/change.md"
+echo edited > existing.txt
+t no "undo after editing a closed change" "changed after" bash "$DR" undo "$cid" "too late"
+# A final target without a newline still needs to be checked and restored.
+targets=$(cat "$closed/targets"); printf '%s' "$targets" > "$closed/targets"
+t no "undo checks the unterminated last target" "changed after" bash "$DR" undo "$cid" "too late"
+is "the later edit survives" "$(cat existing.txt)" edited
+echo applied > existing.txt
+for copy in base/2 new/2 targets base/1.absent; do
+  mv "$closed/$copy" "$T/saved"
+  t no "undo without $copy" "no saved copy" bash "$DR" undo "$cid" "missing copy"
+  mv "$T/saved" "$closed/$copy"
+done
+is "refusals leave the first file" "$(cat added.txt)" added
+is "a missing original never means delete" "$(cat existing.txt)" applied
+is "refusals leave the record" "$(cat "$closed/change.md")" "$record"
+is "refusals leave history" "$(cat "$R/history.csv")" "$history"
+t ok "undo after close as done" "taken back" bash "$DR" undo "$cid" "no longer needed"
+is "closed undo restores the original" "$(cat existing.txt)" original
+n=$((n + 1)); [ ! -e added.txt ] || { echo "FAIL: closed undo left the added file"; fail=1; }
+t no "undo twice" "already undone" bash "$DR" undo "$cid" "again"
+is "one undo in the closed record" "$(grep -c '^undone:' "$closed/change.md")" 1
+is "one undo in history" "$(grep -c ",undone,$cid," "$R/history.csv")" 1
+
+# Example text in the proposal is not an undo by the script.
+for state in open closed; do
+  echo original > example.txt
+  t ok "stage an example ($state)" "staged" env DAILY_REVIEW_MORE=1 bash "$DR" propose rule "Example" example.txt
+  cid=$(ls "$R/pending"); pending="$R/pending/$cid"
+  sed -i.bak 's/^(the lesson behind it.*/Because./' "$pending/change.md"
+  printf '\n```\nundone: show original version\n```\n' >> "$pending/change.md"
+  echo applied > "$pending/new/1"
+  t ok "approve the example ($state)" "applied" bash "$DR" approve "$cid"
+  if [ "$state" = closed ]; then t ok "close the example" "closed as done" bash "$DR" close "$cid" done "checked"; fi
+  t ok "undo ignores example text ($state)" "taken back" bash "$DR" undo "$cid" "restore original"
+  is "example file restored ($state)" "$(cat example.txt)" original
+done
+
+# A change without files, and one that was offered to other projects, can be taken back too.
+DAILY_REVIEW_MORE=1 bash "$DR" propose other "Set something by hand" > /dev/null; idm=$(ls "$R/pending"); sed -i.bak 's/^(the lesson behind it.*/Because C:\\new./' "$R/pending/$idm/change.md"
+bash "$DR" approve "$idm" > /dev/null; bash "$DR" close "$idm" done "seen" > /dev/null
+n=$((n + 1)); grep -qF "Set something by hand. Why: Because" "$H/_shared/proven.md" || { echo "FAIL: the change made by hand was not shared"; fail=1; }
+others=$(grep -vF "Set something by hand" "$H/_shared/proven.md")
+t ok "undo of a change without files" "take back by hand" bash "$DR" undo "$idm" "not wanted"
+is "only the undone change is no longer shared" "$(cat "$H/_shared/proven.md")" "$others"
+DAILY_REVIEW_MORE=1 bash "$DR" propose rule "An emptied list" RULES.md > /dev/null; ide=$(ls "$R/pending"); sed -i.bak 's/^(the lesson behind it.*/Because./' "$R/pending/$ide/change.md"; echo x >> "$R/pending/$ide/new/1"
+bash "$DR" approve "$ide" > /dev/null; cp "$R/open/$ide/targets" "$T/list"; : > "$R/open/$ide/targets"
+t no "undo with an emptied list of files" "no saved copy" bash "$DR" undo "$ide" "not wanted"
+cp "$T/list" "$R/open/$ide/targets"; t ok "undo once the list is back" "taken back" bash "$DR" undo "$ide" "not wanted"
 
 # A folder without Git, and a second folder with the same name.
 cd "$T/plain"; echo x > notes.txt
