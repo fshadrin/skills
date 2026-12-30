@@ -108,7 +108,7 @@ If Claude runs out first and Codex has room, say `let Codex run ahead of pace up
 
 If you have a second ChatGPT account of your own, Codex can use it too. Say `set up my second ChatGPT account as backup`, or `use my second ChatGPT account first`. Claude creates a second Codex folder, you sign in to the second account there, and `plans.md` keeps the folder and which account comes first.
 
-When one account reaches its limit in the middle of a task, the same run goes on with the other one, in the same conversation where that works, and with the work so far saved. Runs return to the first account once its reset time has passed. Codex only stops when both are out, and the run log says which account each run used.
+If one account hits its limit mid-task, Codex saves the work. If both accounts are out, Codex stops (exit 3). If the other account has room, Codex tries to continue there, in the same chat if possible. The run pauses (exit 4) if switching needs your OK, sign-in fails or less than five minutes remain. Runs return to your preferred account when available. The log shows which account each run used.
 
 Know the risk first. OpenAI's Terms of Use tell users not to "circumvent any rate limits or restrictions", and OpenAI has not said whether a second paid account of your own counts. It can suspend accounts that break its terms. The ways OpenAI itself offers are extra credits, a larger plan, or an API key. This is off unless you turn it on, and never use someone else's account.
 
@@ -120,18 +120,18 @@ Know the risk first. OpenAI's Terms of Use tell users not to "circumvent any rat
 
 You need Claude Code 2.1.286 or later. It draws in the terminal, in the Code tab of the Claude desktop app and in the VS Code extension. In other places, `/codex-panel` answers in text or isn't there; use the commands below. Opening it starts no Codex run and uses no tokens.
 
-**Is Codex working right now?** While it is, a line above the message box says so in every local chat, with the project, the job, how long it has been going and how many helpers it has. It covers all your projects: runs Claude started, and chats in the Codex app on the same computer. Ten minutes without a sign of life are shown as well. When Codex finishes, the line goes away. **Details** opens the panel with every job, and **Hide** removes the line from that chat. The plugin reads this every 20 seconds from the files Codex keeps on your computer. Work that Codex does in the cloud isn't in them.
+**Is Codex working right now?** A line above the message box in every local chat shows the project, job, time elapsed and number of helpers. It covers runs Claude started and chats in the Codex app on this computer. You may see the first words of a message you sent to Codex in another project. **Hide** removes the line from this chat. **Details** shows all jobs. The line flags ten minutes of inactivity and disappears when Codex finishes. The plugin checks local Codex files every 20 seconds. Cloud work doesn't appear.
 
 ### Commands and the stop guard
 
-In Claude Code the plugin adds four commands: `/codex-handoff:limits` shows Codex's usage and whether it is stopped, `/codex-handoff:plans` shows or changes your saved plans, `/codex-handoff:mode` shows or switches the modes, and `/codex-handoff:restart-check` says whether a Codex run is in progress, so that restarting the computer or Claude would cut it off, and which tasks to pick up again afterwards. That check covers Codex runs only: it cannot see what a Claude session is in the middle of.
+In Claude Code the plugin adds four commands: `/codex-handoff:limits` shows Codex's usage and whether it is stopped, `/codex-handoff:plans` shows or changes your saved plans, `/codex-handoff:mode` shows or switches the modes, and `/codex-handoff:restart-check` lists runs a restart could interrupt and tasks to resume afterwards. It checks handoff runs and visible `codex exec` processes but can't see active chats in the Codex desktop app or Claude's own work.
 
 While Codex is stopped at its limit, a plain `codex` command from Claude's shell is refused until you say it may run again. This is a reminder for a session that forgot, not a lock: a call by full path gets past it, and the script's own stop check still applies. When there is something to say, a session also opens with one line: that Codex is stopped, or how much of its limit was used after the last logged run. These need the plugin: a copied skill folder has neither the commands nor the reminders.
 
 ## What stays with you
 
 - Deploying, deleting, buying anything for your project and changing the goal always need your OK.
-- Codex doesn't get your uncommitted `.env` files. The work also stops if it finds some common key file names among your committed files. It doesn't look inside files.
+- A new work folder starts from committed files. Setup doesn't check for secrets. When preparing a task, the skill stops on filenames like `.env`. It skips examples ending in `.example`, `.sample` or `.template` and never scans file contents for secrets. Keep real secrets out of work folders, briefs and run folders.
 - Codex runs only through your ChatGPT sign-in. The script refuses API keys, which are billed per use. If you bought extra credits or turned on automatic top-up in ChatGPT, those can be spent without asking once your plan's allowance runs out.
 
 Runs count toward both plans' limits. Briefs, answers and worktrees are kept in `codex-handoff` in your home folder. So are a log of every run, what each review found, and a short list of lessons for each project, which goes into later briefs so the same mistake isn't built twice. To keep them elsewhere, set the environment variable `CODEX_HANDOFF_HOME` to a full path, and `CODEX_HANDOFF_WORKTREES` too if the worktrees should go somewhere else again.
