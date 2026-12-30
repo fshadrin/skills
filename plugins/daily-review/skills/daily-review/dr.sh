@@ -52,6 +52,33 @@ plugins() { # the installed plugins, one a line: name, tab, folder, tab, on or o
     my $all = eval { decode_json(scalar <STDIN>) }; exit unless ref $all eq "ARRAY";
     for my $p (@$all) { next unless $p->{id}; my ($n) = split /\@/, $p->{id}; print "$n\t", $p->{installPath} // "", "\t", ($p->{enabled} ? "on" : "off"), "\n" }' 2>/dev/null
 }
+run_jobs() { # failed jobs and their failed steps, or cancellations when no job failed
+  local jobs
+  jobs=$(cd "$repo" && GH_PROMPT_DISABLED=1 limit 10 gh run view "$1" --json jobs </dev/null) || {
+    case $? in
+      124|142) echo "  - Reading job details timed out." ;;
+      *) echo "  - Could not read job details." ;;
+    esac
+    return
+  }
+  perl -0777 -MJSON::PP -e '
+    binmode STDOUT, ":utf8";
+    my $jobs = decode_json(scalar <STDIN>)->{jobs};
+    exit 1 unless ref $jobs eq "ARRAY";
+    my (@failed, @cancelled);
+    for my $job (@$jobs) {
+      my $name = $job->{name};
+      push @cancelled, "$name cancelled" if $job->{conclusion} eq "cancelled";
+      next unless $job->{conclusion} eq "failure";
+      my @steps = map { $_->{name} } grep { $_->{conclusion} eq "failure" } @{$job->{steps} // []};
+      push @failed, "$name failed" . (@steps ? ": " . join(", ", @steps) : " (no failed step reported)");
+    }
+    my @lines = @failed ? @failed : @cancelled;
+    print "  - No failed or cancelled job reported.\n" unless @lines;
+    for (@lines) {
+      s/[\r\n]/ /g; print "  - $_\n";
+    }' <<< "$jobs" || echo "  - Could not read job details."
+}
 newest_model() { # the Claude model of the newest chat on this computer, or nothing
   local f; f=$(find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" -maxdepth 2 -name '*.jsonl' -mtime -7 -exec ls -t {} + 2>/dev/null | head -1)
   [ -z "$f" ] || tail -c 3000000 "$f" | grep -oE '"model":"claude-[^"]*"' | tail -1 | cut -d'"' -f4
@@ -224,10 +251,19 @@ collect)
           if [ "$prs" = FAILED ]; then echo "Not read: gh could not list pull requests (not signed in, or no access)."
           else
             echo "Merged pull requests:"; printf '%s\n' "${prs:-- none}"
-            runs=$(cd "$repo" && GH_PROMPT_DISABLED=1 gh run list --limit 60 --json conclusion,workflowName,headBranch,createdAt --jq ".[] | select(.createdAt >= \"$iso\") | \"\(.conclusion) \(.workflowName) on \(.headBranch)\"" 2>/dev/null) || runs=
+            rows=$(cd "$repo" && GH_PROMPT_DISABLED=1 gh run list --limit 60 --json conclusion,workflowName,headBranch,createdAt,databaseId --jq ".[] | select(.createdAt >= \"$iso\") | \"\(.createdAt)\t\(.databaseId)\t\(.conclusion) \(.workflowName) on \(.headBranch)\"" 2>/dev/null) || rows=
+            runs=$(cut -f3- <<< "$rows")
             total=$(grep -c . <<< "$runs"); failed=$(grep -c '^failure ' <<< "$runs")
             echo "CI runs: $total, failed: $failed."; ciruns=$total; cifailed=$failed
-            [ "$failed" = 0 ] || grep '^failure ' <<< "$runs" | sort | uniq -c | sed 's/^ */- /' | head -10
+            if [ "$failed" != 0 ]; then
+              grep '^failure ' <<< "$runs" | sort | uniq -c | sed 's/^ */- /' | head -10
+              # Sort by creation time before limiting the detail calls. Keep IDs out of the groups above.
+              awk -F '\t' '$3 ~ /^failure /' <<< "$rows" | sort -r | head -5 |
+                while IFS=$'\t' read -r created id run; do
+                  printf -- '- %s (run %s)\n' "${run#failure }" "$id"
+                  run_jobs "$id"
+                done
+            fi
           fi
         fi ;;
       esac

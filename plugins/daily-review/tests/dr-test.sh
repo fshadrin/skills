@@ -33,6 +33,63 @@ n=$((n + 1)); grep -q "## GitHub" <<< "$out" && { echo "FAIL: GitHub section wit
 git remote add origin https://github.com/example/example.git
 t ok "collect with gh failing" "gh could not list pull requests" bash "$DR" collect
 
+# GitHub runs: list returns the selected columns, view returns the jobs as JSON.
+cat > "$T/bin/gh" <<'GH'
+#!/bin/sh
+case "$1 $2" in
+  "pr list") exit 0 ;;
+  "run list")
+    row() {
+      if [ "$ids" = yes ]; then printf '2099-01-01T00:%s:00Z\t%s\t' "$1" "$2"; fi
+      echo "$3"
+    }
+    case "$5 $6" in "--json "*databaseId*) ids=yes ;; *) ids=no ;; esac
+    row 09 90 "success Build on main"
+    [ "$DR_TEST_GREEN" != yes ] || exit 0
+    row 08 81 "failure Build and test on fix/one"
+    row 01 99 "failure Build on main"
+    row 07 72 "failure Build on main"
+    row 06 45 "failure Build on main"
+    row 05 54 "failure Build on main"
+    row 04 63 "failure Build on main" ;;
+  "run view")
+    echo "$*" >> "$HOME/views"
+    case "$3" in
+      81) echo '{"jobs":[{"name":"Linux tests","conclusion":"failure","steps":[{"name":"Setup","conclusion":"success"},{"name":"Run checks","conclusion":"failure"}]}]}' ;;
+      72) exit 1 ;;
+      45) exit 124 ;; # timeout
+      54) echo '{"jobs":[{"name":"Lint","conclusion":"failure","steps":[{"name":"Style","conclusion":"failure"},{"name":"Types","conclusion":"failure"}]},{"name":"Windows","conclusion":"failure","steps":[]},{"name":"Docs","conclusion":"success"}]}' ;;
+      63) echo '{"jobs":[{"name":"Mac","conclusion":"cancelled","steps":[]}]}' ;;
+      *) exit 1 ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+GH
+: > "$HOME/views"
+out=$(bash "$DR" collect)
+is "failed run names the failed job and step" "$(grep -F 'Linux tests' <<< "$out")" "  - Linux tests failed: Run checks"
+is "CI summary and newest five failures" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 7, failed: 6.
+- 1 failure Build and test on fix/one
+- 5 failure Build on main
+- Build and test on fix/one (run 81)
+  - Linux tests failed: Run checks
+- Build on main (run 72)
+  - Could not read job details.
+- Build on main (run 45)
+  - Reading job details timed out.
+- Build on main (run 54)
+  - Lint failed: Style, Types
+  - Windows failed (no failed step reported)
+- Build on main (run 63)
+  - Mac cancelled"
+is "all runs still count in metrics" "$(cut -d, -f4,5 "$R/metrics.new")" "7,6"
+is "only five views, jobs only, newest first" "$(cat "$HOME/views")" "$(printf 'run view %s --json jobs\n' 81 72 45 54 63)"
+: > "$HOME/views"
+out=$(DR_TEST_GREEN=yes bash "$DR" collect)
+is "no failures" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 1, failed: 0."
+is "no view when nothing failed" "$(cat "$HOME/views")" ""
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/gh"
+
 # Claude Code's own session records: two sessions of this project, one of another, one line that is not JSON.
 S="$HOME/.claude/projects/some-slug"; mkdir -p "$S" "$HOME/.claude/projects/other"; ts=$(date -u +%Y-%m-%dT%H:%M:%S.000Z); here=$(pwd -P)
 case "$here" in /?/*) command -v cygpath > /dev/null 2>&1 && here=$(cygpath -m "$here") ;; esac   # as Windows writes it
