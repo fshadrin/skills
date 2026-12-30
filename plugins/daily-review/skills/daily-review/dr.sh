@@ -121,8 +121,58 @@ in_project() { # in_project <path>: the path from the project folder down, or no
     case "$p" in */*) ;; *) return 0 ;; esac
     rel="${p##*/}${rel:+/$rel}"; p=${p%/*}
     [ -n "$p" ] || return 0
-    [ ! "$p" -ef "$root" ] || { echo "$rel"; return 0; }
+    [ ! "$p" -ef "$root" ] || { printf '%s\n' "$rel"; return 0; }
   done
+}
+check_list() { # Each numbered copy must have exactly one complete line, even the last one.
+  local n=0 row path copy dir k bad="missing or damaged targets for $id, so nothing was applied. Reject it and stage it again."
+  [ -f "$C/targets" ] && [ -d "$C/new" ] && [ -d "$C/base" ] && targets=$(cat "$C/targets") || die "$bad"
+  if [ -s "$C/targets" ]; then
+    # Command substitution strips final newlines. Put back exactly one and check every byte.
+    printf '%s\n' "$targets" | cmp -s - "$C/targets" || die "$bad"
+    while IFS= read -r row; do
+      n=$((n + 1)); path=${row#*$'\t'}
+      [ "$row" = "$n"$'\t'"$path" ] && [ -f "$C/new/$n" ] || die "$bad"
+      case "$path" in *$'\t'*|*$'\r'*) die "$bad" ;; /*|[a-zA-Z]:[\\/]*) ;; *) die "$bad" ;; esac
+    done <<< "$targets"
+  else
+    for dir in "$C/new" "$C/base"; do
+      copy=$(ls -A "$dir") && [ -z "$copy" ] || die "$bad"
+    done
+  fi
+  for copy in "$C"/{new,base}/[0-9]*; do
+    k=${copy##*/}; k=${k%.absent}
+    case "$k" in *[!0-9]*) continue ;; esac
+    [ "$k" -ge 1 ] && [ "$k" -le "$n" ] || die "$bad"
+  done
+}
+add_target() { # Keep the spelling for undo, but compare the files as resolved, including new files.
+  local p=$1 link dir name part j
+  case "$OSTYPE:$p" in cygwin*|msys*|*:?:*) p=${p//\\//} ;; esac
+  case "$p" in */|*/.|*/..) die "invalid targets: $1 does not name a file" ;; esac
+  # cd -P follows folder links. Follow a link on the file itself first.
+  while [ -L "$p" ]; do
+    [ -e "$p" ] && link=$(readlink "$p") || die "cannot resolve $1"
+    case "$link" in /*|?:*) p=$link ;; *) p=${p%/*}/$link ;; esac
+  done
+  name=${p##*/}; dir=${p%/*}
+  while [ ! -d "$dir/" ]; do
+    [ ! -e "$dir" ] && [ ! -L "$dir" ] && [ "${dir%/*}" != "$dir" ] || die "cannot resolve $1"
+    part=${dir##*/}; dir=${dir%/*}
+    case "$part" in ''|.) ;; ..) die "cannot resolve $1" ;; *) name=$part/$name ;; esac
+  done
+  dir=$(cd -P "$dir/" && pwd -P) || die "cannot resolve $1"
+  if [ -n "$2" ]; then
+    case "$dir/" in "$2/"*) ;; *) die "$1 leads outside $2, so nothing was applied." ;; esac
+  fi
+  # The nearest existing folder can have several spellings, even when its child is new.
+  case "$OSTYPE" in cygwin*|msys*) name=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]') ;; esac
+  for ((j=1; j<=i; j++)); do
+    if [ "$1" -ef "${files[j]}" ] || { [ "$dir" -ef "${dirs[j]}" ] && [ "$name" = "${names[j]}" ]; }; then
+      die "$1 names the same file twice."
+    fi
+  done
+  i=$((i + 1)); files[i]=$1; dirs[i]=$dir; names[i]=$name
 }
 git_store() { (cd "$1" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P); } # shared by all worktrees of a repository
 check_id() {
@@ -140,10 +190,16 @@ find_change() { # find_change <folder> <id>
 
 case "$cmd" in
 init)
-  if setup_done; then need_setup; echo "daily-review: already set up in $D"; exit 0; fi
+  if setup_done && [ -s "$D/project-root" ]; then need_setup; echo "daily-review: already set up in $D"; exit 0; fi
+  header="date,event,id,kind,title"
+  if [ -d "$D" ]; then  # Empty files, folders and the history heading can be left by an interrupted setup.
+    kept=$(cd "$D" && find . ! -type d ! -path ./history.csv ! -size 0c -print) && [ -z "$kept" ] &&
+      [ ! -L "$D/history.csv" ] && { [ ! -s "$D/history.csv" ] || echo "$header" | cmp -s - "$D/history.csv"; } ||
+      die "$D has records but no usable project-root, so restore project-root from a backup or set DAILY_REVIEW_PROJECT to another name."
+  fi
   mkdir -p "$D/facts" "$D/pending" "$D/open" "$D/closed" "$D/rejected" || die "cannot create $D"
   printf '%s\n' "$root" > "$D/project-root"
-  echo "date,event,id,kind,title" > "$D/history.csv"
+  echo "$header" > "$D/history.csv"
   : > "$D/lessons.md"; : > "$D/notes.md"; : > "$D/decisions.md"; : > "$D/ideas.md"; : > "$D/stuck.md"
   echo "daily-review: set up for '$project' in $D"
   echo "Project folder: $root ($([ $isgit = 1 ] && echo "Git repository${repo#"$root"}" || echo "no Git, so facts come from changed files"))"
@@ -396,19 +452,21 @@ propose)
       [ -d "$c" ] && die "today already has a change ($(basename "$c")). One change a day. If the user asked for another, set DAILY_REVIEW_MORE=1."
     done
   fi
+  i=0
   for f in "$@"; do  # every target is checked before anything is created
     case "$f" in /*|?:*) abs=$f ;; *) abs="$root/$f" ;; esac
     case "$abs" in "$home"/*) die "$f is inside daily-review's own folder" ;; esac
     [ ! -d "$abs" ] || die "$f is a folder. Name the files."
+    case "$abs" in *$'\t'*|*$'\r'*|*$'\n'*) die "a target cannot contain a tab or line break" ;; esac
+    add_target "$abs" ""
   done
   n=1; while ls -d "$D"/*/"${today//-/}-$n" > /dev/null 2>&1; do n=$((n + 1)); done
   id="${today//-/}-$n"; C="$D/pending/$id"; mkdir -p "$C/base" "$C/new" || die "cannot create $C"
   printf 'title: %s\nkind: %s\nstaged: %s\n\n## Why\n\n(the lesson behind it, as a rule plus one clause of why)\n\n## What changes\n\n(in plain words)\n\n## How we will know it is in effect\n\n(the fact a later review can check)\n' "$(text "$title")" "$kind" "$today" > "$C/change.md"
-  i=0; : > "$C/targets"
-  for f in "$@"; do
-    case "$f" in /*|?:*) abs=$f ;; *) abs="$root/$f" ;; esac
-    i=$((i + 1)); printf '%s\t%s\n' "$i" "$abs" >> "$C/targets"
-    if [ -f "$abs" ]; then cp "$abs" "$C/base/$i" && cp "$abs" "$C/new/$i" || die "cannot copy $abs"; else : > "$C/new/$i"; fi
+  : > "$C/targets"
+  for ((k=1; k<=i; k++)); do
+    abs=${files[k]}; printf '%s\t%s\n' "$k" "$abs" >> "$C/targets"
+    if [ -f "$abs" ]; then cp "$abs" "$C/base/$k" && cp "$abs" "$C/new/$k" || die "cannot copy $abs"; else : > "$C/new/$k"; fi
   done
   event staged "$id" "$kind" "$title"
   echo "daily-review: staged $id in $C"
@@ -437,38 +495,46 @@ approve)
   grep -q '^(the lesson behind it' "$C/change.md" && die "change.md of $id still has its placeholder text. Fill it in first."
   # --in <folder>: the project's files are written into another checkout of it (a Git worktree on its own
   # branch), for a project whose rules keep the main checkout untouched. Files outside the project go where staged.
-  targets="$C/targets"; rm -f "$C/targets.in"
+  check_list
+  into=
   if [ "${2:-}" = --in ]; then
     [ -d "${3:-}" ] || die "usage: dr.sh approve $id --in <folder>: the folder must exist"
     into=$(cd "$3" && pwd -P)
     [ ! "$into" -ef "$root" ] || die "--in names the project folder itself. Leave it out, or name another checkout."
     store=$(git_store "$root"); other=$(git_store "$into"); top=$(git -C "$into" rev-parse --show-toplevel 2>/dev/null)
     [ -n "$store" ] && [ -n "$other" ] && [ "$store" -ef "$other" ] && [ "$top" -ef "$into" ] || die "$3 is not the top folder of a Git worktree of this project, so nothing was applied."
-    while IFS=$'\t' read -r k abs; do
-      [ -n "$k" ] || continue
-      rel=$(in_project "$abs")
-      case "/$rel/" in */../*) die "$abs is written with .. in it, so its place in $3 is not certain. Reject $id and stage it again with a plain path." ;; esac
-      printf '%s\t%s\n' "$k" "${rel:+$into/}${rel:-$abs}"
-    done < "$C/targets" > "$C/targets.in" || die "cannot work out the targets of $id"
-    targets="$C/targets.in"   # takes the place of targets only once the files are written
   elif [ -n "${2:-}" ]; then die "usage: dr.sh approve <id> [--in <folder>]"; fi
   # Nothing is written unless every file can be: a file that changed since it was staged stops the whole change.
+  i=0
   while IFS=$'\t' read -r k abs; do
-    [ -n "$k" ] || continue
+    [ -n "$k" ] || continue  # an empty list for a change made by hand
+    rel=
+    if [ -n "$into" ]; then
+      rel=$(in_project "$abs")
+      case "/$rel/" in */../*) die "$abs is written with .. in it, so its place in $3 is not certain. Reject $id and stage it again with a plain path." ;; esac
+      [ -z "$rel" ] || abs="$into/$rel"
+    fi
+    add_target "$abs" "${rel:+$into}"
     if [ -f "$C/base/$k" ]; then
       [ -f "$abs" ] && cmp -s "$abs" "$C/base/$k" || die "$abs changed since $id was staged, so nothing was applied. Reject it and stage it again from the current file."
     else [ ! -e "$abs" ] || die "$abs did not exist when $id was staged and exists now, so nothing was applied."; fi
     [ -s "$C/new/$k" ] || die "the staged copy for $abs is empty. Write it in $C/new/$k first."
     ! cmp -s "$C/new/$k" "$C/base/$k" 2>/dev/null || die "the staged copy for $abs is the same as the file now. Edit $C/new/$k first."
-  done < "$targets"
-  while IFS=$'\t' read -r k abs; do
-    [ -n "$k" ] || continue
+  done <<< "$targets"
+  if [ -n "$into" ]; then
+    rm -f "$C/targets.in" || die "cannot replace targets.in for $id"
+    for ((k=1; k<=i; k++)); do
+      printf '%s\t%s\n' "$k" "${files[k]}" || die "cannot save targets for $id"
+    done > "$C/targets.in" || die "cannot save targets for $id"
+  fi
+  for ((k=1; k<=i; k++)); do
+    abs=${files[k]}
     # Only an explicit record of absence lets undo remove a file. A backup may go missing.
     [ -f "$C/base/$k" ] || : > "$C/base/$k.absent" || die "cannot record that $abs is new"
     mkdir -p "$(dirname "$abs")" && cp "$C/new/$k" "$abs" || die "could not write $abs. Files before it in $id were written: check them."
     echo "written: $abs"
-  done < "$targets"
-  [ "$targets" = "$C/targets" ] || mv "$targets" "$C/targets" || die "the files of $id are written, but its record is not: cannot rewrite $C/targets"
+  done
+  [ -z "$into" ] || mv "$C/targets.in" "$C/targets" || die "the files of $id are written, but its record is not: cannot rewrite $C/targets"
   printf '\napproved: %s\n' "$today" >> "$C/change.md"
   mv "$C" "$D/open/$id" || die "cannot move $id to open"
   event approved "$id" "$(field "$D/open/$id" kind)" "$(field "$D/open/$id" title)"
