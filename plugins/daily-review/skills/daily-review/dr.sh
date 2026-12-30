@@ -424,12 +424,18 @@ close)
 undo)
   need_setup; id=${1:-}; check_id "$id"
   C="$D/open/$id"
-  [ -f "$C/change.md" ] || C="$D/closed/$id"
-  [ -n "$(field "$C" approved)" ] || die "$id was never applied in this project."
-  [ -z "$(field "$C" undone)" ] || die "$id was already undone."
+  [ -d "$C" ] || C="$D/closed/$id"
+  [ -d "$C" ] || die "$id was never applied in this project."
+  [ -f "$C/change.md" ] && [ -r "$C/change.md" ] || die "missing change.md for $id, so nothing was taken back."
+  # Approval is appended after the proposal, which can itself contain an example of "undone:".
+  case $(awk -F: '/^(approved|undone): ./ { state=$1 } END { print state }' "$C/change.md") in
+    approved) ;;
+    undone) die "$id was already undone." ;;
+    *) die "$id was never applied in this project." ;;
+  esac
   [ -n "${2:-}" ] || die "say why: dr.sh undo $id \"<why>\""
   [ -f "$C/targets" ] && [ -s "$C/targets" ] && [ -r "$C/targets" ] || die "no saved copy for $id, so nothing was taken back."
-  while IFS=$'\t' read -r k abs; do  # nothing is taken back unless every file still is what the change wrote
+  while IFS=$'\t' read -r k abs || [ -n "$k" ]; do  # check even a last target without a newline
     [ -n "$k" ] || continue
     [ -f "$C/new/$k" ] && [ -s "$C/new/$k" ] && [ -r "$C/new/$k" ] || die "no saved copy of the applied file $abs, so nothing was taken back."
     hint=
@@ -439,7 +445,7 @@ undo)
     fi
     [ -f "$abs" ] && cmp -s "$abs" "$C/new/$k" || die "$abs changed after $id was applied, so nothing was taken back.$hint"
   done < "$C/targets"
-  while IFS=$'\t' read -r k abs; do
+  while IFS=$'\t' read -r k abs || [ -n "$k" ]; do
     [ -n "$k" ] || continue
     if [ -f "$C/base/$k.absent" ]; then rm -f "$abs" || die "could not remove $abs"; echo "removed: $abs"
     else cp "$C/base/$k" "$abs" || die "could not restore $abs"; echo "restored: $abs"; fi

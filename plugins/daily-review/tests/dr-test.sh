@@ -164,8 +164,14 @@ t no "undo before approval" "never applied" bash "$DR" undo "$cid" "too early"
 t ok "apply before closing" "applied" bash "$DR" approve "$cid"
 t ok "close before undo" "closed as done" bash "$DR" close "$cid" done "both files checked"
 history=$(cat "$R/history.csv"); record=$(cat "$closed/change.md")
+mv "$closed/change.md" "$T/saved"
+t no "undo with a missing change record" "missing change.md" bash "$DR" undo "$cid" "missing record"
+mv "$T/saved" "$closed/change.md"
 echo edited > existing.txt
 t no "undo after editing a closed change" "changed after" bash "$DR" undo "$cid" "too late"
+# A final target without a newline still needs to be checked and restored.
+targets=$(cat "$closed/targets"); printf '%s' "$targets" > "$closed/targets"
+t no "undo checks the unterminated last target" "changed after" bash "$DR" undo "$cid" "too late"
 is "the later edit survives" "$(cat existing.txt)" edited
 echo applied > existing.txt
 for copy in base/2 new/2 targets base/1.absent; do
@@ -183,6 +189,20 @@ n=$((n + 1)); [ ! -e added.txt ] || { echo "FAIL: closed undo left the added fil
 t no "undo twice" "already undone" bash "$DR" undo "$cid" "again"
 is "one undo in the closed record" "$(grep -c '^undone:' "$closed/change.md")" 1
 is "one undo in history" "$(grep -c ",undone,$cid," "$R/history.csv")" 1
+
+# Example text in the proposal is not an undo by the script.
+for state in open closed; do
+  echo original > example.txt
+  t ok "stage an example ($state)" "staged" env DAILY_REVIEW_MORE=1 bash "$DR" propose rule "Example" example.txt
+  cid=$(ls "$R/pending"); pending="$R/pending/$cid"
+  sed -i.bak 's/^(the lesson behind it.*/Because./' "$pending/change.md"
+  printf '\n```\nundone: show original version\n```\n' >> "$pending/change.md"
+  echo applied > "$pending/new/1"
+  t ok "approve the example ($state)" "applied" bash "$DR" approve "$cid"
+  if [ "$state" = closed ]; then t ok "close the example" "closed as done" bash "$DR" close "$cid" done "checked"; fi
+  t ok "undo ignores example text ($state)" "taken back" bash "$DR" undo "$cid" "restore original"
+  is "example file restored ($state)" "$(cat example.txt)" original
+done
 
 # A folder without Git, and a second folder with the same name.
 cd "$T/plain"; echo x > notes.txt
