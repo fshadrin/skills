@@ -26,6 +26,7 @@
 # repository, or the current folder when there is no Git), or DAILY_REVIEW_PROJECT when set.
 # It writes inside that folder only. The one exception is `approve`, which copies the staged files to their places.
 set -u
+shopt -u dotglob  # Hidden directories are matched separately.
 die() { echo "daily-review: $1" >&2; exit 2; }
 flat() { printf '%s' "$1" | tr '\r\n,' '   '; }   # for a field of a CSV line
 text() { printf '%s' "$1" | tr '\r\n' '  '; }
@@ -34,12 +35,23 @@ when() { date -u -d "@$1" "+$2" 2>/dev/null || date -u -r "$1" "+$2"; }
 limit() { if command -v timeout > /dev/null 2>&1; then timeout "$@"; else perl -e 'alarm shift; exec @ARGV' "$@"; fi; }
 now=$(date -u +%s); today=$(date -u +%Y-%m-%d)
 
-root=$(git rev-parse --show-toplevel 2>/dev/null) || root=$(pwd -P)
+isgit=1
+root=$(git rev-parse --show-toplevel 2>/dev/null) || { isgit=0; root=$(pwd -P); }
 case "$root" in ?:*) root=$(cd "$root" && pwd) ;; esac
-isgit=0; repo=$root; git -C "$root" rev-parse --git-dir > /dev/null 2>&1 && isgit=1
-if [ "$isgit" = 0 ]; then  # a folder that holds its one repository one level down; with several, none is guessed
-  k=0; for g in "$root"/*/.git; do [ ! -e "$g" ] || { k=$((k + 1)); repo=${g%/.git}; }; done
-  [ "$k" = 1 ] && isgit=1 || repo=$root
+repo=$root
+skip=(-name .git -o -name node_modules)
+# Collect skips all child repositories. Only a project outside Git can adopt its sole child.
+if [ "$isgit" = 0 ] || [ "${1:-}" = collect ]; then
+  k=0
+  for dir in "$root"/*/ "$root"/.[!.]*/ "$root"/..?*/; do
+    case "$dir" in "$root/.git/"|"$root/node_modules/") continue ;; esac
+    [ -e "${dir}.git" ] || continue
+    k=$((k + 1)); candidate=${dir%/}
+    # find -path takes a pattern.
+    child=${candidate##*/}; child=${child//\\/\\\\}; child=${child//\[/\\[}; child=${child//\*/\\*}; child=${child//\?/\\?}
+    skip+=(-o -path "./$child")
+  done
+  if [ "$isgit" = 0 ] && [ "$k" = 1 ]; then isgit=1; repo=$candidate; fi
 fi
 project=${DAILY_REVIEW_PROJECT:-$(basename "$root")}
 case "$project" in ''|.|..|_shared|*/*|*\\*) die "the project name '$project' cannot be used as a folder name. Set DAILY_REVIEW_PROJECT." ;; esac
@@ -226,30 +238,33 @@ collect)
 
     commits=0; fixes=0; ciruns=0; cifailed=0
     if [ "$isgit" = 1 ]; then
+      # Git Bash skips automatic path conversion when the path contains brackets.
+      gitrepo=$repo
+      command -v cygpath > /dev/null 2>&1 && gitrepo=$(cygpath -m "$repo")
       echo; echo "## Git"
       [ "$repo" = "$root" ] || echo "Repository: ${repo#"$root"/}"
       # Every local branch is counted, not only the checked-out one: work on review branches and in worktrees
       # is the day's work too.
-      here=$(git -C "$repo" rev-list --count --since="$iso" HEAD 2>/dev/null || echo 0)
-      n=$(git -C "$repo" rev-list --count --since="$iso" --branches HEAD 2>/dev/null || echo 0); commits=$n
-      behind=$(git -C "$repo" rev-list --count 'HEAD..@{upstream}' 2>/dev/null || echo 0)
+      here=$(git -C "$gitrepo" rev-list --count --since="$iso" HEAD 2>/dev/null || echo 0)
+      n=$(git -C "$gitrepo" rev-list --count --since="$iso" --branches HEAD 2>/dev/null || echo 0); commits=$n
+      behind=$(git -C "$gitrepo" rev-list --count 'HEAD..@{upstream}' 2>/dev/null || echo 0)
       [ "$behind" = 0 ] || echo "This checkout is $behind commits behind its remote branch as last fetched: files read here may be out of date. Stage a change from current files."
-      echo "Commits: $n on all local branches, $here of them on the checked-out one. Uncommitted files: $(git -C "$repo" status --porcelain 2>/dev/null | wc -l | tr -d ' '). Branch: $(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null)."
+      echo "Commits: $n on all local branches, $here of them on the checked-out one. Uncommitted files: $(git -C "$gitrepo" status --porcelain 2>/dev/null | wc -l | tr -d ' '). Branch: $(git -C "$gitrepo" rev-parse --abbrev-ref HEAD 2>/dev/null)."
       if [ "$n" != 0 ]; then
-        fixes=$(git -C "$repo" log --branches HEAD --since="$iso" --pretty=%s 2>/dev/null | grep -ciE '^(revert|fix|hotfix)')
+        fixes=$(git -C "$gitrepo" log --branches HEAD --since="$iso" --pretty=%s 2>/dev/null | grep -ciE '^(revert|fix|hotfix)')
         echo "Reverts and fixes among them: $fixes."
-        git -C "$repo" log --branches HEAD --since="$iso" --date=format:'%m-%d %H:%M' --pretty='- %h %ad %s' -40 2>/dev/null
+        git -C "$gitrepo" log --branches HEAD --since="$iso" --date=format:'%m-%d %H:%M' --pretty='- %h %ad %s' -40 2>/dev/null
         if [ "$n" != "$here" ]; then
           echo "Branches with commits in the period:"
-          git -C "$repo" for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null | while IFS= read -r br; do
-            k=$(git -C "$repo" rev-list --count --since="$iso" "$br" 2>/dev/null || echo 0)
+          git -C "$gitrepo" for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null | while IFS= read -r br; do
+            k=$(git -C "$gitrepo" rev-list --count --since="$iso" "$br" 2>/dev/null || echo 0)
             [ "$k" = 0 ] || echo "- $br: $k"
           done | head -15
         fi
         echo "Files changed most often:"
-        git -C "$repo" log --branches HEAD --since="$iso" --name-only --pretty=format: 2>/dev/null | grep . | sort | uniq -c | sort -rn | head -10 | sed 's/^ */- /'
+        git -C "$gitrepo" log --branches HEAD --since="$iso" --name-only --pretty=format: 2>/dev/null | grep . | sort | uniq -c | sort -rn | head -10 | sed 's/^ */- /'
       fi
-      url=$(git -C "$repo" remote get-url origin 2>/dev/null)
+      url=$(git -C "$gitrepo" remote get-url origin 2>/dev/null)
       case "$url" in *github.com*)
         echo; echo "## GitHub"
         if ! command -v gh > /dev/null 2>&1; then echo "Not read: the gh tool is not installed."
@@ -280,27 +295,44 @@ collect)
       esac
     else
       echo; echo "## Files changed (this folder has no Git)"
-      if [ "$first" = 0 ] && [ -f "$D/last-review" ]; then files=$(cd "$root" && find . -type f -newer "$D/last-review" -not -path '*/.*' -not -path '*/node_modules/*' 2>/dev/null)
-      else files=$(cd "$root" && find . -type f -mtime -1 -not -path '*/.*' -not -path '*/node_modules/*' 2>/dev/null); fi
+      recent=(-mtime -1)
+      [ "$first" = 1 ] || recent=(-newer "$D/last-review")
+      files=$(cd "$root" && find . \( -name '.*' ! -name . -o -name node_modules \) -prune -o -type f "${recent[@]}" -print)
       echo "Count: $(grep -c . <<< "$files")."
       grep . <<< "$files" | head -40 | sed 's/^/- /'
     fi
 
     echo; echo "## Good practice in this project"
-    has() { # the first of the names found at the top of the project, else up to two folders down
-      for f in "$@"; do [ -e "$root/$f" ] && { echo "$f"; return 0; }; done
+    has_in() { # exact paths first, then simple names up to two folders down
+      local prefix=$1 f hit names=()
+      shift
       for f in "$@"; do
+        # A child repository might itself be called "test".
+        if [ -e "$f" ] && [ ! -e "${f%%/*}/.git" ]; then echo "$prefix$f"; return 0; fi
         case "$f" in */*) continue ;; esac
-        hit=$(cd "$root" && find . -maxdepth 3 -name "$f" -not -path '*/.git/*' -not -path '*/node_modules/*' 2>/dev/null | head -1)
-        [ -z "$hit" ] || { echo "${hit#./}"; return 0; }
-      done; return 1
+        names+=(-o -name "$f")
+      done
+      hit=$(find . -maxdepth 3 \( "${skip[@]}" \) -prune -o \( "${names[@]:1}" \) -print | head -1)
+      [ -z "$hit" ] || { echo "$prefix${hit#./}"; return 0; }
+      [ "$1" = tests ] || return 1
+      hit=$(find . \( "${skip[@]}" \) -prune -o -type f ! -name '.env.*' \( -name '*.test.*' -o -name '*.spec.*' \
+        -o -name '*_test.go' -o -name 'test_*.py' -o -name '*_test.py' \) -print | head -1)
+      [ -n "$hit" ] || return 1
+      echo "$prefix${hit#./}"
+    }
+    has() { # called in a command substitution, so cd stays local to this search
+      cd "$root" || return 1
+      has_in "" "$@" && return 0
+      [ "$repo" != "$root" ] && cd "$repo" || return 1
+      skip=(-name .git -o -name node_modules)
+      has_in "${repo#"$root"/}/" "$@"
     }
     stale() { # how far a document lags behind the work, where Git can tell
       [ "$isgit" = 1 ] || return 0
       doc=${1#./}
       [ "$repo" = "$root" ] || case "$doc" in "${repo#"$root"/}"/*) doc=${doc#"${repo#"$root"/}"/} ;; *) echo " (outside the repository)"; return 0 ;; esac
-      c=$(git -C "$repo" log -1 --format=%H -- "$doc" 2>/dev/null); [ -n "$c" ] || { echo " (not committed)"; return 0; }
-      echo " (last changed $(( (now - $(git -C "$repo" log -1 --format=%ct "$c")) / 86400 )) days ago, $(git -C "$repo" rev-list --count "$c..HEAD" 2>/dev/null) commits since)"
+      c=$(git -C "$gitrepo" log -1 --format=%H -- "$doc" 2>/dev/null); [ -n "$c" ] || { echo " (not committed)"; return 0; }
+      echo " (last changed $(( (now - $(git -C "$gitrepo" log -1 --format=%ct "$c")) / 86400 )) days ago, $(git -C "$gitrepo" rev-list --count "$c..HEAD" 2>/dev/null) commits since)"
     }
     missing=0
     f=$(has README.md README README.txt readme.md) && echo "- What the project is: $f$(stale "$f")" || { echo "- What the project is: MISSING (no README)"; missing=$((missing + 1)); }

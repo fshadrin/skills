@@ -2,6 +2,13 @@
 
 What changed in each version of daily-review, newest first. Dates are the day the version reached `main` (UTC).
 
+## 0.3.3 (2026-12-30)
+
+- **Tests, automatic checks and change notes are found one level down.** When a project folder holds exactly one repository, the review also looks inside it. Before, such a project was told that these were missing. With several repositories below, it still guesses none.
+- Test files beside the code count as tests: `x.test.ts`, `x.spec.ts`, `x_test.go`, `test_x.py` and `x_test.py`.
+- The search does not walk through `node_modules` and `.git` at all.
+- Folder names with spaces or square brackets work, and a repository in a hidden folder is counted.
+
 ## 0.3.2 (2026-12-30)
 
 - **Undo also works after a change is closed.** Before, a change could only be taken back while it was still open, although the guide promised it for every applied change.
