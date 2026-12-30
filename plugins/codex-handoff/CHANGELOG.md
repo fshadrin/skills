@@ -4,7 +4,7 @@ What changed in each version of codex-handoff, newest first. Dates are the day t
 
 ## 1.19.1 (2026-12-30)
 
-- **`cx.sh limits` answers much sooner on a computer with many Codex sessions.** It read every session file of the last 8 days in full. With about 2,550 files on a busy Windows computer that took 136 seconds, and each run waits for the same reading before and after. Now it starts with the files that changed last, reads long ones from their end, and stops at the first file that is older than the newest record found. What it prints is the same.
+- **`cx.sh limits` answers much sooner on a computer with many Codex sessions.** It read every session file of the last 8 days in full. With about 2,550 files on a busy Windows computer that took 136 seconds, and each run waits for the same reading before and after. Now it reads only the end of each file, and in full only the files that were still in use around the time of the newest record found. What it prints is the same.
 - The speed estimate no longer goes missing when Codex saves a new record while `limits` is still reading.
 
 ## 1.19.0 (2026-12-30)

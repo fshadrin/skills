@@ -393,7 +393,7 @@ lim "plan change not counted" "last 30 days: 1,"; is "plan change recorded" grep
 awk -F, 'BEGIN { OFS="," } NR == 2 { $1-=31*86400; $4-=31*86400; $5-=31*86400 } { print }' "$history" > "$T/old"; cp "$T/old" "$history"
 lim "only recent resets" "week: 4%"; absent "old and plan changes silent" "Early resets"
 
-# Long files are read from their end, and the search stops at files that changed before the best record.
+# A long tool output can push the newest record far from the end of its file.
 far="$S/rollout-far.jsonl"; rm -f "$state" "$history"
 record "$((base-900))" 41 "$soon"; touch -d "@$((base-900))" "$F" 2>/dev/null || touch -t "$(date -r $((base-900)) +%Y%m%d%H%M.%S)" "$F"
 { rec "$(today $((base-1200)) '%Y-%m-%dT%H:%M:%SZ')" "$(win 40 "$soon")"; rec "$(today $((base-60)) '%Y-%m-%dT%H:%M:%SZ')" "$(win 45 "$soon")"
@@ -401,6 +401,13 @@ record "$((base-900))" 41 "$soon"; touch -d "@$((base-900))" "$F" 2>/dev/null ||
 lim "a record 9 MB from the end" "week: 45%"
 { perl -e 'print qq({"type":"x","text":"), "y" x 2000000, qq("}\n)'; rec "$(today $((base-30)) '%Y-%m-%dT%H:%M:%SZ')" "$(win 46 "$soon")"; } >> "$far"
 lim "a record at the end" "week: 46%"
+# An older record written after a newer one does not win, however far apart they are.
+{ perl -e 'print qq({"type":"x","text":"), "y" x 2000000, qq("}\n)'; rec "$(today $((base-600)) '%Y-%m-%dT%H:%M:%SZ')" "$(win 41 "$soon")"; } >> "$far"
+lim "an older record at the end" "week: 46%"
+# Windows can show a file as unchanged for hours while Codex still adds to it.
+rec "$(today $((base-10)) '%Y-%m-%dT%H:%M:%SZ')" "$(win 47 "$soon")" >> "$far"
+touch -d "@$((base-80000))" "$far" 2>/dev/null || touch -t "$(date -r $((base-80000)) +%Y%m%d%H%M.%S)" "$far"
+lim "a file whose changed time is late" "week: 47%"
 rm "$far"
 record "$base" 44 "$soon"
 for file in "$promise" "$claude" "$state" "$history" "$log"; do echo broken > "$file"; done
