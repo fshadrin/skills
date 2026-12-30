@@ -39,16 +39,18 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || { isgit=0; root=$(pwd -P); 
 case "$root" in ?:*) root=$(cd "$root" && pwd) ;; esac
 repo=$root
 skip=(-name .git -o -name node_modules)
-if [ "$isgit" = 0 ]; then  # a folder that holds its one repository one level down; with several, none is guessed
+# Collect skips all child repositories. Only a project outside Git can adopt its sole child.
+if [ "$isgit" = 0 ] || [ "${1:-}" = collect ]; then
   k=0
-  for g in "$root"/*/.git; do
-    [ "$g" != "$root/node_modules/.git" ] && [ -e "$g" ] || continue
-    k=$((k + 1)); repo=${g%/.git}
-    # Keep child repositories out of the project search. find -path takes a pattern.
-    child=${repo##*/}; child=${child//\\/\\\\}; child=${child//\[/\\[}; child=${child//\*/\\*}; child=${child//\?/\\?}
+  for dir in "$root"/*/ "$root"/.[!.]*/ "$root"/..?*/; do
+    case "$dir" in "$root/.git/"|"$root/node_modules/") continue ;; esac
+    [ -e "${dir}.git" ] || continue
+    k=$((k + 1)); candidate=${dir%/}
+    # find -path takes a pattern.
+    child=${candidate##*/}; child=${child//\\/\\\\}; child=${child//\[/\\[}; child=${child//\*/\\*}; child=${child//\?/\\?}
     skip+=(-o -path "./$child")
   done
-  [ "$k" = 1 ] && isgit=1 || repo=$root
+  if [ "$isgit" = 0 ] && [ "$k" = 1 ]; then isgit=1; repo=$candidate; fi
 fi
 project=${DAILY_REVIEW_PROJECT:-$(basename "$root")}
 case "$project" in ''|.|..|_shared|*/*|*\\*) die "the project name '$project' cannot be used as a folder name. Set DAILY_REVIEW_PROJECT." ;; esac
@@ -265,7 +267,7 @@ collect)
       hit=$(find . -maxdepth 3 \( "${skip[@]}" \) -prune -o \( "${names[@]:1}" \) -print | head -1)
       [ -z "$hit" ] || { echo "$prefix${hit#./}"; return 0; }
       [ "$1" = tests ] || return 1
-      hit=$(find . \( "${skip[@]}" \) -prune -o -type f \( -name '*.test.*' -o -name '*.spec.*' \
+      hit=$(find . \( "${skip[@]}" \) -prune -o -type f ! -name '.env.*' \( -name '*.test.*' -o -name '*.spec.*' \
         -o -name '*_test.go' -o -name 'test_*.py' -o -name '*_test.py' \) -print | head -1)
       [ -n "$hit" ] || return 1
       echo "$prefix${hit#./}"

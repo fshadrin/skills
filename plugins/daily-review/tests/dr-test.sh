@@ -241,9 +241,27 @@ for child in "first [copy]" test; do
 done
 out=$(bash "$DR" collect); n=$((n + 1)); ! grep -q "^Commits:" <<< "$out" || { echo "FAIL: a repository was guessed among two"; fail=1; }
 practice "several repositories" none "no tests folder found" "none found"
+git init -q . && git config core.autocrlf false || exit 1
+out=$(bash "$DR" collect)
+practice "several repositories inside a Git project" none "no tests folder found" "none found"
+
+mkdir -p "$T/hidden"; cd "$T/hidden"; bash "$DR" init > /dev/null
+git init -q .backend && git -C .backend config core.autocrlf false || exit 1
+mkdir -p .backend/.github/workflows
+out=$(bash "$DR" collect)
+is "one hidden repository" "$(grep '^- Automatic checks:' <<< "$out")" "- Automatic checks: .backend/.github/workflows"
+git init -q frontend && git -C frontend config core.autocrlf false || exit 1
+touch .backend/x.test.ts frontend/CHANGELOG.md
+out=$(bash "$DR" collect)
+is "hidden and visible repositories are both counted" "$(grep '^Repository:' <<< "$out")" ""
+practice "hidden and visible repositories" none "no tests folder found" "none found"
 
 mkdir -p "$T/beside"; cd "$T/beside"; bash "$DR" init > /dev/null; out=$(bash "$DR" collect)
 practice "empty folder" none "no tests folder found" "none found"
+touch .env.test.local .env.test.example
+out=$(bash "$DR" collect)
+practice "environment files" none "no tests folder found" "none found"
+rm .env.test.local .env.test.example
 mkdir -p node_modules/tests node_modules/.git src/lib/.git
 touch node_modules/CHANGELOG.md node_modules/.gitlab-ci.yml node_modules/x.test.ts src/lib/.git/test_x.py
 out=$(bash "$DR" collect)
