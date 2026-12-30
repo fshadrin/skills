@@ -3,7 +3,7 @@
 # Run: bash tests/cx-test.sh [unix|cmd] [perl]   (cmd: a Windows codex.cmd; perl: pretend there is no timeout command)
 set -- "$(cd "$(dirname "$0")/.." && pwd)/skills/codex-handoff/cx.sh" "${1:-unix}" "${2:-}"
 # Nothing of the user's own setup may leak in: with their codex-handoff folder set, the resume tests would clear a real stop.
-unset CX_TEST_WRITE CX_TEST_DELETE
+unset CX_TEST_WRITE CX_TEST_DELETE CX_TEST_PAUSE
 unset CODEX_HOME CODEX_HANDOFF_HOME CODEX_HANDOFF_WORKTREES CX_EFFORT CX_MODEL CX_ROUNDS CX_EXTRA_ROUND CX_LOW_OK CX_BUDGET CX_LEAD CX_CLAUDE
 B() { printf 'brief\nAnswer each: none\n'; }  # a brief whose report has no fixed form
 
@@ -17,8 +17,8 @@ if [ "$2" = unix ] && ! (pwd -W) >/dev/null 2>&1; then
 else
   groups="$groups restart"
 fi
-# The elapsed-time check should not compete with other groups.
-if [ "$2" = unix ]; then serial="$serial deadline"; fi
+# The paused sign-in and elapsed-time checks should not compete with other groups.
+if [ "$2" = unix ]; then serial="$serial regressions deadline"; fi
 root=$(mktemp -d) || exit 1
 gitdir=$(dirname "$(command -v git)") || exit 1
 
@@ -32,6 +32,10 @@ export PATH="$T/bin:$gitdir:/usr/bin:/bin:/c/Windows/System32"; export A="$T/arg
 if [ "$2" = unix ]; then cat > "$T/bin/codex" <<'F'
 #!/bin/sh
 echo "$* key=$CODEX_API_KEY" >> "$A"
+if [ "$1" = login ] && [ -n "$CX_TEST_PAUSE" ]; then
+  touch "$CX_TEST_PAUSE.ready"
+  while [ ! -e "$CX_TEST_PAUSE.go" ]; do sleep 0.1; done
+fi
 [ "$1 $2" = "login status" ] && { echo "$LOGIN" >&2; [ "$LOGIN" != "Not logged in" ]; exit; }
 [ "$1" = --version ] && exit
 [ "$SID" = hang ] && { trap '' TERM; sleep 20; sleep 20; }
@@ -87,6 +91,85 @@ is() { n=$((n+1)); local d=$1; shift; "$@" >/dev/null 2>&1 || { echo "FAIL: $d";
 # Only the first test exercises a missing model.
 if [ "$4" != access ]; then export CX_CLAUDE=n/a SID=builder; fi
 case $4 in
+regressions)
+# Wait until the first copy has checked the stop and the run name, then let another copy finish.
+pause_read() {
+  CX_TEST_PAUSE="$T/$1" bash "$CX" read "$R" "$1" "$W" > "$T/$1.out" 2>&1 & paused=$!
+  local i=0
+  while [ ! -e "$T/$1.ready" ]; do
+    i=$((i+1)); [ "$i" -lt 200 ] && kill -0 "$paused" 2>/dev/null || { echo "FAIL: $1 never reached login"; fail=1; break; }
+    sleep 0.1
+  done
+}
+pause_read a
+LIMITHIT="You've hit your usage limit." x 3 "another run stops Codex" "CODEX IS STOPPED" bash "$CX" read "$R" b "$W"
+touch "$T/a.go"; wait "$paused"; first=$?; n=$((n+1))
+[ "$first" = 3 ] && grep -q 'CODEX IS STOPPED' "$T/a.out" && [ "$(grep -c '^exec ' "$A")" = 1 ] ||
+  { echo "FAIL: launch after stop, exit $first: $(cat "$T/a.out")"; fail=1; }
+rm -f "$H/codex-stopped.md"
+
+: > "$A"; pause_read c
+out=$(bash "$CX" read "$R" c "$W" 2>&1); second=$?
+touch "$T/c.go"; wait "$paused"; first=$?; n=$((n+1))
+{ [ "$first,$second" = 2,0 ] || [ "$first,$second" = 0,2 ]; } &&
+  grep -q 'already used' <<< "$out $(cat "$T/c.out")" && [ "$(grep -c '^exec ' "$A")" = 1 ] ||
+  { echo "FAIL: simultaneous run name, exits $first,$second, launches $(grep -c '^exec ' "$A")"; fail=1; }
+
+# Fail each half of the comparison in turn, after a fix really changed a file.
+t ok "build for the comparison" bash "$CX" build "$R" d "$W"
+export REAL_GIT="$(command -v git)"
+cat > "$T/bin/git" <<'G'
+#!/bin/sh
+case "$1 $CX_TEST_DIFF $*" in
+  "diff names "*--name-only*) exit 1 ;;
+  "diff patch "*--no-textconv*) echo incomplete; exit 1 ;;
+esac
+exec "$REAL_GIT" "$@"
+G
+chmod +x "$T/bin/git"
+for part in names patch; do
+  echo 'Answer each: 1' > "$R/$part-brief.md"
+  out=$(CX_TEST_DIFF=$part WRITES=changed ANSWER=$'ANSWERS\n1 | fixed | changed | seen' bash "$CX" fix "$R" "$part" "$W" builder 2>&1); got=$?; n=$((n+1))
+  [ "$got" = 0 ] && grep -q 'could not be recorded' <<< "$out" && grep -q '1 of 1 points fixed' <<< "$out" &&
+    ! grep -Eq 'changed no file|every file this round|CHANGED, BUT' <<< "$out" ||
+    { echo "FAIL: failed Git comparison ($part) -> $got $out"; fail=1; }
+  if [ "$part" = names ]; then
+    is "a failed file list keeps the valid patch" grep -q '^+builder ' "$R/names-changes.diff"
+    is "the patch is still reported" grep -q 'names-changes.diff' <<< "$out"
+    is "the failed file list is discarded" test ! -e "$R/names-changes.txt"
+  else
+    is "a partial patch is discarded" test ! -e "$R/patch-changes.diff"
+  fi
+done
+rm "$T/bin/git"; hash -r
+
+mkdir -p "$S"
+for order in first last; do
+  { [ "$order" = first ] && rec 2026-12-18T23:10:00Z "$(win 100 $soon)"
+    rec 2026-12-18T23:10:00.000Z "$(win 20 $soon)"
+    [ "$order" = last ] && rec 2026-12-18T23:10:00Z "$(win 100 $soon)"
+  } > "$F"
+  lim "equal times with different precision, limit $order" "week: 100% used"
+  rm -f "$H/codex-stopped.md"
+done
+rm "$F"
+
+comma="$H/runs/app,west"; space="$H/runs/app west"
+mkdir "$comma" "$space"; B > "$comma/review-1-brief.md"; B > "$space/review-1-brief.md"
+CLAUDE_CODE_SESSION_ID= t ok "start the comma task" bash "$CX" piece start "$comma"
+tok 2099-01-01T00:00:00Z 321 > "$S/rollout-builder.jsonl"
+t ok "read in a task with a comma" bash "$CX" read "$comma" review-1 "$W"
+tok 2099-01-01T00:00:00Z 987 > "$S/rollout-builder.jsonl"
+CX_EFFORT=high t ok "same review name in a task with a space" bash "$CX" read "$space" review-1 "$W"
+t ok "record its findings" bash "$CX" findings "$comma" review-1 2 1
+t ok "the other task has its own findings" bash "$CX" findings "$space" review-1 3 2
+t no "duplicate findings with a comma" "already recorded" bash "$CX" findings "$comma" review-1 2 1
+n=$((n+1)); [ "$(cut -d, -f2- "$H/review-results.csv" | tail -n +2)" = "app%2Cwest,review-1,xhigh,321,2,1
+app west,review-1,high,987,3,2" ] ||
+  { echo "FAIL: review accounting with a comma: $(cat "$H/review-results.csv")"; fail=1; }
+CLAUDE_CODE_SESSION_ID= t ok "finish the comma task" bash "$CX" piece done "$comma" claude codex 2 1 0 yes
+is "only the comma task's run and tokens" test "$(tail -1 "$H/pieces.csv" | cut -d, -f2,14,17)" = "app%2Cwest,1,321"
+;;
 access)
 # A run with no Claude model named is refused before Codex starts; every other test names one.
 t no "a run with no Claude model named" "CX_CLAUDE is not set" bash "$CX" read "$R" a "$W"; n=$((n+1)); [ ! -e "$A" ] || ! grep -q exec "$A" || { echo "FAIL: Codex was started without CX_CLAUDE"; fail=1; }
