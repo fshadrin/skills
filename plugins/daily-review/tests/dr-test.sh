@@ -44,6 +44,11 @@ case "$1 $2" in
       echo "$3"
     }
     case "$5 $6" in "--json "*databaseId*) ids=yes ;; *) ids=no ;; esac
+    if [ "$DR_TEST_MULTILINE" = yes ]; then
+      row 08 31926489012 "failure Build
+and test on main"
+      exit 0
+    fi
     row 09 90 "success Build on main"
     [ "$DR_TEST_GREEN" != yes ] || exit 0
     row 08 81 "failure Build and test on fix/one"
@@ -55,7 +60,7 @@ case "$1 $2" in
   "run view")
     echo "$*" >> "$HOME/views"
     case "$3" in
-      81) echo '{"jobs":[{"name":"Linux tests","conclusion":"failure","steps":[{"name":"Setup","conclusion":"success"},{"name":"Run checks","conclusion":"failure"}]}]}' ;;
+      81|31926489012) echo '{"jobs":[{"name":"Linux tests","conclusion":"failure","steps":[{"name":"Setup","conclusion":"success"},{"name":"Run checks","conclusion":"failure"}]}]}' ;;
       72) exit 1 ;;
       45) exit 124 ;; # timeout
       54) echo '{"jobs":[{"name":"Lint","conclusion":"failure","steps":[{"name":"Style","conclusion":"failure"},{"name":"Types","conclusion":"failure"}]},{"name":"Windows","conclusion":"failure","steps":[]},{"name":"Docs","conclusion":"success"}]}' ;;
@@ -88,6 +93,11 @@ is "only five views, jobs only, newest first" "$(cat "$HOME/views")" "$(printf '
 out=$(DR_TEST_GREEN=yes bash "$DR" collect)
 is "no failures" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 1, failed: 0."
 is "no view when nothing failed" "$(cat "$HOME/views")" ""
+out=$(DR_TEST_MULTILINE=yes bash "$DR" collect)
+is "a multiline workflow keeps its full name and branch" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 1, failed: 1.
+- 1 failure Build and test on main
+- Build and test on main (run 31926489012)
+  - Linux tests failed: Run checks"
 printf '#!/bin/sh\nexit 1\n' > "$T/bin/gh"
 
 # Claude Code's own session records: two sessions of this project, one of another, one line that is not JSON.

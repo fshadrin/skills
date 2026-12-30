@@ -252,6 +252,10 @@ collect)
           else
             echo "Merged pull requests:"; printf '%s\n' "${prs:-- none}"
             rows=$(cd "$repo" && GH_PROMPT_DISABLED=1 gh run list --limit 60 --json conclusion,workflowName,headBranch,createdAt,databaseId --jq ".[] | select(.createdAt >= \"$iso\") | \"\(.createdAt)\t\(.databaseId)\t\(.conclusion) \(.workflowName) on \(.headBranch)\"" 2>/dev/null) || rows=
+            # A workflow name can span lines. Only a new run starts with the timestamp and ID columns.
+            rows=$(awk -F '\t' '
+              NR > 1 { printf "%s", (NF >= 3 && $1 ~ /^[0-9-]+T/ && $2 ~ /^[0-9]+$/) ? "\n" : " " }
+              { sub(/\r$/, ""); printf "%s", $0 }' <<< "$rows")
             runs=$(cut -f3- <<< "$rows")
             total=$(grep -c . <<< "$runs"); failed=$(grep -c '^failure ' <<< "$runs")
             echo "CI runs: $total, failed: $failed."; ciruns=$total; cifailed=$failed
