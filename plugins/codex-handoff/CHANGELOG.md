@@ -2,6 +2,12 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.19.0 (2026-12-30)
+
+- **Plan the week across both subscriptions.** Save Claude's weekly reading with `cx.sh claude-week`. When both plans are running short, steps 1 and 2 leave urgent work with Codex and let the rest wait. The effect on usage hasn't been measured yet.
+- **A promised reset can give Codex more room.** `cx.sh announced` saves the provider's deadline and link. Near that deadline steps 1 and 2 can wait until 85% is used. The 85% question and the stop stay in place.
+- `cx.sh limits` estimates when Codex will reach its next spending levels and counts early resets seen on this computer. Plan on the normal reset even when an early one has been promised.
+
 ## 1.18.0 (2026-12-30)
 
 - **The skill's text is a third shorter.** `SKILL.md` went from 58 KB to 39 KB, so every chat that uses the skill reads less. The rules are the same. Two parts that only some tasks need moved to files of their own: Planner mode (`references/planner.md`) and repair rounds (`references/repairs.md`).

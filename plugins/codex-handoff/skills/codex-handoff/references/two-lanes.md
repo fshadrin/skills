@@ -67,7 +67,9 @@ Read `cx.sh limits` before every new piece for Codex:
 - **Step 2 and up:** as in step 1 of the skill. The work goes on in Claude's lane.
 - **Step unknown:** ask before opening the lane for a long run.
 
-With `tighter: claude` this mode is the wrong choice: recommend Codex-first. Claude's own usage isn't visible to the script. When the app shows it is low, close Claude's lane first and keep Claude for briefs, checks and joining.
+If step 1 or 2 says Claude's week is short too, leave running work alone and keep necessary work with Codex. Let other work wait without moving building or planning to Claude.
+
+With `tighter: claude` this mode is the wrong choice: recommend Codex-first. When the app shows it is low, close Claude's lane first and keep Claude for briefs, checks and joining.
 
 ## 4. Fresh, short sessions
 

@@ -21,7 +21,7 @@ Part of the codex-handoff skill. `SKILL.md` in the folder above says when to rea
 
   `codex_out` is optional and says what happens to ordinary work when Codex's limit is reached. With `ask`, or without the line, everything waits for the user. With `carry-on`, ordinary work that is not in Max quality goes on with Claude alone and is marked "Not reviewed by Codex"; Big, risky and creative work, and any task in Max quality, still waits. The line counts only when it is there exactly once. Save `carry-on` only when the user chose it in their own words.
 
-  `codex_run_to` is optional: the percentage of its week up to which Codex may run ahead of pace. Below it, steps 1 and 2 don't apply; from it on they do again, and steps 3 and 4 never change. It fits when Claude's week runs out faster than Codex's. Offer about 70, so that enough is left to review risky work, and say that Codex can then be used up before its week ends: never count on an early reset. Taking the line out brings the pace rule back at once.
+  `codex_run_to` is optional. It sets the percentage of its week up to which Codex may run ahead of pace. Below it, steps 1 and 2 don't apply. It fits when Claude's week runs out faster than Codex's. Offer about 70, so that enough is left to review risky work, and say that Codex can then be used up before its week ends. Removing the line restores normal pace unless a provider promise saved with `cx.sh announced` is in effect. That allows running ahead through 84%. Steps 3 and 4 never change. Never count on an early reset.
 
   `clear_jobs` is optional and used only in Two lanes: who builds a clear job. Without the line it is Claude. `codex` moves these jobs to Codex to spare Claude's usage; `references/two-lanes.md` says how.
 

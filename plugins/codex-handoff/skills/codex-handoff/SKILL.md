@@ -27,6 +27,8 @@ Ask one short question before any run if project, target or a key fact is missin
 
 Do each planning, challenge and review step once, meeting the strictest overlapping rules.
 
+Choose models by their roles, the project's rules and which plan has room. The records so far don't show that one model is better for any kind of task, so never claim it.
+
 **Resolve roles once before any run. Earlier rules win:**
 
 1. Project restrictions cover all roles, tests, fixes and fallbacks. If extra writers are barred, get independent Codex test cases via `read` where allowed, have the authorised builder add them and Claude try the result itself.
@@ -133,6 +135,11 @@ Either plan can run out mid-task, sooner if small or using Max quality. Never sk
 
 **Codex:** run `bash "${CLAUDE_SKILL_DIR}/cx.sh" limits` before first Codex run per task. Script rechecks before each and prints step afterwards. Follow latest. Scans 8 days of local session files. Keeps only newest usage numbers, never keeps or shows conversation. Unreadable newer file (compressed needs `zstd`): warning and unknown. Usage covers whole account across projects. Shows reported windows (week, sometimes 5 hours), elapsed time, resets, extra credits and step. If credits on, warn once Codex can spend them beyond allowance.
 
+**Before choosing who builds**, if the app or a usage tool shows Claude's week, save it with `cx.sh claude-week <percent-used> "YYYY-MM-DD HH:MM"` (UTC reset). Check its age and time gone in `limits`. It counts for 24 hours or until reset, whichever comes first.
+
+**Early resets:** use `cx.sh announced "YYYY-MM-DD HH:MM" <https-link>` only for a promise in the provider's own post or given by the user (latest promised time, UTC). Never use a guess, rumour or pattern in past resets. A banked reset is the user's alone. Never use it for them.
+From 48 hours before to 12 hours after that time, steps 1–2 can wait through 84% used until a new week is seen. Steps 3–4 stay. `limits` uses recent pace to estimate when Codex may reach 70% (or `codex_run_to`) and 85%. Early resets seen here in 30 days give no date. Plan on the normal reset.
+
 - **0, on pace:** chosen roles. `codex_run_to` in `plans.md` permits running ahead until that weekly percentage. Steps 1–2 start only there as script indicates.
 - **1, ≥10 points ahead of clock:** judge pace only for windows ≥1 day (5-hour counts from step 3). Outside Max quality Claude builds and fixes instead of Codex, even in Lead. Codex gives one review. In Planner Claude takes planning instead and Codex reviews per Planner step 4. Max quality unchanged. Tell user in one line.
 - **2, ≥20 points ahead:** Codex only for Max quality (Big, risky, creative and user-selected). Claude plans, builds and fixes everything else even in Lead or after Codex built. Fresh Claude takes remaining Codex reviews, tests and research. Tell user.
@@ -140,7 +147,8 @@ Either plan can run out mid-task, sooner if small or using Max quality. Never sk
 - **4, limit reached:** full 100% (99.1% displays 99%, step 3), limit or spend cap reached. Script stops Codex (step 5, "Limit reached"). After user OK and `resume` follow script allowing runs despite old record. `codex_out: carry-on` in `plans.md` continues ordinary non-Max work immediately with Claude alone.
 - **Unknown:** no recent record or reset time passed. Old number no longer counts. Never infer a reset from elapsed time. Report unknown, ask before Big task or long run. Short ordinary run may proceed and supplies next reading.
 
-Steps 1–2 keep project and Max quality gates. Move only roles unnamed today where project and session model allow. If Claude tighter in `plans.md` ask instead as script says. Script can't see Claude usage. Also ask before shifting work to Claude if Claude is low.
+Steps 1–2 keep project and Max quality gates. **If Claude's week is short too** (≥10 points ahead or ≥85% used), don't move building or planning to Claude, whatever `tighter` says. Codex keeps work needed now, the rest waits. Leave running work alone.
+Otherwise move only roles unnamed today where project and session model allow. Ask first if Claude is tighter in `plans.md` or low.
 
 **Claude:** check app usage if visible (5-hour and week). Over ~85%, report low window and reset time and wait for user before more heavy Claude work. For ordinary work recommend Auto with Codex-first if allowed and Codex at 0.
 

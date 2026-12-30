@@ -4,6 +4,8 @@
 # Usage: cx.sh check
 #        cx.sh plans    (the subscriptions and modes the user saved in plans.md; needs neither Git nor Codex)
 #        cx.sh limits   (how much of the ChatGPT plan Codex has used, and how careful to be with it)
+#        cx.sh announced ["YYYY-MM-DD HH:MM" <https link>|none]   (latest promised reset, UTC; no arguments shows it)
+#        cx.sh claude-week [<percent used> "YYYY-MM-DD HH:MM"|none]   (Claude's week and reset, UTC; no arguments shows it)
 #        cx.sh resume   (lets Codex run again after a reached limit; only after the user's OK)
 #        cx.sh account [main|backup|auto]   (which ChatGPT account runs use, where plans.md names a second one; changing it is only for after the user's OK)
 #        cx.sh findings <run-folder> <review run's name> <findings made> <findings confirmed>   (what a review was worth, kept in review-results.csv)
@@ -48,7 +50,7 @@ under() { case "$(norm <<< "$1")" in "$(norm <<< "$2")"/*) return 0 ;; esac; ret
 # Apps started from the desktop often miss these folders, where the Codex installers put it.
 PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/AppData/Local/Programs/OpenAI/Codex/bin:$HOME/AppData/Roaming/npm"
 # A new Mac has a git command that only offers to install the real one, so run it.
-case "${1:-}" in plans|limits|resume|restart-check|findings|piece|account|panel|set) ;; *)
+case "${1:-}" in plans|limits|announced|claude-week|resume|restart-check|findings|piece|account|panel|set) ;; *)
   git --version >/dev/null 2>&1 || die "Git is not installed, or its installation is not finished"
   codex=$(command -v codex.exe || command -v codex.cmd || command -v codex) || die "Codex is not installed" ;;
 esac
@@ -378,16 +380,171 @@ run_to() {
   [ -f "$home/plans.md" ] && [ "$(tr -d '\r' < "$home/plans.md" | grep -ciE '^[[:space:]]*codex_run_to[[:space:]]*:')" = 1 ] || return 0
   plan codex_run_to | grep -xE '[1-9]|[1-7][0-9]|8[0-4]'
 }
+# Check the same fields on the way in and out. A bad replacement leaves the previous note alone.
+announcement="$home/reset-announced.txt"; claude_week="$home/claude-week.txt"; action=${1:-}; notes_at=; warned_notes=
+week_note() { perl -MTime::Local -e '
+  my ($file, $now, $days, @args) = @ARGV;
+  my ($date, $value, $saved) = (@args, $now);
+  if (!@args) {
+    -f $file && open(my $in, "<", $file) or exit 1;
+    binmode $in; my $line = <$in>; exit 1 unless defined $line && eof $in;
+    ($date, $value, $saved) = $line =~ /\A([^\t]+)\t([^\t]+)\t([1-9][0-9]{0,10})\r?\n\z/;
+    exit 1 unless defined $saved && $saved <= $now;
+  }
+  exit 1 unless $date =~ /\A([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2})\z/ && $1 >= 1970;
+  my $due = eval { timegm(0, $5, $4, $3, $2-1, $1) };
+  exit 1 unless defined $due && $due > $saved && $due <= $saved + $days * 86400;
+  if ($days == 7) {
+    my $link = $value;
+    exit 1 unless utf8::decode($link) && $link =~ m{\Ahttps://[^\s[:cntrl:]]+\z};
+  }
+  else { exit 1 unless $value =~ /\A(?:0|[1-9][0-9]?|100)\z/; }
+  if (@args) {
+    my $tmp = "$file.$$";
+    open(my $out, ">", $tmp) or exit 2;
+    binmode $out;
+    print $out "$date\t$value\t$saved\n" and close $out and rename $tmp, $file or do { unlink $tmp; exit 2 };
+  }
+  print "$due $saved $value\n";
+' "$@" 2>/dev/null; }
+case "$action" in
+  announced|claude-week)
+    if [ "$action" = announced ]; then file=$announcement; days=7; args='"YYYY-MM-DD HH:MM" <https link>'
+    else file=$claude_week; days=8; args='<percent used, 0-100> "YYYY-MM-DD HH:MM"'; fi
+    if [ $# = 2 ] && [ "$2" = none ]; then
+      rm -f "$file" || die "cannot remove $file"
+      echo "cx: no $action saved"; exit 0
+    elif [ $# = 1 ]; then
+      [ -e "$file" ] || { echo "cx: no $action saved"; exit 0; }
+      note=$(week_note "$file" "$now" "$days") || die "cannot read $file"
+    elif [ $# = 3 ]; then
+      if [ "$action" = announced ]; then date_arg=$2; value=$3; else date_arg=$3; value=$2; fi
+      note=$(week_note "$file" "$now" "$days" "$date_arg" "$value") || {
+        [ $? = 1 ] || die "cannot write $file"
+        die "expected $args with a real UTC time in the next $days days"
+      }
+    else die "usage: cx.sh $action [$args|none]"; fi
+    read -r due saved value <<< "$note"
+    if [ "$action" = announced ]; then echo "cx: reset promised by $(when "$due"), $value (saved $(when "$saved"))"
+    else echo "cx: Claude's week: $value% used, resets $(when "$due") (saved $(when "$saved"))"; fi
+    exit 0 ;;
+esac
+# The same run may check both accounts and read them again after Codex finishes.
+bad_note() {
+  case "$action" in
+    limits) notes="$notes  $1$nl" ;;
+    read|build|fix) case "$warned_notes" in *"$1"*) ;; *) echo "cx: $1" >&2; warned_notes="$warned_notes$1" ;; esac ;;
+  esac
+}
+week_notes() {
+  local note age elapsed
+  promised=; short=; notes=
+  if [ -e "$announcement" ]; then
+    if note=$(week_note "$announcement" "$now" 7); then read -r promised saved_at link <<< "$note"
+    else bad_note "Cannot read reset-announced.txt. Ignoring the announcement."; fi
+  fi
+  if [ -e "$claude_week" ]; then
+    if note=$(week_note "$claude_week" "$now" 8); then
+      read -r claude_due saved_claude percent <<< "$note"
+      age=$((now - saved_claude)); elapsed=$(( (604800 - claude_due + now) * 100 / 604800 ))
+      [ "$elapsed" -ge 0 ] || elapsed=0; [ "$elapsed" -le 100 ] || elapsed=100
+      notes="$notes  Claude's week: $percent% used, $elapsed% of the time gone, resets $(when "$claude_due"), reading $((age / 3600))h $((age / 60 % 60))m old"
+      if [ "$age" -ge 86400 ] || [ "$now" -ge "$claude_due" ]; then notes="$notes, too old to use"
+      elif [ "$percent" -ge 85 ] || [ $((percent - elapsed)) -ge 10 ]; then short=$percent; fi
+      notes="$notes$nl"
+    else bad_note "Cannot read claude-week.txt. Ignoring the Claude reading."; fi
+  fi
+}
+# Keep the record time, including fractions of a second, so a late reader cannot turn the clock back.
+remember_week() { perl -e '
+  my ($home, $account, $now, $record, $at, $due, $used) = @ARGV;
+  my ($plan) = $record =~ /"plan_type":"([A-Za-z0-9_.-]+)"/; $plan //= "unknown";
+  $at .= $1 if $record =~ /^[^ ]*?(\.[0-9]+)Z? /;
+  exit unless $at >= $due-604800 && $at < time()+1 && $used <= 100;
+  my $file = "$home/week-$account.txt";
+  exit if -e $file && !-f $file;
+  open(my $state, "+>>", $file) or exit;
+  flock($state, 2) && seek($state, 0, 0) or exit;
+  my $line = <$state> // "";
+  if (eof $state && $line =~ /\A([0-9]{10}(?:\.[0-9]+)?) ([0-9]{10}) ([0-9]{1,3}(?:\.[0-9]+)?) ([A-Za-z0-9_.-]+)\r?\n\z/) {
+    my ($last, $was, $before, $old) = ($1, $2, $3, $4);
+    if ($last >= $was-604800 && $last < $was && $last < time()+1 && $before <= 100) {
+      exit if $at <= $last;
+      if ($due > $was+3600 && $due-604800 < $was && $used < $before) {
+        my $kind = $plan eq $old ? "early" : "plan-changed";
+        my $csv = "$home/resets.csv";
+        exit if -e $csv && !-f $csv;
+        open(my $log, ">>", $csv) or exit;
+        flock($log, 2) or exit;
+        print $log "seen,account,used_before,was_due,now_due,plan,kind\n" unless -s $log;
+        print $log "$now,$account,$before,$was,$due,$plan,$kind\n" and close $log or exit;
+      }
+    }
+  }
+  truncate($state, 0) or exit;
+  print $state "$at $due $used $plan\n";
+' "$home" "$acct" "$now" "$@" 2>/dev/null; }
+early_resets() {
+  local count last
+  [ -f "$home/resets.csv" ] || return 0
+  read -r count last < <(LC_ALL=C awk -F, -v now="$now" '
+    { sub(/\r$/, "") }
+    NR == 1 { if ($0 != "seen,account,used_before,was_due,now_due,plan,kind") exit; next }
+    NF == 7 && $1 ~ /^[0-9]+$/ && $2 ~ /^(main|backup)$/ && $3 ~ /^[0-9]+([.][0-9]+)?$/ && $3+0 <= 100 &&
+      $4 ~ /^[0-9]+$/ && $5 ~ /^[0-9]+$/ && $6 ~ /^[A-Za-z0-9_.-]+$/ && $7 == "early" &&
+      $1 <= now && $1 >= now-30*86400 && $5 > $4+3600 && $5-604800 < $4 && $5-604800 <= $1 && $5 > $1 {
+        n++; if ($1 > last) last=$1 }
+    END { if (n) print n, last }' "$home/resets.csv" 2>/dev/null) || return 0
+  echo "  Early resets seen on this computer in the last 30 days: $count, last $(when "$last"). A chance, not a date: plan on the normal reset."
+}
+# Use the record time, not the time limits was asked. A young week has a known starting point.
+estimate() { perl -MTime::Local -e '
+  my ($file, $account, $now, $at, $due, $used, $target) = @ARGV;
+  my $start = $due - 604800;
+  exit unless $at >= $start && $at <= $now && $at >= $now-86400 && $used < 85;
+  my %samples;
+  $samples{$start} = 0 if $start > $now-86400;
+  if (-f $file && open(my $log, "<", $file)) {
+    while (<$log>) {
+      s/\r?\n\z//; my @f = split /,/;
+      next unless @f >= 21 && $f[20] eq $account && $f[11] =~ /\A([0-9]{1,3})%\z/ && $1 <= 100;
+      my $points = $1;
+      next unless $f[0] =~ /\A([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})Z\z/ && $1 >= 1970;
+      my $time = eval { timegm(0, $5, $4, $3, $2-1, $1) };
+      next unless defined $time && $time > $start && $time >= $now-86400 && $time < $at;
+      $samples{$time} = $points;
+    }
+  }
+  # A drop can mean a reset. Use only the uninterrupted stretch ending at the latest reading.
+  my ($from, $base) = ($at, $used);
+  for my $t (sort { $b <=> $a } keys %samples) {
+    last if $samples{$t} > $base;
+    ($from, $base) = ($t, $samples{$t});
+  }
+  exit if $at-$from < 10800 || $used-$base < 3;
+  my $speed = ($used-$base)*3600/($at-$from);
+  my @levels;
+  for my $level ($target, 85) {
+    next if $used >= $level;
+    my $then = $at + ($level-$used)*3600/$speed;
+    my @d = gmtime $then;
+    my $date = sprintf "%04d-%02d-%02d %02d:%02d UTC", $d[5]+1900, $d[4]+1, @d[3,2,1];
+    push @levels, "$level% at $date (" . ($then < $due ? "before" : "at or after") . " the normal reset)";
+  }
+  printf "  Estimate from past use: %.2f points per hour, %s.\n", $speed, join(", ", @levels);
+' "$home/runs-log.csv" "$acct" "$now" "$@" 2>/dev/null; }
 # assess <reading>: sets step (0 to 4, or unknown) and report (the lines to show). Each window is judged on its own.
 assess() {
   step=0; report=; live=0; stale=0; lifted=; upto=$(run_to); tighter=$(plan tighter | tr 'A-Z' 'a-z')
+  if [ "$notes_at" != "$now" ]; then week_notes; notes_at=$now; fi
+  week_due=; week_used=; promise_status=
   [ "$parser" = yes ] || { step=unknown; report="  Codex's usage can't be read: perl with its JSON::PP module is not installed$nl"; return 0; }
   [ -n "$1" ] || { step=unknown; report="  No usage record from the last 8 days in $sessions$nl"; return 0; }
   case "$1" in unread*) step=unknown; report="  Codex's session files could not all be read (a compressed file needs the zstd program), and no usage record was found in the rest$nl"; return 0 ;; esac
   while IFS= read -r w; do
     u=$(field used_percent "$w"); m=$(field window_minutes "$w"); r=$(field resets_at "$w")
     [ -n "$u" ] || continue
-    full=${u%%.*}; u=$(ceil "$u"); m=${m%%.*}; m=${m:-0}; r=${r%%.*}
+    raw_used=$u; full=${u%%.*}; u=$(ceil "$u"); m=${m%%.*}; m=${m:-0}; r=${r%%.*}
     case "$m" in 300) label="5 hours" ;; 10080) label=week ;; 0) label="a window of unknown length" ;; *) label="$m minutes" ;; esac
     if [ -z "$r" ] || [ "$m" -le 0 ]; then  # no pace without both, but the amount used still counts
       [ -z "$r" ] || [ "$r" -gt "$now" ] || { stale=$((stale + 1)); report="$report  $label: unknown. The last record ($u% used) is older than its reset time. Don't assume the window has reset: ask the user$nl"; continue; }
@@ -400,10 +557,20 @@ assess() {
     fi
     live=$((live + 1)); gone=$(( (m * 60 - (r - now)) * 100 / (m * 60) )); [ "$gone" -ge 0 ] || gone=0
     report="$report  $label: $u% used, $gone% of the time gone, resets $(when "$r")$nl"
+    if [ "$m" = 10080 ]; then
+      week_due=$r; week_used=$raw_used
+      if [ -n "$promised" ]; then
+        if [ $((r - m * 60)) -ge "$saved_at" ]; then promise_status="The announced reset has already happened. The record shows a new week."
+        elif [ "$now" -ge $((promised + 43200)) ]; then promise_status="The announced reset was not seen. The normal reset counts."
+        elif [ "$now" -lt $((promised - 172800)) ]; then promise_status="Reset promised by $(when "$promised"), more than 48 hours away. The normal reset counts."
+        else promise_status=active; fi
+      fi
+    fi
     s=0
     if [ "$m" -ge 1440 ]; then  # pace only means something for a window of a day or more
       [ $((u - gone)) -lt 10 ] || s=1; [ $((u - gone)) -lt 20 ] || s=2
-      if [ "$s" -gt 0 ] && [ -n "$upto" ] && [ "$u" -lt "$upto" ]; then s=0; lifted=$upto; fi
+      if [ "$s" -gt 0 ] && [ "$m" = 10080 ] && [ "$promise_status" = active ] && [ "$u" -le 84 ]; then s=0; lifted=announced
+      elif [ "$s" -gt 0 ] && [ -n "$upto" ] && [ "$u" -lt "$upto" ]; then s=0; lifted=$upto; fi
     fi
     [ "$u" -lt 85 ] || s=3; [ "$full" -lt 100 ] || s=4  # only a full 100 is the limit, and only that is shown as 100
     [ "$s" -le "$step" ] || step=$s
@@ -422,13 +589,21 @@ assess() {
     report="$report  Extra credits are on: Codex can keep running past the plan's allowance and spend them. Tell the user$nl"
   fi
   at=$(epoch "${1%% *}")
+  case "$action" in limits|read|build|fix)
+    if [ -n "$week_due" ] && [ -n "$at" ]; then remember_week "$1" "$at" "$week_due" "$week_used"; fi ;;
+  esac
   if [ -n "$at" ] && [ $((now - at)) -gt 10800 ]; then report="$report  This record is $(( (now - at) / 3600 )) hours old. Codex use since then isn't counted$nl"; fi
 }
 advice() {
+  case "$1" in 1|2) if [ -n "$short" ]; then
+    echo "step $1: Claude's week is short too ($short% used). Don't move building or planning to Claude. Codex keeps work needed now. Let other work wait. Leave running work alone."
+    return
+  fi ;; esac
   case "$1" in 1|2|3) if spare; then echo "step $1 on the $acct account, but the $(other "$acct") account has room and takes over: use the roles that were chosen"; return; fi ;; esac
   case "$1" in
     unknown) echo "step unknown: say that Codex's usage is unknown, and ask before a Big task or a long run" ;;
-    0) if [ -n "$lifted" ]; then echo "step 0: ahead of pace, which plans.md allows until $lifted% is used (codex_run_to). Use the roles that were chosen"
+    0) if [ "$lifted" = announced ]; then echo "step 0: ahead of pace. Steps 1 and 2 are lifted through 84% because the provider promised a reset by $(when "$promised") ($link). The reset has not yet been seen in the usage record. Plan on the normal reset."
+       elif [ -n "$lifted" ]; then echo "step 0: ahead of pace, which plans.md allows until $lifted% is used (codex_run_to). Use the roles that were chosen"
        else echo "step 0: on pace. Use the roles that were chosen"; fi ;;
     1) if [ "$tighter" = claude ]; then echo "step 1: Codex is ahead of pace, but Claude is the tighter plan. Ask the user before moving work to Claude"
        elif [ "$(tr 'A-Z' 'a-z' <<< "${CX_LEAD:-$(plan lead)}")" = planner ]; then echo "step 1: ahead of pace. Codex stops planning work that is not in Max quality: Claude plans it. Its reviews and its part in Big decisions stay"
@@ -651,15 +826,26 @@ if [ "${1:-}" = limits ]; then
   if [ "$two" = yes ]; then
     pick || none=yes
     [ "$none" = yes ] || echo "cx: runs use the $acct account"
-    rd=$rec; s1=$step; r1=$report
+    rd=$rec; s1=$step; r1=$report; lift1=$lifted
   else rd=$(reading); assess "$rd"; fi
   [ -z "$rd" ] || echo "cx: Codex usage, last recorded ${rd%% *} (UTC)"
   printf '%s' "$report"
+  printf '%s' "$notes"
+  if [ -n "$promised" ]; then
+    case "$promise_status" in
+      active) [ "$lifted:$step" = announced:0 ] || echo "  The provider promised a reset by $(when "$promised") ($link). Not yet seen in the usage record." ;;
+      '') if [ "$now" -ge $((promised + 43200)) ]; then echo "  The announced reset was not seen. The normal reset counts."
+          else echo "  Reset promised by $(when "$promised"). No live week to check it against."; fi ;;
+      *) echo "  $promise_status" ;;
+    esac
+  fi
+  if [ -n "$week_due" ] && [ -n "$at" ]; then estimate "$at" "$week_due" "$week_used" "${upto:-70}"; fi
   if [ "$two" = yes ]; then
     o=$(other "$acct"); look "$o"; echo "cx: the $o account, not in use${rec:+, last recorded ${rec%% *} (UTC)}"; printf '%s' "$report"
-    rec=$rd; step=$s1; report=$r1
+    rec=$rd; step=$s1; report=$r1; lifted=$lift1
     if [ "$none" = yes ] && [ ! -e "$stopfile" ]; then stop_codex "neither account has room" "$rd" || { echo "$unsaved" >&2; exit 3; }; fi
   elif [ "$step" = 4 ] && [ "$rd" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ]; then out_of "the usage record shows the limit" "$rd" || { echo "$unsaved" >&2; exit 3; }; fi
+  early_resets
   if [ -e "$stopfile" ]; then stopped; else echo "cx: $(advice "$step" "$rd")"; fi
   exit 0
 fi
@@ -945,6 +1131,7 @@ carry_brief() {
 }
 log="$home/runs-log.csv"; head="date,task,run,mode,effort,model,minutes,exit,finished,result,week_before,week_after,5h_before,5h_after,tighter,budget,lead,session,tokens,claude,account,version,answers"
 log_run() {  # log_run <name in the log>
+  if [ -e "$log" ] && { [ ! -f "$log" ] || [ ! -r "$log" ] || [ ! -w "$log" ]; }; then echo "cx: could not write $log" >&2; return 0; fi
   # A log from before one of these columns gets it now, with n/a for the runs already there.
   for col in tokens claude account version answers; do
     [ -s "$log" ] || break; was=$(head -n 1 "$log" | tr -d '\r')

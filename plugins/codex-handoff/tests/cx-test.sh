@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests cx.sh with a fake Codex in a throwaway home, so nothing is sent anywhere.
 # Run: bash tests/cx-test.sh [unix|cmd] [perl]   (cmd: a Windows codex.cmd; perl: pretend there is no timeout command)
+# To run just some groups, put CX_TEST_GROUPS="forecast pace plans" in front.
 set -- "$(cd "$(dirname "$0")/.." && pwd)/skills/codex-handoff/cx.sh" "${1:-unix}" "${2:-}"
 # Nothing of the user's own setup may leak in: with their codex-handoff folder set, the resume tests would clear a real stop.
 unset CX_TEST_WRITE CX_TEST_DELETE CX_TEST_PAUSE
@@ -9,7 +10,7 @@ B() { printf 'brief\nAnswer each: none\n'; }  # a brief whose report has no fixe
 
 # Each group has a private home, Git repository and fake Codex. Keep sequences
 # that inspect earlier runs together. Start the expensive groups first.
-groups="access stops plans transfer resets pace choice answers hooks starts paths records"
+groups="access stops plans transfer resets pace forecast choice answers hooks starts paths records"
 # Keep the real process-list test away from other fake Codex processes.
 serial=
 if [ "$2" = unix ] && ! (pwd -W) >/dev/null 2>&1; then
@@ -19,6 +20,15 @@ else
 fi
 # The paused sign-in and elapsed-time checks should not compete with other groups.
 if [ "$2" = unix ]; then serial="$serial regressions deadline"; fi
+if [ -n "${CX_TEST_GROUPS:-}" ]; then
+  chosen=; alone=
+  for name in $CX_TEST_GROUPS; do
+    case " $groups " in *" $name "*) chosen="$chosen $name" ;; *)
+      case " $serial " in *" $name "*) alone="$alone $name" ;; *) echo "Unknown test group: $name" >&2; exit 2 ;; esac ;;
+    esac
+  done
+  groups=$chosen; serial=$alone
+fi
 root=$(mktemp -d) || exit 1
 gitdir=$(dirname "$(command -v git)") || exit 1
 
@@ -275,6 +285,117 @@ case "$(uname)" in MINGW*|MSYS*)  # a Windows path, as setx would store it
     git -C "$T/main" worktree remove --force "$J/worktrees/xself"; cmd //c rmdir "$(cygpath -w "$J")"; rm -rf "$JT"
   else echo "note: no second drive, skipped the junction-to-another-drive test"; fi ;; esac
 CODEX_HANDOFF_HOME="$AH" t no "run folder in the default home once moved" "must be under" bash "$CX" read "$R" j "$R"
+;;
+forecast)
+mkdir -p "$S"
+today() { perl -MPOSIX=strftime -e 'print strftime($ARGV[1], gmtime($ARGV[0]))' "$1" "${2:-%Y-%m-%d %H:%M}"; }
+record() { rec "$(today "$1" '%Y-%m-%dT%H:%M:%SZ')" "$(win "$2" "$3")" > "$F"; }
+has_line() { is "$1" grep -qF -- "$2" <<< "$out"; }
+absent() { n=$((n+1)); if grep -qF -- "$2" <<< "$out"; then echo "FAIL: $1 -> $out"; fail=1; fi; }
+promise="$H/reset-announced.txt"; claude="$H/claude-week.txt"; url='https://example.org/post?a=1&b=2'
+due=$(today $((now+3600))); week=$(today "$soon")
+record "$now" 44 "$soon"; lim "no saved readings" "step 2: far ahead of pace"
+for bad in "$(today $((now-day)))" "$(today $((now+8*day)))" "${due:0:4}-02-30 12:00" "$due UTC"; do
+  t no "invalid promise $bad" "real UTC" bash "$CX" announced "$bad" "$url"
+done
+for bad in http://example.org 'https://bad link' $'https://bad\tlink' $'https://bad\nlink' 'https://'; do
+  t no "invalid link" "https link" bash "$CX" announced "$due" "$bad"
+done
+is "nothing saved" test ! -e "$promise"
+t ok "save a promise" bash "$CX" announced "$due" "$url"
+t no "bad replacement" "https link" bash "$CX" announced "$due" http://bad
+x 0 "show the promise" "$url" bash "$CX" announced; has_line "shows time saved" "saved "
+lim "promise lifts step 2" "step 0: ahead of pace"; has_line "promise time" "$due UTC"; has_line "source" "$url"; has_line "not observed" "not yet been seen"
+record "$now" 84 "$soon"; lim "through 84" "step 0:"
+record "$now" 85 "$soon"; lim "no lift at 85" "step 3:"
+rec "$(today "$now" '%Y-%m-%dT%H:%M:%SZ')" "$(win 85 $((now+3600)) 300)" "$(win 44 "$soon")" > "$F"
+lim "no lift for a short window at 85" "step 3:"
+record "$now" 100 "$soon"; lim "no lift at the limit" "CODEX IS STOPPED"; rm -f "$H/codex-stopped.md"
+record "$now" 44 "$soon"
+t ok "save a later promise" bash "$CX" announced "$(today $((now+3*day)))" "$url"
+lim "not yet in the 48 hours" "step 2:"
+printf '%s\t%s\t%s\n' "$due" "$url" "$((now-2*day))" > "$promise"
+lim "new week since the promise" "already happened"; has_line "no second lift" "step 2:"
+printf '%s\t%s\t%s\n' "$(today $((now-13*3600)))" "$url" "$((now-15*3600))" > "$promise"
+lim "twelve hours passed" "was not seen. The normal reset counts"; has_line "back to normal" "step 2:"
+is "reading preserves the promise" test -s "$promise"
+printf '%s\t%s\t%s\n' "$(today $((now-3600)))" "$url" "$((now-7200))" > "$promise"
+lim "still within twelve hours" "step 0:"
+mkdir -p "$T/backup/sessions"; echo "codex_backup: $T/backup" > "$H/plans.md"
+rec "$(today "$now" '%Y-%m-%dT%H:%M:%SZ')" "$(win 2 $((now+7*day-900)))" > "$T/backup/sessions/rollout-other.jsonl"
+lim "checking the backup keeps the main promise" "provider promised"; rm "$H/plans.md"
+t ok "clear the promise" bash "$CX" announced none; is "promise gone" test ! -e "$promise"
+
+for bad in -1 101 8x; do t no "bad percentage" "0-100" bash "$CX" claude-week "$bad" "$week"; done
+t no "Claude time too far" "8 days" bash "$CX" claude-week 30 "$(today $((now+9*day)))"
+t no "Claude reset in the past" "8 days" bash "$CX" claude-week 30 "$(today $((now-day)))"
+t ok "Claude is on pace" bash "$CX" claude-week 23 "$week"
+x 0 "show Claude" "23% used" bash "$CX" claude-week
+lim "not short" "step 2: far ahead of pace"; has_line "Claude clock and age" "23% used, 14% of the time gone, resets $week UTC, reading 0h"
+t ok "Claude exactly ten ahead" bash "$CX" claude-week 24 "$week"
+lim "both plans ahead" "step 2: Claude's week is short too (24% used)"; has_line "keep urgent work" "Codex keeps work needed now"
+echo 'tighter: claude' > "$H/plans.md"; record "$now" 26 "$soon"
+CX_LEAD=Planner lim "step 1 despite tighter" "step 1: Claude's week is short too"; has_line "don't shift planning" "Don't move building or planning"
+t ok "Claude at 85 late in its week" bash "$CX" claude-week 85 "$due"
+lim "short by amount" "short too (85% used)"
+printf '%s\t85\t%s\n' "$due" "$((now-day-60))" > "$claude"
+lim "old reading" "too old to use"; has_line "usual tighter advice" "Claude is the tighter plan"
+printf '%s\t85\t%s\n' "$(today $((now-3600)))" "$((now-7200))" > "$claude"
+lim "past Claude reset" "too old to use"; absent "expired reading ignored" "short too"
+t ok "remove Claude reading" bash "$CX" claude-week none; is "Claude reading gone" test ! -e "$claude"
+rm "$H/plans.md"
+
+# Runs are logged to the minute. Give the newest reading the same precision.
+base=$((now / 60 * 60)); log="$H/runs-log.csv"
+sample() { printf '%s,task,a,read,high,m,1,0,yes,ok,n/a,%s%%,n/a,n/a,t,b,l,id,0,c,%s\n' "$(today "$1" '%Y-%m-%dT%H:%MZ')" "$2" "$3"; }
+record "$base" 44 "$soon"
+{ echo 'old,short,line'; sample $((base-4*3600)) 1 n/a; sample $((base-6*3600)) 3 backup
+  sample $((base-26*3600)) 2 main; sample $((base-2*3600)) 40 main; } > "$log"
+lim "under three hours" "step 2:"; absent "no speed yet" "Estimate"
+sample $((base-4*3600)) 36 main >> "$log"
+lim "only this account" "Estimate from past use: 2.00 points per hour"
+has_line "projected 70" "70% at $(today $((base+13*3600))) UTC (before the normal reset)"
+has_line "projected 85" "85% at $(today $((base+20*3600+1800))) UTC"
+echo 'codex_run_to: 60' > "$H/plans.md"; lim "chosen line" "60% at "; absent "no default" "70% at "
+record "$base" 61 "$soon"; lim "skip passed line" "85% at "; absent "no past level" "60% at "
+rm "$H/plans.md"
+record "$base" 44 $((base+3600)); lim "too late" "at or after the normal reset"
+sample $((base-3600)) 75 main >> "$log"; lim "drop in the log" "week: 44%"; absent "no crossing a reset" "Estimate"
+young=$((base+7*day-4*3600)); record "$base" 2 "$young"
+sample $((base-5*3600)) 90 main > "$log"
+lim "under three points" "week: 2%"; absent "no speed for two points" "Estimate"
+record "$base" 12 "$young"; lim "zero at the start of a young week" "3.00 points per hour"
+record "$base" 12 $((young+2*3600)); lim "young and too short" "week: 12%"; absent "no speed for two hours" "Estimate"
+
+state="$H/week-main.txt"; history="$H/resets.csv"
+rm -f "$state" "$history" "$log"
+record $((base-2*day)) 63 $((base+2*day)); t ok "run remembers the week" bash "$CX" read "$R" a "$W"
+is "run saved the window" test -s "$state"
+record $((base-600)) 22 "$soon"
+bash "$CX" limits > "$T/one" & one=$!
+bash "$CX" limits > "$T/two" & two=$!
+wait "$one"; is "first reader" test "$?" = 0; wait "$two"; is "second reader" test "$?" = 0
+is "reset header" grep -qx 'seen,account,used_before,was_due,now_due,plan,kind' "$history"
+is "one line for two readers" test "$(grep -c ',early$' "$history")" = 1
+is "reset details" grep -q ",main,63,$((base+2*day)),$soon,plus,early" "$history"
+lim "last reset" "last 30 days: 1, last "; has_line "no guess" "A chance, not a date: plan on the normal reset."
+record $((base-1800)) 5 $((base+7*day-3600)); lim "older record arrives late" "last 30 days: 1,"
+is "kept the newer window" grep -q " $soon 22 plus" "$state"
+record "$base" 4 $((base+7*day-3600)); sed 's/"plus"/"pro"/' "$F" > "$T/pro"; cp "$T/pro" "$F"
+lim "plan change not counted" "last 30 days: 1,"; is "plan change recorded" grep -q ',pro,plan-changed$' "$history"
+awk -F, 'BEGIN { OFS="," } NR == 2 { $1-=31*86400; $4-=31*86400; $5-=31*86400 } { print }' "$history" > "$T/old"; cp "$T/old" "$history"
+lim "only recent resets" "week: 4%"; absent "old and plan changes silent" "Early resets"
+
+record "$base" 44 "$soon"
+for file in "$promise" "$claude" "$state" "$history" "$log"; do echo broken > "$file"; done
+lim "damage leaves the step alone" "step 2: far ahead of pace"
+has_line "one promise warning" "Cannot read reset-announced.txt"; has_line "Claude warning" "Cannot read claude-week.txt"
+absent "bad log silent" "Estimate"; absent "bad history silent" "Early resets"
+rm "$state" "$log"; mkdir "$state" "$log"
+x 0 "run goes on without a writable state file" "step 2: far ahead of pace" bash "$CX" read "$R" b "$W"
+has_line "run warns about the announcement" "Cannot read reset-announced.txt"
+has_line "run warns about Claude" "Cannot read claude-week.txt"
+is "log directory left alone" test -d "$log"
 ;;
 pace)
 # Usage limits: the reading, the steps, the saved stop, the run log, the round limits and the plans
@@ -819,6 +940,7 @@ done
 for name in $groups $serial; do
   if [ -s "$root/$name.result" ] && read -r count status < "$root/$name.result" && [ "$count" -gt 0 ]; then
     n=$((n+count))
+    [ -z "${CX_TEST_GROUPS:-}" ] || echo "$name: $count checks, fail=$status"
     [ "$status" = 0 ] || fail=1
   else
     echo "FAIL: $name did not finish"
