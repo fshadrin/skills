@@ -3,7 +3,10 @@
 # Run: bash tests/dr-test.sh
 DR="$(cd "$(dirname "$0")/.." && pwd)/skills/daily-review/dr.sh"
 unset DAILY_REVIEW_HOME DAILY_REVIEW_PROJECT DAILY_REVIEW_MORE CODEX_HANDOFF_HOME CLAUDE_CONFIG_DIR
-T=$(mktemp -d); export HOME="$T/home with space"; H="$HOME/daily-review"
+T=$(mktemp -d) && cd "$T" && T=$(pwd -P) || exit 1
+trap 'cd / && rm -rf -- "$T"' EXIT
+trap 'exit 1' HUP INT TERM
+export HOME="$T/home with space"; H="$HOME/daily-review"
 mkdir -p "$HOME" "$T/repo one" "$T/plain" "$T/other/plain" "$T/bin"
 # No gh and no claude from the real system: the test must not reach the network or a real account.
 gitdir=$(dirname "$(command -v git)"); export PATH="$T/bin:$gitdir:/usr/bin:/bin"
@@ -211,12 +214,46 @@ if [ "$T/alias" -ef "$T/repo one" ]; then
 fi
 
 # A project folder that holds its one repository one level down: its commits count. With two, none is guessed.
-mkdir -p "$T/holder"; git init -q "$T/holder/code"; cd "$T/holder/code"; git config user.name t; git config user.email t@example.com; git config core.autocrlf false
-echo doc > README.md; git add .; git commit -q -m "inner work"; cd "$T/holder"; echo top > AGENTS.md; bash "$DR" init > /dev/null
+practice() {
+  is "$1: change notes" "$(grep '^- Change notes:' <<< "$out")" "- Change notes: $2"
+  is "$1: tests" "$(grep '^- Tests:' <<< "$out")" "- Tests: $3"
+  is "$1: automatic checks" "$(grep '^- Automatic checks:' <<< "$out")" "- Automatic checks: $4"
+}
+holder="$T/project [one]"; code="repo [app]"
+mkdir -p "$holder/$code" && cd "$holder/$code" && git init -q . || exit 1
+git config user.name t; git config user.email t@example.com; git config core.autocrlf false
+mkdir -p plugins/a/tests .github/workflows; touch plugins/a/CHANGELOG.md .github/workflows/test.yml
+echo doc > README.md; git add .; git commit -q -m "inner work"
+bash "$DR" init > /dev/null; out=$(bash "$DR" collect)
+notes="plugins/a/CHANGELOG.md (last changed 0 days ago, 0 commits since)"
+practice "repository at the top" "$notes" plugins/a/tests .github/workflows
+cd "$holder"; echo top > AGENTS.md; bash "$DR" init > /dev/null
 out=$(bash "$DR" collect)
-for want in "Repository: code" "Commits: 1 on all local branches" "inner work" "code/README.md (last changed 0 days ago, 0 commits since)" "AGENTS.md (outside the repository)"; do
+practice "one repository below" "$code/$notes" "$code/plugins/a/tests" "$code/.github/workflows"
+for want in "Repository: $code" "Commits: 1 on all local branches" "inner work" "$code/README.md (last changed 0 days ago, 0 commits since)" "AGENTS.md (outside the repository)"; do
   n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect one level up lacks '$want' -> $out"; fail=1; }; done
-git init -q "$T/holder/second"; out=$(bash "$DR" collect); n=$((n + 1)); ! grep -q "^Commits:" <<< "$out" || { echo "FAIL: a repository was guessed among two"; fail=1; }
+mkdir -p test .github/workflows; touch HISTORY.md; out=$(bash "$DR" collect)
+practice "project takes precedence" "HISTORY.md (outside the repository)" test .github/workflows
+mkdir -p "$T/several"; cd "$T/several"; bash "$DR" init > /dev/null
+for child in "first [copy]" test; do
+  git init -q "$child"; git -C "$child" config core.autocrlf false
+  mkdir -p "$child/tests"; touch "$child/CHANGELOG.md" "$child/x.test.ts" "$child/.gitlab-ci.yml"
+done
+out=$(bash "$DR" collect); n=$((n + 1)); ! grep -q "^Commits:" <<< "$out" || { echo "FAIL: a repository was guessed among two"; fail=1; }
+practice "several repositories" none "no tests folder found" "none found"
+
+mkdir -p "$T/beside"; cd "$T/beside"; bash "$DR" init > /dev/null; out=$(bash "$DR" collect)
+practice "empty folder" none "no tests folder found" "none found"
+mkdir -p node_modules/tests node_modules/.git src/lib/.git
+touch node_modules/CHANGELOG.md node_modules/.gitlab-ci.yml node_modules/x.test.ts src/lib/.git/test_x.py
+out=$(bash "$DR" collect)
+practice "dependencies and Git metadata only" none "no tests folder found" "none found"
+mkdir -p src/lib/util
+for file in x.test.ts x_test.go test_x.py lib/util/x.spec.ts; do
+  touch "src/$file"; out=$(bash "$DR" collect)
+  is "test beside code: $file" "$(grep '^- Tests:' <<< "$out")" "- Tests: src/$file"
+  rm "src/$file"
+done
 cd "$T/repo one"
 
 # Unused tools. Records of two projects, app and site: what each chat was offered, and what it used.
@@ -309,4 +346,4 @@ rm -f "$H/_shared/tools-last" "$H/_shared/tools-told"; line || { echo "FAIL: the
 ! line || { echo "FAIL: the session line says it twice in a week"; fail=1; }
 ago 31; echo $(( $(date -u +%s) - 8 * 86400 )) > "$H/_shared/tools-told"; line || { echo "FAIL: the session line does not say it again after a week -> $out"; fail=1; }
 rm "$H/_shared/tools-told"; ago 29; ! line || { echo "FAIL: the session line says it before a month has passed"; fail=1; }
-rm -rf "$T"; [ "$fail" = 0 ] && echo "dr-test: $n checks passed" || { echo "dr-test: FAILED"; exit 1; }
+[ "$fail" = 0 ] && echo "dr-test: $n checks passed" || { echo "dr-test: FAILED"; exit 1; }
