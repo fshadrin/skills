@@ -693,7 +693,8 @@ deadline)
 if [ "$2" = unix ]; then
   # Time the hung command, including the grace period. Sign-in and logging can take seconds in Git Bash.
   sed 's/limit=1800/limit=2/
-       s|^  limited "\$secs".*|  start=$SECONDS; &; echo "$((SECONDS - start))" > "$run/elapsed"|' "$CX" > "$T/short.sh"
+       s|^  limited "\$secs"|  start=$SECONDS; &|
+       s|^  if \[ "\$rc" = 3 \] && \[ ! -e|  echo "$((SECONDS - start))" > "$run/elapsed"; &|' "$CX" > "$T/short.sh"
   SID=hang bash "$T/short.sh" read "$R" i "$R" >/dev/null
   s=$(cat "$R/elapsed"); x=$(cat "$R/i-exit.txt"); n=$((n+1))
   { [ "$x" = 124 ] || [ "$x" = 137 ]; } && [ "$s" -lt 15 ] || { echo "FAIL: time limit: exit $x after ${s}s"; fail=1; }
