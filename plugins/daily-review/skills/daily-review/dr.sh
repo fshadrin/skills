@@ -116,6 +116,10 @@ git_store() { (cd "$1" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/
 check_id() {
   case "$1" in ''|*/*|*\\*|.*) die "'$1' is not a change id" ;; esac
 }
+shared_as() { # shared_as <id>: a closed change as the other projects see it, without the date
+  local why; why=$(awk '/^## Why/ { on = 1; next } /^## / { on = 0 } on && NF { print; exit }' "$D/closed/$1/change.md")
+  echo "$project: [$(field "$D/closed/$1" kind)] $(field "$D/closed/$1" title). Why: $(text "$why")"
+}
 find_change() { # find_change <folder> <id>
   check_id "$2"
   [ -f "$D/$1/$2/change.md" ] || die "no change $2 in $1. See: dr.sh pending"
@@ -455,8 +459,7 @@ close)
   mv "$C" "$D/closed/$id" || die "cannot move $id"
   event "$how" "$id" "$(field "$D/closed/$id" kind)" "$(field "$D/closed/$id" title)"
   if [ "$how" = done ]; then  # a proven change is offered to the other projects on this computer
-    why=$(awk '/^## Why/ { on = 1; next } /^## / { on = 0 } on && NF { print; exit }' "$D/closed/$id/change.md")
-    mkdir -p "$home/_shared" && echo "$today $project: [$(field "$D/closed/$id" kind)] $(field "$D/closed/$id" title). Why: $(text "$why")" >> "$home/_shared/proven.md"
+    mkdir -p "$home/_shared" && echo "$today $(shared_as "$id")" >> "$home/_shared/proven.md"
   fi
   echo "daily-review: $id closed as $how."
   ;;
@@ -474,7 +477,9 @@ undo)
     *) die "$id was never applied in this project." ;;
   esac
   [ -n "${2:-}" ] || die "say why: dr.sh undo $id \"<why>\""
-  [ -f "$C/targets" ] && [ -s "$C/targets" ] && [ -r "$C/targets" ] || die "no saved copy for $id, so nothing was taken back."
+  byhand=  # a change proposed without files has an empty list and no copies; an empty list beside copies is damaged
+  [ ! -f "$C/targets" ] || [ -s "$C/targets" ] || [ -n "$(ls -A "$C/new" 2>/dev/null)" ] || byhand=" It named no files: take back by hand what was done for it."
+  [ -n "$byhand" ] || { [ -f "$C/targets" ] && [ -s "$C/targets" ] && [ -r "$C/targets" ]; } || die "no saved copy for $id, so nothing was taken back."
   while IFS=$'\t' read -r k abs || [ -n "$k" ]; do  # check even a last target without a newline
     [ -n "$k" ] || continue
     [ -f "$C/new/$k" ] && [ -s "$C/new/$k" ] && [ -r "$C/new/$k" ] || die "no saved copy of the applied file $abs, so nothing was taken back."
@@ -493,7 +498,12 @@ undo)
   printf '\nundone: %s %s\n' "$today" "$(flat "$2")" >> "$C/change.md"
   [ "$C" = "$D/closed/$id" ] || mv "$C" "$D/closed/$id" || die "cannot move $id"
   event undone "$id" "$(field "$D/closed/$id" kind)" "$(field "$D/closed/$id" title)"
-  echo "daily-review: $id taken back. Nothing was committed."
+  # What was taken back here is no longer offered to the other projects.
+  shared="$home/_shared/proven.md"
+  if [ -f "$shared" ]; then
+    LINE=$(shared_as "$id") awk 'substr($0, 12) != ENVIRON["LINE"]' "$shared" > "$shared.new" && mv "$shared.new" "$shared" || echo "daily-review: could not take $id out of $shared" >&2
+  fi
+  echo "daily-review: $id taken back. Nothing was committed.$byhand"
   ;;
 
 record)

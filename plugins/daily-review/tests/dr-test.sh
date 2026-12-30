@@ -271,6 +271,18 @@ for state in open closed; do
   is "example file restored ($state)" "$(cat example.txt)" original
 done
 
+# A change without files, and one that was offered to other projects, can be taken back too.
+DAILY_REVIEW_MORE=1 bash "$DR" propose other "Set something by hand" > /dev/null; idm=$(ls "$R/pending"); sed -i.bak 's/^(the lesson behind it.*/Because C:\\new./' "$R/pending/$idm/change.md"
+bash "$DR" approve "$idm" > /dev/null; bash "$DR" close "$idm" done "seen" > /dev/null
+n=$((n + 1)); grep -qF "Set something by hand. Why: Because" "$H/_shared/proven.md" || { echo "FAIL: the change made by hand was not shared"; fail=1; }
+others=$(grep -vF "Set something by hand" "$H/_shared/proven.md")
+t ok "undo of a change without files" "take back by hand" bash "$DR" undo "$idm" "not wanted"
+is "only the undone change is no longer shared" "$(cat "$H/_shared/proven.md")" "$others"
+DAILY_REVIEW_MORE=1 bash "$DR" propose rule "An emptied list" RULES.md > /dev/null; ide=$(ls "$R/pending"); sed -i.bak 's/^(the lesson behind it.*/Because./' "$R/pending/$ide/change.md"; echo x >> "$R/pending/$ide/new/1"
+bash "$DR" approve "$ide" > /dev/null; cp "$R/open/$ide/targets" "$T/list"; : > "$R/open/$ide/targets"
+t no "undo with an emptied list of files" "no saved copy" bash "$DR" undo "$ide" "not wanted"
+cp "$T/list" "$R/open/$ide/targets"; t ok "undo once the list is back" "taken back" bash "$DR" undo "$ide" "not wanted"
+
 # A folder without Git, and a second folder with the same name.
 cd "$T/plain"; echo x > notes.txt
 t ok "set-up without Git" "no Git" bash "$DR" init
