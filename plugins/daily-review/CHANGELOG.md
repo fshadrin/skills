@@ -2,6 +2,13 @@
 
 What changed in each version of daily-review, newest first. Dates are the day the version reached `main` (UTC).
 
+## 0.3.2 (2026-12-30)
+
+- **Undo also works after a change is closed.** Before, a change could only be taken back while it was still open, although the guide promised it for every applied change.
+- **Undo never deletes a file because its saved original is missing.** It says so and changes nothing. It removes a file only when the review recorded that it had created it. For changes applied with an older version there is no such record, so files they added are to be removed by hand.
+- **Failed GitHub checks are named.** For the five newest failed runs the facts say which job and which step failed, or that a job was cancelled. Before, there was only a count.
+- The guide says more exactly what the script reads and what Claude gets to see.
+
 ## 0.3.1 (2026-12-29)
 
 - `/daily-review:bigger`, after its first real use: it also looks at the open pull requests and the latest test runs on GitHub, says what to do when the plan has no estimates or a job is already under way, and compares the last two weeks with the two before.
