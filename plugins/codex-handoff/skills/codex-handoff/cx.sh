@@ -260,34 +260,62 @@ js() { perl -MJSON::PP -e '
       $bt = $k; $shown = $t; $worst = $bad; $best = sprintf(q("rate_limits":{"primary":%s,"secondary":%s,"credits":{"has_credits":%s,"unlimited":%s},"plan_type":%s,"rate_limit_reached_type":%s,"spend_control_reached":%s}),
         $own ? win($r->{primary}) : "null", $own ? win($r->{secondary}) : "null", bool($c->{has_credits}), bool($c->{unlimited}), str($r->{plan_type}), str($r->{rate_limit_reached_type}), bool($r->{spend_control_reached}));
     };
-    while (my $f = <STDIN>) {
-      chomp $f; my $h; my $zst = $f =~ /\.zst$/;  # an older file that Codex compressed
-      my $mtime = (stat $f)[9];
-      unless ($zst ? open($h, "-|", "zstd", "-dcq", $f) : open($h, "<", $f)) { push @unread, $mtime; next; }
-      binmode $h;
-      # The whole file is read, because a long tool output can push the newest record far from the end. Decoding every
-      # record took many seconds with hundreds of long sessions, and only the newest is used. So each line that can be
-      # a usage record first gets the latest time written anywhere in it, which its own time cannot exceed, and lines
-      # are decoded newest first. A line is skipped only when that time is a whole second older than the best record
-      # found so far, in this file or an earlier one, so the result is the same as decoding every line. A line that
-      # writes plain letters as \u escapes could hide its name or its time from this first look, so the first look
-      # is taken at a copy with those escapes turned back into letters. A very long line is decoded at once instead of being kept, so memory stays small.
-      my @c; my $at = 0;
+    # Reads lines from here to the end of the file and hands over the usage records. Returns the latest time written in
+    # any of those lines, or nothing when there is none. Decoding every record took many seconds with hundreds of long
+    # sessions, and only the newest is used. So each line that can be a usage record first gets the latest time written
+    # anywhere in it, which its own time cannot exceed, and lines are decoded newest first. A line is skipped only when
+    # that time is a whole second older than the best record found so far, in this file or an earlier one, so the result
+    # is the same as decoding every line. A line that writes plain letters as \u escapes could hide its name or its time
+    # from this first look, so the first look is taken at a copy with those escapes turned back into letters. A very
+    # long line is decoded at once instead of being kept, so memory stays small.
+    my $scan = sub {
+      my ($h, $times) = @_; my @c; my $at = 0; my $last = "";
       while (my $l = <$h>) {
         my $odd = $l =~ /\\u00[2-7]/i;
         my $s = $l; $s =~ s/\\u00([2-7][0-9a-f])/chr(hex($1))/gie if $odd;
-        next unless index($s, "token_count") >= 0;
+        my $use = index($s, "token_count") >= 0;
+        next unless $use || $times;
         my $top = ""; while ($s =~ /"timestamp"\s*:\s*"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+)/g) { $top = $1 if $1 gt $top; }
+        $last = $top if $top gt $last;
+        next unless $use;
         $top = $top eq "" ? "9" : substr($top, 0, 19);
         if (length($l) > 65536) { $take->($l) unless $bt ne "" && $top lt substr($bt, 0, 19); next; }
         push @c, [$top, $at++, $l];
       }
-      # A compressed file that could not be unpacked to its end may hold a newer record than the ones seen.
-      push @unread, $mtime if !close($h) && $zst;
       for my $e (sort { $b->[0] cmp $a->[0] || $a->[1] <=> $b->[1] } @c) {
         last if $bt ne "" && $e->[0] lt substr($bt, 0, 19);
         $take->($e->[2]);
       }
+      return $last;
+    };
+    require Time::Local;
+    my $secs = sub { $_[0] =~ /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})/ or return;
+      return eval { Time::Local::timegm($6, $5, $4, $3, $2 - 1, $1) }; };
+    # First only the end of every file, because that is where Codex adds. Then whole, every file that was still in use
+    # around the time of the best record: a long tool output can push its newest record far from the end. A file was in
+    # use until the last time written in its end, or until it last changed if that is later. The changed time alone is
+    # not enough: Windows updates it late while Codex keeps the file open, 19 hours late on one computer.
+    my $end = 262144; my @more;
+    for (sort { ($b->[1] // 9e15) <=> ($a->[1] // 9e15) || $b->[0] cmp $a->[0] } map { chomp; [$_, (stat $_)[9, 7]] } <STDIN>) {
+      my ($f, $mtime, $size) = @$_;
+      # An older file that Codex compressed is no longer open, and has no end to jump to.
+      if ($f =~ /\.zst$/) { push @more, [$f, $mtime, defined $mtime ? $mtime + 86400 : 9e15]; next; }
+      open(my $h, "<", $f) or do { push @unread, $mtime; next; };
+      binmode $h;
+      my $part = defined $size && $size > $end && seek($h, $size - $end, 0);
+      <$h> if $part;  # the rest of a line that began before this part
+      my $last = $secs->($scan->($h, $part));
+      close $h; next unless $part;
+      $last = 9e15 unless defined $last; $last = $mtime if defined $mtime && $mtime > $last;
+      push @more, [$f, $mtime, $last];
+    }
+    for (sort { $b->[2] <=> $a->[2] || $b->[0] cmp $a->[0] } @more) {
+      my ($f, $mtime, $last) = @$_; my $have = $secs->($bt); my $h; my $zst = $f =~ /\.zst$/;
+      last if defined $have && $last + 120 < $have;
+      unless ($zst ? open($h, "-|", "zstd", "-dcq", $f) : open($h, "<", $f)) { push @unread, $mtime; next; }
+      binmode $h; $scan->($h, 0);
+      # A compressed file that could not be unpacked to its end may hold a newer record than the ones seen.
+      push @unread, $mtime if !close($h) && $zst;
     }
     # A file that could not be read matters only if it changed after the best record was written.
     my $missed = 0;
@@ -355,14 +383,14 @@ js() { perl -MJSON::PP -e '
   }' "$@"; }
 parser=yes; perl -MJSON::PP -e 1 2>/dev/null || parser=no
 # The newest usage record Codex saved, among the files that changed in the last 8 days, so a resumed session counts and
-# an old record in a file touched today can't hide a newer one elsewhere. The files are scanned whole, on this computer;
+# an old record in a file touched today can't hide a newer one elsewhere. The files are read on this computer;
 # only that record's numbers are kept and printed, never the conversation.
 reading() {
   [ "$parser" = yes ] || return 0
   # The trailing slash makes find follow a sessions folder that is itself a link. Archived sessions count too.
   for d in "$sessions" "${sessions%/sessions}/archived_sessions"; do
     [ ! -d "$d" ] || find "$d/" \( -name 'rollout-*.jsonl' -o -name 'rollout-*.jsonl.zst' \) -mtime -8 2>/dev/null
-  done | sort -r | js reading  # newest names first, so older lines are skipped sooner; the result does not depend on the order
+  done | js reading
 }
 windows() { grep -oE '"(primary|secondary)":\{[^}]*\}' <<< "$1"; }
 field() { sed -n "s/.*\"$1\":\([0-9][0-9.]*\).*/\1/p" <<< "$2"; }
@@ -831,6 +859,7 @@ if [ "${1:-}" = limits ]; then
     [ "$none" = yes ] || echo "cx: runs use the $acct account"
     rd=$rec; s1=$step; r1=$report; lift1=$lifted
   else rd=$(reading); assess "$rd"; fi
+  now=$(date +%s)  # a record saved while the files were read is not from the future
   [ -z "$rd" ] || echo "cx: Codex usage, last recorded ${rd%% *} (UTC)"
   printf '%s' "$report"
   printf '%s' "$notes"
