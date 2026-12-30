@@ -26,6 +26,7 @@
 # repository, or the current folder when there is no Git), or DAILY_REVIEW_PROJECT when set.
 # It writes inside that folder only. The one exception is `approve`, which copies the staged files to their places.
 set -u
+shopt -u dotglob  # Hidden directories are matched separately.
 die() { echo "daily-review: $1" >&2; exit 2; }
 flat() { printf '%s' "$1" | tr '\r\n,' '   '; }   # for a field of a CSV line
 text() { printf '%s' "$1" | tr '\r\n' '  '; }

@@ -380,6 +380,8 @@ git init -q .backend && git -C .backend config core.autocrlf false || exit 1
 mkdir -p .backend/.github/workflows
 out=$(bash "$DR" collect)
 is "one hidden repository" "$(grep '^- Automatic checks:' <<< "$out")" "- Automatic checks: .backend/.github/workflows"
+out=$(bash -O dotglob "$DR" collect)
+is "one hidden repository with dotglob" "$(grep '^Repository:' <<< "$out")" "Repository: .backend"
 git init -q frontend && git -C frontend config core.autocrlf false || exit 1
 touch .backend/x.test.ts frontend/CHANGELOG.md
 out=$(bash "$DR" collect)
