@@ -323,7 +323,10 @@ printf '%s\t%s\t%s\n' "$(today $((now-3600)))" "$url" "$((now-7200))" > "$promis
 lim "still within twelve hours" "step 0:"
 mkdir -p "$T/backup/sessions"; echo "codex_backup: $T/backup" > "$H/plans.md"
 rec "$(today "$now" '%Y-%m-%dT%H:%M:%SZ')" "$(win 2 $((now+7*day-900)))" > "$T/backup/sessions/rollout-other.jsonl"
-lim "checking the backup keeps the main promise" "provider promised"; rm "$H/plans.md"
+lim "checking the backup keeps the main promise" "provider promised"
+t ok "Claude short beside a free account" bash "$CX" claude-week 90 "$week"; record "$now" 84 "$soon"; bash "$CX" announced none > /dev/null
+lim "the free account comes before a short Claude" "has room and takes over"; bash "$CX" claude-week none > /dev/null
+t ok "the promise again" bash "$CX" announced "$due" "$url"; rm "$H/plans.md"
 t ok "clear the promise" bash "$CX" announced none; is "promise gone" test ! -e "$promise"
 
 for bad in -1 101 8x; do t no "bad percentage" "0-100" bash "$CX" claude-week "$bad" "$week"; done
@@ -360,7 +363,8 @@ echo 'codex_run_to: 60' > "$H/plans.md"; lim "chosen line" "60% at "; absent "no
 record "$base" 61 "$soon"; lim "skip passed line" "85% at "; absent "no past level" "60% at "
 rm "$H/plans.md"
 record "$base" 44 $((base+3600)); lim "too late" "at or after the normal reset"
-sample $((base-3600)) 75 main >> "$log"; lim "drop in the log" "week: 44%"; absent "no crossing a reset" "Estimate"
+sample $((base-3600)) 75 main >> "$log"; lim "a line of an older week" "2.00 points per hour"
+sample $((base-3000)) 30 main >> "$log"; lim "a late lower line" "2.00 points per hour"
 young=$((base+7*day-4*3600)); record "$base" 2 "$young"
 sample $((base-5*3600)) 90 main > "$log"
 lim "under three points" "week: 2%"; absent "no speed for two points" "Estimate"
@@ -381,6 +385,9 @@ is "reset details" grep -q ",main,63,$((base+2*day)),$soon,plus,early" "$history
 lim "last reset" "last 30 days: 1, last "; has_line "no guess" "A chance, not a date: plan on the normal reset."
 record $((base-1800)) 5 $((base+7*day-3600)); lim "older record arrives late" "last 30 days: 1,"
 is "kept the newer window" grep -q " $soon 22 plus" "$state"
+record $((base-300)) 64 $((base+2*day)); lim "the old week written once more" "last 30 days: 1,"
+record $((base-200)) 21 "$soon"; lim "the new week again" "last 30 days: 1,"
+is "still one line" test "$(grep -c ',early$' "$history")" = 1
 record "$base" 4 $((base+7*day-3600)); sed 's/"plus"/"pro"/' "$F" > "$T/pro"; cp "$T/pro" "$F"
 lim "plan change not counted" "last 30 days: 1,"; is "plan change recorded" grep -q ',pro,plan-changed$' "$history"
 awk -F, 'BEGIN { OFS="," } NR == 2 { $1-=31*86400; $4-=31*86400; $5-=31*86400 } { print }' "$history" > "$T/old"; cp "$T/old" "$history"

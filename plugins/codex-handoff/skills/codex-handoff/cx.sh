@@ -470,6 +470,8 @@ remember_week() { perl -e '
     my ($last, $was, $before, $old) = ($1, $2, $3, $4);
     if ($last >= $was-604800 && $last < $was && $last < time()+1 && $before <= 100) {
       exit if $at <= $last;
+      # A run that began before the reset can still write the old week after it. Keep the newer one.
+      exit if $due+3600 < $was;
       if ($due > $was+3600 && $due-604800 < $was && $used < $before) {
         my $kind = $plan eq $old ? "early" : "plan-changed";
         my $csv = "$home/resets.csv";
@@ -503,8 +505,8 @@ estimate() { perl -MTime::Local -e '
   my $start = $due - 604800;
   exit unless $at >= $start && $at <= $now && $at >= $now-86400 && $used < 85;
   my %samples;
-  $samples{$start} = 0 if $start > $now-86400;
-  if (-f $file && open(my $log, "<", $file)) {
+  my $young = $start > $now-86400;
+  if (!$young && -f $file && open(my $log, "<", $file)) {
     while (<$log>) {
       s/\r?\n\z//; my @f = split /,/;
       next unless @f >= 21 && $f[20] eq $account && $f[11] =~ /\A([0-9]{1,3})%\z/ && $1 <= 100;
@@ -512,14 +514,15 @@ estimate() { perl -MTime::Local -e '
       next unless $f[0] =~ /\A([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})Z\z/ && $1 >= 1970;
       my $time = eval { timegm(0, $5, $4, $3, $2-1, $1) };
       next unless defined $time && $time > $start && $time >= $now-86400 && $time < $at;
-      $samples{$time} = $points;
+      # Runs side by side log late readings. One above the present use belongs to an older week.
+      $samples{$time} = $points if $points <= $used && $points >= ($samples{$time} // 0);
     }
   }
-  # A drop can mean a reset. Use only the uninterrupted stretch ending at the latest reading.
-  my ($from, $base) = ($at, $used);
-  for my $t (sort { $b <=> $a } keys %samples) {
-    last if $samples{$t} > $base;
-    ($from, $base) = ($t, $samples{$t});
+  # Within one week use only rises, so the highest line of the first hour is the starting point. Late readings are lower.
+  my ($from, $base) = $young ? ($start, 0) : ($at, $used);
+  if (!$young && %samples) {
+    ($from) = sort { $a <=> $b } keys %samples; $base = 0;
+    for (keys %samples) { $base = $samples{$_} if $_ <= $from+3600 && $samples{$_} > $base }
   }
   exit if $at-$from < 10800 || $used-$base < 3;
   my $speed = ($used-$base)*3600/($at-$from);
@@ -595,11 +598,11 @@ assess() {
   if [ -n "$at" ] && [ $((now - at)) -gt 10800 ]; then report="$report  This record is $(( (now - at) / 3600 )) hours old. Codex use since then isn't counted$nl"; fi
 }
 advice() {
+  case "$1" in 1|2|3) if spare; then echo "step $1 on the $acct account, but the $(other "$acct") account has room and takes over: use the roles that were chosen"; return; fi ;; esac
   case "$1" in 1|2) if [ -n "$short" ]; then
     echo "step $1: Claude's week is short too ($short% used). Don't move building or planning to Claude. Codex keeps work needed now. Let other work wait. Leave running work alone."
     return
   fi ;; esac
-  case "$1" in 1|2|3) if spare; then echo "step $1 on the $acct account, but the $(other "$acct") account has room and takes over: use the roles that were chosen"; return; fi ;; esac
   case "$1" in
     unknown) echo "step unknown: say that Codex's usage is unknown, and ask before a Big task or a long run" ;;
     0) if [ "$lifted" = announced ]; then echo "step 0: ahead of pace. Steps 1 and 2 are lifted through 84% because the provider promised a reset by $(when "$promised") ($link). The reset has not yet been seen in the usage record. Plan on the normal reset."
