@@ -838,11 +838,17 @@ is "no plugin check before a week even without Perl" "$(grep -E '^## Unused tool
 rm "$H/_shared/tools-last"; t ok "the report on tools for the first time" "$due" bash "$DR" collect
 printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"
 t ok "no advice while the plugin list is unavailable" "Cannot make the report on unused tools: the Claude plugin list is unavailable." bash "$DR" collect
-rm "$T/bin/claude"; cp "$H/_shared/tools-plugins" "$T/p"
-t ok "advice where there is no claude command" "$due" bash "$DR" collect
-t ok "tools works without a claude command" "No chat in the records" bash "$DR" tools
+# A real claude can lie beside git, so hide the command instead of only removing the stand-in.
+without_claude() {
+  bash -c 'command() { [ "$*" != "-v claude" ] && builtin command "$@"; }
+           claude() { return 127; }
+           . "$0" "$@"' "$DR" "$@"
+}
+cp "$H/_shared/tools-plugins" "$T/p"
+t ok "advice where there is no claude command" "$due" without_claude collect
+t ok "tools works without a claude command" "No chat in the records" without_claude tools
 is "tools without a claude command keeps the enabled list" "$(cat "$H/_shared/tools-plugins")" "$(cat "$T/p")"; rm "$H/_shared/tools-last"
-printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"; chmod +x "$T/bin/claude"; unset CLAUDE_CONFIG_DIR; cd "$T/repo one"
+unset CLAUDE_CONFIG_DIR; cd "$T/repo one"
 
 # The session line: silent where the project is not set up, one line where it is.
 HOOK="$(dirname "$DR")/../../hooks/session-line.sh"
