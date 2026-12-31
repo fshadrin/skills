@@ -2,6 +2,13 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.20.0 (2026-12-31)
+
+- **An open chat now learns that a newer version is installed.** A chat keeps calling the version it started with, also after an update. `read`, `build`, `fix` and `limits` now say so in one line, with the path to use from the next call on. The running call goes on unchanged. `CX_PIN=1` leaves the line out.
+- **Saving a mode can no longer damage `plans.md`.** Only one exact mode name is accepted. The new file is checked before it replaces the old one, and when another program changed `plans.md` meanwhile, nothing is written and you are asked to try again.
+- **Reviews of runs named `1` and `001` are kept apart** in the records.
+- **"Every changed file is named" is only said when it is true.** An answer without a real reason, or a file name that fits more than one changed file, no longer counts.
+
 ## 1.19.3 (2026-12-30)
 
 - **A review can no longer go on in the builder's own chat by mistake.** Only `fix` takes a session ID. `read` and `build` with an extra argument, and `fix` without a session ID, now stop before anything starts.
