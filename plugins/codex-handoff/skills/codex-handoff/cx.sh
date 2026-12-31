@@ -223,22 +223,29 @@ form() { perl -e '
   my ($answer, $changes) = @ARGV; my @l = lines($answer); my $from = 0;
   for my $i (0 .. $#l) { $from = $i + 1 if $l[$i] =~ /^[\s#>*_`]*ANSWERS[\s*_`:]*$/ }
   my (%a, %twice, @files); my %known = map { lc $_ => 1 } @ids;
+  sub has_reason {
+    my $why = shift;
+    return utf8::decode($why) && $why =~ /[\p{L}\p{N}]/ && $why !~ m{^(?:n/?a|none)$}i;
+  }
   for (@l[$from .. $#l]) {
     s/^[\s>]*(?:[-*]\s+)?\|?\s*//; next unless /\|/;
-    my ($id, $st, $f, $why) = map { s/^[\s*_`]+|[\s*_`]+$//g; $_ } split /\|/, $_, 4;
-    next unless defined $st; $id = lc $id; $id =~ s/^(?:point\s+|#)//; $id =~ s/[.:)*_`]+$//; $why = "" unless defined $why; $why =~ s/[\s|]+$//; $f = "" unless defined $f;
-    if ($id eq "other") { push @files, $f; next }
+    my ($id, $st, $f, $why) = split /\|/, $_, 4;
+    next unless defined $st; $why = "" unless defined $why; $f = "" unless defined $f;
+    $why =~ s/[\s|]+$//; # remove the table edge before stripping Markdown
+    for ($id, $st, $why) { s/^[\s*_`]+|[\s*_`]+$//g } # keep wildcards in file names
+    $id = lc $id; $id =~ s/^(?:point\s+|#)//; $id =~ s/[.:)*_`]+$//;
+    if ($id eq "other") { push @files, $f if lc $st eq "changed" && $f =~ /\S/ && has_reason($why); next }
     next unless $known{$id};
     $twice{$id} = 1 if $a{$id}; $a{$id} = [lc $st, $f, $why];
-    push @files, $f unless lc $st eq "skipped"; # a skipped finding explains no change
   }
   my (@none, @odd, @bare, %is); my $well = 0;
   for my $id (@ids) {
     my $x = $a{lc $id}; if (!$x) { push @none, $id; next }
-    my ($st, undef, $why) = @$x; my $empty = $why !~ /[A-Za-z0-9\x80-\xff]/ || $why =~ m{^(?:n/?a|none|-)$}i;
-    if ($twice{lc $id} || !grep { $_ eq $st } $good{$mode}, @{$rest{$mode}}) { push @odd, $id }
-    elsif ($empty) { push @bare, $id }
-    elsif ($st eq $good{$mode}) { $well++ }
+    my ($st, $f, $why) = @$x;
+    if ($twice{lc $id} || !grep { $_ eq $st } $good{$mode}, @{$rest{$mode}}) { push @odd, $id; next }
+    if (!has_reason($why)) { push @bare, $id; next }
+    push @files, $f unless $st eq "skipped"; # a skipped finding explains no change
+    if ($st eq $good{$mode}) { $well++ }
     else { push @{$is{$st}}, $id }
   }
   print "$well/", scalar @ids, "\n";
@@ -248,15 +255,27 @@ form() { perl -e '
   push @say, "answered twice or in another form: " . join(", ", @odd) if @odd;
   print "cx: answers: $well of ", scalar @ids, " points $good{$mode}", (@say ? ". LOOK AT THESE FIRST, before any review: " . join("; ", @say) : ", each with a check named. That is a claim, not evidence"), "\n";
   if ($mode eq "fix" && -e $changes) {
-    my @c = grep { length } lines($changes); my %named;
+    my @c = grep { length } lines($changes); my %named = map { $_ => 0 } @c;
     for my $t (map { s/\[[^\]]*\]\(<?([^)>]*)>?\)/$1/g; split /[,;]|<br>/ } @files) {
-      $t =~ s/^[\s*_`(]+|[\s*_`)]+$//g; $t =~ s/\s+\([^)]*\)$//; $t =~ s{\\}{/}g; $t =~ s/(?::\d+(?:-\d+)?)+$//; $t =~ s{^\./}{}; next if $t eq "";
+      $t =~ s/^[\s(]+|[\s)]+$//g;
+      # Padding and line numbers can be inside or outside each Markdown wrapper.
+      while (!exists $named{$t}) {
+        last unless $t =~ s/^(\*\*|_|`)(.+)\1$/$2/ || $t =~ s/(?::\d+(?:-\d+)?)+$//;
+        $t =~ s/^\s+|\s+$//g;
+      }
+      $t =~ s/\s+\([^)]*\)$//; $t =~ s{\\}{/}g; $t =~ s{^\./}{}; next if $t eq "";
+      # Prefer the literal spelling. Only an explicit wildcard can explain multiple files.
+      if (exists $named{$t}) { $named{$t} = 1; next }
       my $re = join "[^/]*", map { quotemeta } split /\*/, $t, -1;
-      my @exact = grep { /^$re$/i } @c;
-      if (@exact) { $named{$_} = 1 for @exact; next }
+      my @match = grep { /^$re$/i } @c;
       # A shortened path counts only when it can mean one changed file; a full path may have the folder in front.
-      my @end = grep { m{/$re$}i || lc(substr($t, -length("/$_"))) eq lc "/$_" } @c;
-      if (@end == 1 || $t =~ /\*/) { $named{$_} = 1 for @end }
+      @match = grep { m{/$re$}i || lc(substr($t, -length("/$_"))) eq lc "/$_" } @c unless @match;
+      # A full path may break a tie only between case variants of the same repository path.
+      if (@match > 1 && $t !~ /\*/) {
+        next if grep { lc $_ ne lc $match[0] } @match;
+        @match = grep { substr($t, -length("/$_")) eq "/$_" } @match;
+      }
+      if (@match == 1 || $t =~ /\*/) { $named{$_} = 1 for @match }
     }
     my @un = grep { !$named{$_} } @c;
     if (@un) { my $more = @un > 20 ? " and " . (@un - 20) . " more" : ""; splice @un, 20 if @un > 20;

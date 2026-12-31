@@ -1226,6 +1226,77 @@ br() { { echo "brief of $1"; echo "$2"; } > "$R/$1-brief.md"; }
 out=$(bash -c 'exit 0'); is2() { d=$1; shift; n=$((n+1)); "$@" >/dev/null 2>&1 || { echo "FAIL: $d -> $out"; fail=1; }; }
 says() { n=$((n+1)); grep -qF -- "$1" <<< "$out" || { echo "FAIL: answers, $desc: no '$1' in: $out"; fail=1; }; }
 saysnot() { n=$((n+1)); ! grep -qF -- "$1" <<< "$out" || { echo "FAIL: answers, $desc: '$1' in: $out"; fail=1; }; }
+# Feed the real checker a list directly, even on disks that cannot hold both spellings.
+sed -n '/^form() {/,/"\$@"; }$/p' "$CX" > "$T/form.sh"
+. "$T/form.sh"
+check_fix() {
+  desc=$1; shift
+  A2 "$@" > "$T/report"
+  out=$(form check fix 1 "$T/report" "$T/changes")
+}
+printf '%s\n' src/Item.js src/item.js > "$T/changes"
+check_fix "exact spelling wins" '1 | fixed | src/item.js | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: src/Item.js."
+check_fix "exact spelling after a Windows folder" '1 | fixed | C:\repo\src\item.js | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: src/Item.js."
+check_fix "exact spelling after a Unix folder and before a line range" '1 | fixed | /repo/src/item.js:3-6 | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: src/Item.js."
+check_fix "neither spelling matches exactly" '1 | fixed | src/ITEM.js | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: src/Item.js, src/item.js."
+check_fix "a written wildcard can name both" '1 | fixed | src/*.js | tested'
+says "every file this round changed is named by an answer (2)"
+check_fix "a leading wildcard survives" '1 | fixed | *.js | tested'
+says "every file this round changed is named by an answer (2)"
+printf '%s\n' a/shared.js b/shared.js src/only.js lib/win.js > "$T/changes"
+check_fix "only the short shared name is ambiguous" '1 | fixed | shared.js, only.js, C:\repo\lib\WIN.js:7 | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: a/shared.js, b/shared.js."
+printf '%s\n' item.js a/src/item.js > "$T/changes"
+check_fix "a shortened path could also have a folder in front" '1 | fixed | src/item.js | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: item.js, a/src/item.js."
+check_fix "a literal path wins over a longer suffix match" '1 | fixed | item.js | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: a/src/item.js."
+printf '%s\n' item.js src/Item.js > "$T/changes"
+check_fix "different repository paths can both end a full path" '1 | fixed | /repo/src/item.js | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: item.js, src/Item.js."
+printf '%s\n' _config.yml _Config.yml > "$T/changes"
+check_fix "a leading underscore belongs to the file" '1 | fixed | _config.yml | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: _Config.yml."
+echo src/foo.js > "$T/changes"
+check_fix "a bold code span names a file" '1 | fixed | **`src/foo.js`** | tested'
+says "every file this round changed is named by an answer (1)"
+for path in 'SRC/FOO.JS' '` src/foo.js `' '** ` src/foo.js:7 ` **' '` **src/foo.js** `:3-6'; do
+  check_fix "one unambiguous name: $path" "1 | fixed | $path | tested"
+  says "every file this round changed is named by an answer (1)"
+done
+printf '%s\n' 'src/two words.js' src/twowords.js > "$T/changes"
+check_fix "padding is removed but a space inside a filename stays" '1 | fixed | ` src/two words.js ` | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: src/twowords.js."
+
+echo stray.txt > "$T/changes"
+for why in '**n/a** |' '—'; do
+  check_fix "placeholder in other" "| other | changed | stray.txt | $why"
+  says "CHANGED, BUT NO ANSWER NAMES IT: stray.txt."
+  check_fix "placeholder in a numbered answer" "| 1 | fixed | stray.txt | $why"
+  says "0/1"; says "CHANGED, BUT NO ANSWER NAMES IT: stray.txt."
+done
+check_fix "a reason in another alphabet" '1 | fixed | stray.txt | проверено'
+says "1/1"; says "every file this round changed is named by an answer (1)"
+for extra in 'skipped | stray.txt |' 'skipped | stray.txt | unrelated' 'changed | stray.txt |' 'changed | stray.txt | n/a' 'changed | | regenerated'; do
+  check_fix "invalid other: $extra" '1 | fixed | main.txt | tested' "other | $extra"
+  says "CHANGED, BUT NO ANSWER NAMES IT: stray.txt."
+done
+check_fix "valid other" '1 | fixed | main.txt | tested' 'other | changed | stray.txt | regenerated the list'
+says "every file this round changed is named by an answer (1)"
+for point in '1 | maybe | stray.txt | tested' '1 | fixed | stray.txt | none'; do
+  check_fix "invalid point: $point" "$point"
+  says "0/1"; says "CHANGED, BUT NO ANSWER NAMES IT: stray.txt."
+done
+check_fix "a valid but untested fix" '1 | not checked | stray.txt | no browser'
+says "not checked: 1"; says "every file this round changed is named by an answer (1)"
+printf '%s\n' stray.txt main.txt > "$T/changes"
+check_fix "neither duplicate explains a file" '1 | fixed | stray.txt | tested' '1 | fixed | main.txt | tested'
+says "0/1"; says "CHANGED, BUT NO ANSWER NAMES IT: stray.txt, main.txt."
+
 ver=$(sed -n 's/.*"version": "\([^"]*\)".*/\1/p' "$(dirname "$CX")/../../.claude-plugin/plugin.json")
 export SID=builder; echo brief > "$R/z1-brief.md"; was=$(wc -l < "$A"); t no "a build brief that names no points" "Answer each: 1-9, C1-C4" bash "$CX" build "$R" z1 "$W"
 n=$((n+1)); [ "$(grep -c exec "$A")" = "$(head -n "$was" "$A" | grep -c exec)" ] && [ ! -e "$R/z1-run.txt" ] || { echo "FAIL: Codex was started without an 'Answer each:' line"; fail=1; }
@@ -1245,6 +1316,7 @@ if [ "$2" = unix ]; then
   echo old > "$W/before.txt"; echo old > "$W/both.txt"; git -C "$W" add before.txt; mkdir -p "$W/src/x"; st=$(git -C "$W" status --short | grep before)
   br z7 "Answer each: 1-3"; desc="a fix that changed more than it names"
   out=$(CX_EXTRA_ROUND=z7 WRITES="both.txt src/x/new.js stray.txt .env" ANSWER="$(A2 '1 | fixed | [both.txt](/w/self/both.txt:4), new.js | the test fails without it' '2 | skipped | stray.txt | the finding is wrong: line 3 already checks it' '3 | fixed | nowhere.js | seen' )" bash "$CX" fix "$R" z7 "$W" builder 2>&1)
+  x=$?; is2 "an unexplained file leaves the finished fix successful" [ "$x" = 0 ]
   says "answers: 2 of 3 points fixed"; says "skipped: 2"; says "CHANGED, BUT NO ANSWER NAMES IT: stray.txt."; says "z7-changes.diff"; is2 "the round's own diff" grep -q "^+builder" "$R/z7-changes.diff"; is2 "without env files" [ "$(grep -c '^diff.*\.env' "$R/z7-changes.diff")" = 0 ]; is2 "without earlier work" [ "$(grep -c before.txt "$R/z7-changes.diff")" = 0 ]
   is2 "the index is as it was" [ "$st" = "$(git -C "$W" status --short | grep before)" ]; rm -f "$W/.env"
   br z8 "Answer each: 1"; desc="a fix that names everything"; out=$(CX_EXTRA_ROUND=z8 WRITES="both.txt stray.txt" ANSWER="$(A2 '1 | fixed | both.txt | seen' 'other | changed | ./stray.txt | the list is made from it')" bash "$CX" fix "$R" z8 "$W" builder 2>&1); says "every file this round changed is named by an answer (2)"; says "1 of 1 points fixed"
