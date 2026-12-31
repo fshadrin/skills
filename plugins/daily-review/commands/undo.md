@@ -11,4 +11,6 @@ If no id is given and exactly one change is applied and not yet proven (`dr.sh s
 bash "${CLAUDE_PLUGIN_ROOT}/skills/daily-review/dr.sh" undo <id> "<why>"
 ```
 
-It puts the files back as they were before the change and commits nothing. If the script refuses because a file was edited after the change, show the user where the earlier version is kept and restore it by hand only on their word.
+Closing a change as `dropped` does not undo it. If the proposal named no files, the script only records the undo. Undo the work by hand with the user.
+
+For files, report what the script restored or removed. It commits nothing. If a file has changed since approval, point to the saved original if there is one. Restore it by hand only on the user's word.

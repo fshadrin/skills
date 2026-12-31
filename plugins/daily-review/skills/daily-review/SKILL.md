@@ -5,26 +5,26 @@ description: Use to review a project once a day and improve it - when the user a
 
 # Daily review
 
-Once a day: read what happened, learn from it, and propose one change that makes the project or its setup better. The user approves every change. The goal is that a lesson turns into something lasting (a check, a default, a skill, a rule, a document) and is not lost when the session ends.
+Once a day, review what happened and propose up to one change to the project or its setup. Save the review's own records without asking. Apply a proposal only with the user's approval.
 
-All records and the approval gate are in one script, `dr.sh`, in this skill's folder. Run it with Bash (Git Bash on Windows) from inside the project:
+Use `dr.sh` in this skill's folder to keep records and apply approved changes. Run it with Bash (Git Bash on Windows) from inside the project:
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/skills/daily-review/dr.sh" <command>
 ```
 
-`dr.sh` with no command lists the commands. Records are kept outside the project, in `~/daily-review/<project>` (`dr.sh status` shows where).
+`dr.sh` with no command lists the commands. Records stay on this computer in `~/daily-review/<project>` by default. Run `dr.sh status` for the actual path. If you set `DAILY_REVIEW_HOME`, choose a local folder outside every repository.
 
 ## Rules that always hold
 
-1. **You propose, the user decides.** Run `dr.sh approve` only after the user said yes to that change in this conversation. A scheduled or unattended run never approves anything.
+1. **You propose, the user decides.** `dr.sh approve` does not prompt. Run it only after the user says yes to that change in this conversation. A scheduled or unattended run never approves anything.
 2. **Before approval, write only in daily-review's own folder.** Stage every change with `dr.sh propose` and edit the staged copies. Do not edit the project, a settings file or a skill directly as part of a review.
-3. **One change a day.** A small change that gets done beats three that wait. The script refuses a second one unless the user asks for it.
+3. **One proposal a day by default.** Pending, open and rejected proposals staged today (UTC) count toward the limit. Closed proposals do not. Set `DAILY_REVIEW_MORE=1` only if the user asks for another.
 4. **Work from records, not from memory.** Every lesson points at a fact in the collected facts, a note, or something the user said. If the records do not show it, do not claim it.
 5. **Lessons, not logs.** A lesson is a general rule plus one clause of why. No story of the incident, no dates, no names, no pull request numbers.
-6. **A change is done when it is proven in effect**, not when it is applied. Close it only with evidence a later reader could check.
-7. **Stay in this project.** A lesson about another project goes into the report for the user. Never change another project.
-8. **Nothing private in the records**: no secrets, tokens, or personal details.
+6. **Mark a change done only with proof.** Closing it as `dropped` leaves the change in place.
+7. **Check the scope.** Report lessons about other projects to the user. Flag any files outside this project, including shared settings, before asking for approval.
+8. **Treat records as private.** Facts can include unredacted parts of commands, error messages and the user's messages. Proposals keep full copies of the files they change, including settings files. Keep secrets and personal details out of what you write.
 
 ## The daily review
 
@@ -79,10 +79,12 @@ These one-line records are what the next review learns from.
 
 ## When the user answers
 
-- Yes: `dr.sh approve <id>`. It refuses if a file changed since staging; then stage it again from the current file. It writes the files and commits nothing: say which files were written, and commit only if the user asks. For kind `other`, do the change now, with the user.
-- Yes, in a project whose rules keep the main checkout untouched or ask for a branch for every change: make a worktree on a new branch from the current remote branch, then `dr.sh approve <id> --in <that folder>`. The project's files are written there and the main checkout stays as it was. Commit or open a pull request only as the project's rules and the user allow. Read the project's rules for this before the first approve.
+- Yes: read the project's rules first. If they require a branch or an untouched main checkout, make a worktree on a new branch from the current remote branch. Add `--in <that folder>` to `dr.sh approve <id>`. Only project files go there. Files outside the project are written at their original paths.
+  - Run `dr.sh approve <id>` with the option above if needed. Report which files were written. If the proposal named no files, do the work by hand with the user. Commit or open a pull request only if asked and the project allows it.
+  - With `--in`, the script checks project files in the chosen worktree. If any destination differs from what the script saw at staging, nothing is applied. Follow [the approval instructions](../../commands/approve.md) to stage it again and ask for a new yes.
+  - If a write fails, earlier writes stay in place. Show the error and list the files to check.
 - No: `dr.sh reject <id> "<why>"`. Do not propose the same change again unless new facts appear.
-- "Take it back", for a change already applied: `dr.sh undo <id> "<why>"`. The files return to what they were.
+- "Take it back": `dr.sh undo <id> "<why>"` can restore unchanged files from intact copies. If the proposal named no files, it only records the undo. Take the work back by hand.
 - "Show me": `dr.sh diff <id>`.
 
 ## The weekly roll-up
@@ -101,7 +103,7 @@ Every connector, plugin and skill that is switched on adds text to the start of 
 - **Not used is not the same as not needed.** Before you name something as a candidate, look for its name in the instructions and plans of the projects (the report has checked their `AGENTS.md` and `CLAUDE.md` only). Leave out what a coming job needs, and say why.
 - Name the largest candidates first, with their estimated tokens, and call the numbers estimates. Do not list what is "too new to judge" or "cannot be judged" as unused.
 - Parts of the Claude app and what is already off have lists of their own. They are not candidates.
-- The desktop app records a connector of the account by an id. The report finds the name by itself where the terminal was offered the same tools. If an id is left, write its name once in `~/daily-review/_shared/connector-names.txt`, one a line: the id, a space, the name. Keep that file on this computer.
+- The desktop app records a connector of the account by an id. The report finds the name by itself where the terminal was offered the same tools. If an id is left, add the id, a space and the name on one line in `_shared/connector-names.txt` under `DAILY_REVIEW_HOME` (default `~/daily-review`). Keep that file on this computer.
 
 ## Setting up and scheduling
 
