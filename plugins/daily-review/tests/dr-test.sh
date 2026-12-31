@@ -80,7 +80,9 @@ without_perl() {
 out=$(without_perl collect)
 blocked_report "missing Perl" "Perl is not installed"
 t no "tools still needs Perl" "Perl is needed to read the session records" without_perl tools
+printf '#!/bin/sh\necho "[]"\n' > "$T/bin/claude"
 t ok "report offered as soon as Perl is back with a custom folder" "it was never made). Run: dr.sh tools" bash "$DR" collect
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"
 unset CLAUDE_CONFIG_DIR
 
 cd "$T/repo one" && git init -q . && git config user.name t && git config user.email t@t && git config core.autocrlf false  # a checkout must give back the same bytes, on Windows too
@@ -443,7 +445,7 @@ case "$*" in
     case "$DR_LIST" in
       legacy|legacyerror|legacystderr) echo "error: unknown option '--json'" >&2; exit 1 ;;
       jsonstderr) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a","version":"1.0"}]'
-                  printf '\033[2K\033[1GError: unable to list project plugins\n' >&2 ;;
+                  printf 'Loading...\r\033[2K\033[1GError: unable to list project plugins\n' >&2 ;;
       textstderr|textnotice) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a"}]' ;;
       pathless) echo '[{"id":"demo@cat","enabled":true,"installPath":"","version":"1.0"},
                        {"id":"other@cat","enabled":false}]' ;;

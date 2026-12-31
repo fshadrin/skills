@@ -67,8 +67,8 @@ plugin_list() {
     return "$rc"
   }
   [ -z "$err" ] || perl -CS -ne '
-    s/\e\[[0-9;:?]*[A-Za-z]//g;
-    exit 1 if /^[\s\p{P}\p{S}\p{M}]*error\b/i;
+    s/\e\[[0-9;:?]*[A-Za-z]//g; tr/\r/\n/;
+    exit 1 if /^[\s\p{P}\p{S}\p{M}]*error\b/im;
   ' <<< "$err"
 } 3>&1
 read_plugins() { # Set installed to tab-separated id, folder, on/off and optional version. [] is a success.
@@ -507,8 +507,9 @@ collect)
     fi
 
     echo; echo "## Environment"
-    unavailable=
-    if ! { read_plugins && rows=$(plugin_versions) && versions=$(sort <<< "$rows"); }; then
+    unavailable=; nolist=
+    read_plugins || nolist=yes
+    if ! { [ -z "$nolist" ] && rows=$(plugin_versions) && versions=$(sort <<< "$rows"); }; then
       echo "Claude plugin list unavailable. Plugin changes were not checked."
       unavailable=yes
       versions=$(grep '^plugin ' "$D/environment.txt" 2>/dev/null)
@@ -549,7 +550,7 @@ collect)
     if [ -n "$due" ]; then
       blocked=$sessions_unavailable
       # Without the claude command the report still works, only without the list.
-      [ -n "$blocked" ] || [ -z "$unavailable" ] || ! command -v claude > /dev/null 2>&1 || blocked="the Claude plugin list is unavailable"
+      [ -n "$blocked" ] || [ -z "$nolist" ] || ! command -v claude > /dev/null 2>&1 || blocked="the Claude plugin list is unavailable"
     fi
     if [ -n "$due" ] || [ -n "$blocked" ]; then
       echo; echo "## Unused tools"
