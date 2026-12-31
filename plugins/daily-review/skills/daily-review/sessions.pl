@@ -24,6 +24,14 @@ sub cut {
 binmode STDOUT, ":encoding(UTF-8)";
 my $json = JSON::PP->new->utf8; my $cut = 0;
 if ($since =~ /^(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)/) { require Time::Local; $cut = Time::Local::timegm($6, $5, $4, $3, $2 - 1, $1) - 86400 }
+# Fixed-width UTC times sort in order without the final Z. Drop only fractional zeros so .000Z equals Z.
+sub time_key {
+  my $t = shift // '';
+  $t =~ s/Z\z//;
+  $t =~ s/\.?0+\z// if index($t, '.') >= 0;
+  return $t;
+}
+my $start = time_key($since);
 my @records;
 if (opendir my $top, $dir) {
   for my $sub (grep { !/^\./ } readdir $top) {
@@ -46,11 +54,11 @@ for my $f (sort @records) {
     # is slow on it. So a line all of whose times are before the period is skipped, and in the others every long
     # string that carries no person's message is cut to its start, which is all that is used here.
     my $new = 0; pos($l) = 0;   # from the start: the search above stopped at the folder, and the time may stand before it
-    while ($l =~ /"timestamp":"([^"]*)"/g) { if ($1 ge $since) { $new = 1; last } }
+    while ($l =~ /"timestamp":"([^"]*)"/g) { if (time_key($1) ge $start) { $new = 1; last } }
     next unless $new;
     if (length($l) > 8000) { $l =~ s/"([^"\\]*+(?:\\.[^"\\]*+)*+)"/length($1) > 4000 ? '"' . cut($1) . '"' : $&/ge }
     my $e = eval { $json->decode($l) } or next;
-    next unless ref $e eq 'HASH' && mine($e->{cwd}) && ($e->{timestamp} // '') ge $since && !$e->{isSidechain};
+    next unless ref $e eq 'HASH' && mine($e->{cwd}) && time_key($e->{timestamp}) ge $start && !$e->{isSidechain};
     my $c = $e->{message}{content}; $sess{$e->{sessionId} // $f} = 1;
     if ($e->{type} eq 'assistant') {
       my $m = $e->{message}{model} // ''; $model{$m}{$e->{sessionId} // $f} = 1 if $m =~ /^claude-/;

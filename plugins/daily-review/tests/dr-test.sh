@@ -15,6 +15,34 @@ fail=0; n=0
 t() { want=$1; desc=$2; why=$3; shift 3; out=$("$@" 2>&1); got=$?; n=$((n + 1))
   { [ "$want" = ok ] && [ "$got" = 0 ] || { [ "$want" = no ] && [ "$got" = 2 ]; }; } && grep -qF -- "$why" <<< "$out" || { echo "FAIL: $desc -> $got $out"; fail=1; }; }
 is() { n=$((n + 1)); [ "$2" = "$3" ] || { echo "FAIL: $1 -> '$2', not '$3'"; fail=1; }; }
+part() { awk -v h="## $1" 'index($0, h) == 1 { on = 1; next } /^## / { on = 0 } on' <<< "$out"; }
+
+# The corrections name each timestamp so a missing line cannot cancel out an extra one.
+mkdir -p "$T/times/app"
+for stamp in 08:59:59.999Z 09:00:00Z 09:00:00.000Z 09:00:00.001Z 09:00:00.750Z 09:00:01Z; do
+  printf '{"type":"user","cwd":"app","timestamp":"2025-01-01T%s","message":{"content":"no, %s"}}\n' "$stamp" "$stamp"
+done > "$T/times/app/one.jsonl"
+# A later nested timestamp gets this old line past the quick filter. Only the record's own time counts.
+echo '{"type":"user","cwd":"app","timestamp":"2025-01-01T08:59:59.999Z","message":{"timestamp":"2025-01-01T09:00:01Z","content":"no, old"}}' >> "$T/times/app/one.jsonl"
+corrections() { perl "${DR%/*}/sessions.pl" "$T/times" "2025-01-01T$1" "$T/metrics" app | sed -n 's/^- no, //p'; }
+is "inclusive start at a whole second" "$(corrections 09:00:00Z)" "$(printf '%s\n' 09:00:00Z 09:00:00.000Z 09:00:00.001Z 09:00:00.750Z 09:00:01Z)"
+is "inclusive start within a second" "$(corrections 09:00:00.001Z)" "$(printf '%s\n' 09:00:00.001Z 09:00:00.750Z 09:00:01Z)"
+
+# The newest chat offered both plugins. Vary only the installed catalog entries.
+mkdir -p "$T/off/app"
+echo '{"cwd":"app","timestamp":"2025-01-01T09:00:00Z","attachment":{"type":"skill_listing","names":["alpha:run","beta:run"]}}' > "$T/off/app/one.jsonl"
+check_plugins() {
+  local out
+  out=$(perl "${DR%/*}/tools.pl" "$T/off" "$HOME" "$T/installed" "$T/projects" "$T/names" "$T/managed")
+  is "$1: already off" "$(part 'Already off')" "- $2"
+  is "$1: still on" "$(part 'Too new to judge')" "- $3"
+}
+printf 'alpha\tfirst/alpha\toff\nbeta\tfirst/beta\toff\n' > "$T/installed"
+check_plugins "all off" "plugin alpha, plugin beta" none
+printf 'alpha\tfirst/alpha\toff\nbeta\tfirst/beta\ton\n' > "$T/installed"
+check_plugins "one off beside one on" "plugin alpha" "plugin beta"
+printf 'alpha\tsecond/alpha\ton\nbeta\tsecond/beta\toff\n' >> "$T/installed"
+check_plugins "one catalog on in either order" none "plugin alpha, plugin beta"
 
 cd "$T/repo one" && git init -q . && git config user.name t && git config user.email t@t && git config core.autocrlf false  # a checkout must give back the same bytes, on Windows too
 echo "rule one" > RULES.md; git add . && git commit -q -m "first"
@@ -540,7 +568,6 @@ printf '%s\n' "$list" '{"id":"off@shop","enabled":false,"installPath":"/x"}]' > 
 echo '{"deniedMcpServers":[{"serverName":"claude.ai Blocked One"}]}' > "$CLAUDE_CONFIG_DIR/settings.json"
 printf '#!/bin/sh\ncase "$*" in "plugin list --json") cat "%s" ;; *) exit 1 ;; esac\n' "$T/plugins.json" > "$T/bin/claude"
 cd "$T/plain"; out=$(bash "$DR" tools 2>&1)
-part() { awk -v h="## $1" 'index($0, h) == 1 { on = 1; next } /^## / { on = 0 } on' <<< "$out"; }
 has() { n=$((n + 1)); grep -qF -- "$2" <<< "$(part "$1")" || { echo "FAIL: tools, '$1' lacks '$2' -> $out"; fail=1; }; }
 hasnt() { n=$((n + 1)); ! grep -qF -- "$2" <<< "$(part "$1")" || { echo "FAIL: tools, '$1' shows '$2' -> $out"; fail=1; }; }
 C="Never used"
