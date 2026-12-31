@@ -31,6 +31,7 @@
 # room: the last lines say why, and the run is started again under a new name.
 # CX_LOW_OK: at 85% or more used, a run starts only with the user's OK for that task. CX_BUDGET and CX_LEAD name the
 # modes this task really runs in, for the log, when they differ from plans.md.
+# CX_PIN=1 hides the newer plugin notice for read, build, fix and limits. The current call always uses this script.
 set -u
 die() { echo "cx: $*" >&2; exit 2; }
 # Only a fix takes a session. Reject stray arguments before any setup or sign-in.
@@ -45,6 +46,52 @@ esac
 if (pwd -W) >/dev/null 2>&1; then  # Git Bash on Windows: C:/... paths, where upper and lower case are the same
   here() { pwd -W; }; norm() { tr 'A-Z' 'a-z'; }; spelled() { cygpath -m "$1"; }
 else here() { pwd -P; }; norm() { cat; }; spelled() { echo "$1"; }; fi
+# Check once, before any launches or account changes. Only an installed copy has version folders beside it.
+skill_dir=$(dirname "$0")
+newer_plugin() (
+  local dir
+  dir=$(CDPATH= cd -P -- "$skill_dir" && here) || return
+  # Keep Windows case matching local to this check and preserve the spelling of the path we print.
+  case "$dir" in [A-Za-z]:/*|//*) shopt -s nocasematch ;; esac
+  case "$0" in cx.sh|*/cx.sh|*\\cx.sh) ;; *) return ;; esac
+  case "$dir" in */codex-handoff/[0-9]*/skills/codex-handoff) ;; *) return ;; esac
+  perl -MJSON::PP -e '
+    use strict;
+    my $number = qr/[0-9]+\.[0-9]+\.[0-9]+/;
+    my ($cache, $running) = $ARGV[0] =~ m{\A([^\r\n]*/codex-handoff)/($number)/skills/codex-handoff\z}i or exit;
+    my $script = "skills/codex-handoff/cx.sh";
+    # Compare decimal digits directly. The version module caps each component at 2147483647.
+    sub newer {
+      my @left = split /\./, $_[0];
+      my @right = split /\./, $_[1];
+      for my $i (0..2) {
+        my ($x, $y) = ($left[$i], $right[$i]);
+        s/\A0+// for $x, $y;
+        my $order = length($x) <=> length($y) || $x cmp $y;
+        return $order > 0 if $order;
+      }
+      return 0;
+    }
+    sub installed {
+      my ($dir, $v) = @_;
+      my $file = "$dir/.claude-plugin/plugin.json";
+      return unless !-l $dir && -f "$dir/$script" && -r _ && -s _ && -f $file;
+      open my $f, "<", $file or return;
+      local $/;
+      my $plugin = eval { decode_json(scalar <$f>) };
+      return ref $plugin eq "HASH" && $plugin->{version} eq $v;
+    }
+    installed("$cache/$running", $running) or exit;
+    opendir my $dh, $cache or exit;
+    my $best = $running;
+    while (my $v = readdir $dh) {
+      next unless $v =~ /\A$number\z/ && newer($v, $best);
+      $best = $v if installed("$cache/$v", $v);
+    }
+    print qq(cx: running codex-handoff $running. Newer version $best installed. For the next call use "$cache/$best/$script"\n) if $best ne $running;
+  ' "$dir"
+)
+case "${1:-}" in read|build|fix|limits) [ "${CX_PIN:-}" = 1 ] || newer_plugin >&2 2>/dev/null || : ;; esac
 # The real path of a folder. In Git Bash, cd -P does not always follow a Windows junction, and Codex refuses to
 # write through one, so ask realpath or readlink first and fall back to cd -P.
 real() {
@@ -65,6 +112,35 @@ case "${1:-}" in plans|limits|announced|claude-week|resume|restart-check|finding
 esac
 H=${CODEX_HANDOFF_HOME:-$HOME/codex-handoff}; WT=${CODEX_HANDOFF_WORKTREES:-}
 for d in "$H" ${WT:+"$WT"}; do case "$d" in /*|[A-Za-z]:[/\\]*) ;; *) die "CODEX_HANDOFF_HOME and CODEX_HANDOFF_WORKTREES must be full paths: $d" ;; esac; done
+# set needs only plans.md. Check the whole argument before preparing any files or folders.
+if [ "${1:-}" = set ]; then
+  [ $# -eq 3 ] || die "usage: cx.sh set budget|lead <mode>"
+  case "$2" in budget) known="Codex-first|Claude-first|Best value|Two lanes|Max quality" ;; lead) known="Auto|Supervisor|Planner|Lead" ;; *) die "usage: cx.sh set budget|lead <mode>" ;; esac
+  # Even with -F, grep treats a newline as the start of another pattern.
+  case "$3" in *$'\n'*|*$'\r'*) die "$2 must be one of: $known" ;; esac
+  value=$(tr '|' '\n' <<< "$known" | LC_ALL=C grep -ixF -- "$3") || die "$2 must be one of: $known"
+  file="$H/plans.md"
+  [ -s "$file" ] || die "plans.md is not set up yet. Run cx.sh plans"
+  # Keep the exact original for the final comparison. The dot protects trailing newlines.
+  original=$(cat "$file" && printf .) || die "cannot read $file"
+  original=${original%.}
+  text=${original%$'\n'}  # the here-strings below supply one final newline
+  key="^[[:space:]]*$2[[:space:]]*:"
+  # Match plan's removal of every CR, even inside a key. Two matches give two line numbers.
+  set -o pipefail
+  row=$(tr -d '\r' <<< "$text" | grep -inE "$key" | cut -d: -f1) || row=
+  case "$row" in ''|*[!0-9]*) die "plans.md must have one '$2:' line. Run cx.sh plans" ;; esac
+  tmp=$(mktemp "$file.new.XXXXXX") || die "cannot write $file"
+  trap 'rm -f "$tmp"' EXIT
+  # Independently check every line of the replacement against the same snapshot.
+  awk -v row="$row" -v line="$2: $value" '
+    { sub(/\r$/, ""); if (NR == row) $0 = line; print }
+  ' <<< "$text" > "$tmp" &&
+    sed -e $'s/\r$//' -e "${row}s/.*/$2: $value/" <<< "$text" | cmp -s - "$tmp" || die "cannot write $file"
+  printf '%s' "$original" | cmp -s - "$file" || die "plans.md changed, try again"
+  mv -f "$tmp" "$file" || die "cannot write $file"
+  echo "cx: saved in $file: $2: $value"; exit 0
+fi
 mkdir -p "$H/runs" || die "cannot create $H/runs"
 home=$(cd "$H" && here) || die "cannot open $H"
 # Resolve the worktrees folder from the resolved home, so a link to the home folder (a Windows junction) works as in 1.2.0.
@@ -194,22 +270,29 @@ form() { perl -e '
   my ($answer, $changes) = @ARGV; my @l = lines($answer); my $from = 0;
   for my $i (0 .. $#l) { $from = $i + 1 if $l[$i] =~ /^[\s#>*_`]*ANSWERS[\s*_`:]*$/ }
   my (%a, %twice, @files); my %known = map { lc $_ => 1 } @ids;
+  sub has_reason {
+    my $why = shift;
+    return utf8::decode($why) && $why =~ /[\p{L}\p{N}]/ && $why !~ m{^\W*(?:n/?a|none)\W*$}i;
+  }
   for (@l[$from .. $#l]) {
     s/^[\s>]*(?:[-*]\s+)?\|?\s*//; next unless /\|/;
-    my ($id, $st, $f, $why) = map { s/^[\s*_`]+|[\s*_`]+$//g; $_ } split /\|/, $_, 4;
-    next unless defined $st; $id = lc $id; $id =~ s/^(?:point\s+|#)//; $id =~ s/[.:)*_`]+$//; $why = "" unless defined $why; $why =~ s/[\s|]+$//; $f = "" unless defined $f;
-    if ($id eq "other") { push @files, $f; next }
+    my ($id, $st, $f, $why) = split /\|/, $_, 4;
+    next unless defined $st; $why = "" unless defined $why; $f = "" unless defined $f;
+    $why =~ s/[\s|]+$//; # remove the table edge before stripping Markdown
+    for ($id, $st, $why) { s/^[\s*_`]+|[\s*_`]+$//g } # keep wildcards in file names
+    $id = lc $id; $id =~ s/^(?:point\s+|#)//; $id =~ s/[.:)*_`]+$//;
+    if ($id eq "other") { push @files, $f if lc $st eq "changed" && $f =~ /\S/ && has_reason($why); next }
     next unless $known{$id};
     $twice{$id} = 1 if $a{$id}; $a{$id} = [lc $st, $f, $why];
-    push @files, $f unless lc $st eq "skipped"; # a skipped finding explains no change
   }
   my (@none, @odd, @bare, %is); my $well = 0;
   for my $id (@ids) {
     my $x = $a{lc $id}; if (!$x) { push @none, $id; next }
-    my ($st, undef, $why) = @$x; my $empty = $why !~ /[A-Za-z0-9\x80-\xff]/ || $why =~ m{^(?:n/?a|none|-)$}i;
-    if ($twice{lc $id} || !grep { $_ eq $st } $good{$mode}, @{$rest{$mode}}) { push @odd, $id }
-    elsif ($empty) { push @bare, $id }
-    elsif ($st eq $good{$mode}) { $well++ }
+    my ($st, $f, $why) = @$x;
+    if ($twice{lc $id} || !grep { $_ eq $st } $good{$mode}, @{$rest{$mode}}) { push @odd, $id; next }
+    if (!has_reason($why)) { push @bare, $id; next }
+    push @files, $f unless $st eq "skipped"; # a skipped finding explains no change
+    if ($st eq $good{$mode}) { $well++ }
     else { push @{$is{$st}}, $id }
   }
   print "$well/", scalar @ids, "\n";
@@ -219,15 +302,28 @@ form() { perl -e '
   push @say, "answered twice or in another form: " . join(", ", @odd) if @odd;
   print "cx: answers: $well of ", scalar @ids, " points $good{$mode}", (@say ? ". LOOK AT THESE FIRST, before any review: " . join("; ", @say) : ", each with a check named. That is a claim, not evidence"), "\n";
   if ($mode eq "fix" && -e $changes) {
-    my @c = grep { length } lines($changes); my %named;
+    my @c = grep { length } lines($changes); my %named = map { $_ => 0 } @c;
+    s/^\s*(\*\*|`)((?:(?!\1).)+)\1\s*$/$2/ for @files; # one wrapper around a whole list
     for my $t (map { s/\[[^\]]*\]\(<?([^)>]*)>?\)/$1/g; split /[,;]|<br>/ } @files) {
-      $t =~ s/^[\s*_`(]+|[\s*_`)]+$//g; $t =~ s/\s+\([^)]*\)$//; $t =~ s{\\}{/}g; $t =~ s/(?::\d+(?:-\d+)?)+$//; $t =~ s{^\./}{}; next if $t eq "";
+      $t =~ s/^[\s(]+|[\s)]+$//g;
+      # Padding and line numbers can be inside or outside each Markdown wrapper.
+      while (!exists $named{$t}) {
+        last unless $t =~ s/^(\*\*|_|`)(.+)\1$/$2/ || $t =~ s/(?::\d+(?:-\d+)?)+$//;
+        $t =~ s/^\s+|\s+$//g;
+      }
+      $t =~ s/\s+\([^)]*\)$//; $t =~ s{\\}{/}g; $t =~ s{^\./}{}; next if $t eq "";
+      # Prefer the literal spelling. Only an explicit wildcard can explain multiple files.
+      if (exists $named{$t}) { $named{$t} = 1; next }
       my $re = join "[^/]*", map { quotemeta } split /\*/, $t, -1;
-      my @exact = grep { /^$re$/i } @c;
-      if (@exact) { $named{$_} = 1 for @exact; next }
+      my @match = grep { /^$re$/i } @c;
       # A shortened path counts only when it can mean one changed file; a full path may have the folder in front.
-      my @end = grep { m{/$re$}i || lc(substr($t, -length("/$_"))) eq lc "/$_" } @c;
-      if (@end == 1 || $t =~ /\*/) { $named{$_} = 1 for @end }
+      @match = grep { m{/$re$}i || lc(substr($t, -length("/$_"))) eq lc "/$_" } @c unless @match;
+      # A full path may break a tie only between case variants of the same repository path.
+      if (@match > 1 && $t !~ /\*/) {
+        next if grep { lc $_ ne lc $match[0] } @match;
+        @match = grep { substr($t, -length("/$_")) eq "/$_" } @match;
+      }
+      if (@match == 1 || $t =~ /\*/) { $named{$_} = 1 for @match }
     }
     my @un = grep { !$named{$_} } @c;
     if (@un) { my $more = @un > 20 ? " and " . (@un - 20) . " more" : ""; splice @un, 20 if @un > 20;
@@ -809,7 +905,7 @@ plans() {
 }
 if [ "${1:-}" = plans ]; then plans; exit 0; fi
 # The plugin version this script belongs to, so that tasks built with different versions can be compared.
-version=$(sed -n 's/.*"version"[^"]*"\([^"]*\)".*/\1/p' "$(dirname "$0")/../../.claude-plugin/plugin.json" 2>/dev/null | head -n 1); version=${version:-n/a}
+version=$(sed -n 's/.*"version"[^"]*"\([^"]*\)".*/\1/p' "$skill_dir/../../.claude-plugin/plugin.json" 2>/dev/null | head -n 1); version=${version:-n/a}
 flat() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
 # All three CSVs use the same task key. Escape % first so a literal %2C stays distinct from a comma.
 task_key() {
@@ -839,11 +935,11 @@ if [ "${1:-}" = findings ]; then
   for v in "$4" "$5"; do case "$v" in ''|*[!0-9]*) die "the two counts must be whole numbers: findings made, then findings confirmed" ;; esac; done
   [ "$5" -le "$4" ] || die "more findings confirmed ($5) than made ($4)"
   res="$home/review-results.csv"
-  was=$(tr -d '\r' < "$home/runs-log.csv" 2>/dev/null | TASK_KEY="$task" awk -F, -v r="$fname" '(":" $2) == (":" ENVIRON["TASK_KEY"]) && $3 == r { e = $5; k = $19 } END { print (e == "" ? "n/a" : e) "," (k == "" ? "n/a" : k) }')
+  was=$(tr -d '\r' < "$home/runs-log.csv" 2>/dev/null | TASK_KEY="$task" awk -F, -v r="$fname" '(":" $2) == (":" ENVIRON["TASK_KEY"]) && (":" $3) == (":" r) { e = $5; k = $19 } END { print (e == "" ? "n/a" : e) "," (k == "" ? "n/a" : k) }')
   locked_csv "$res" "$task" "$fname" "$(date -u +%Y-%m-%dT%H:%MZ),$task,$fname,${was:-n/a,n/a},$4,$5" <<'CSV' || exit 2
   res=$1 task=$2 fname=$3
   [ -s "$res" ] || echo "date,task,run,effort,tokens,found,confirmed" > "$res" || { echo "cx: cannot write $res" >&2; exit 2; }
-  if TASK_KEY="$task" awk -F, -v r="$fname" '(":" $2) == (":" ENVIRON["TASK_KEY"]) && $3 == r { hit = 1 } END { exit !hit }' "$res"; then
+  if TASK_KEY="$task" awk -F, -v r="$fname" '(":" $2) == (":" ENVIRON["TASK_KEY"]) && (":" $3) == (":" r) { hit = 1 } END { exit !hit }' "$res"; then
     echo "cx: the findings of '$fname' are already recorded in $res" >&2; exit 2
   fi
   echo "$4" >> "$res" || { echo "cx: cannot write $res" >&2; exit 2; }
@@ -978,18 +1074,6 @@ if [ "${1:-}" = limits ]; then
   early_resets
   if [ -e "$stopfile" ]; then stopped; else echo "cx: $(advice "$step" "$rd")"; fi
   exit 0
-fi
-# set: one mode in plans.md, the other lines as they are.
-if [ "${1:-}" = set ]; then
-  [ $# -eq 3 ] || die "usage: cx.sh set budget|lead <mode>"
-  case "$2" in budget) known="Codex-first|Claude-first|Best value|Two lanes|Max quality" ;; lead) known="Auto|Supervisor|Planner|Lead" ;; *) die "usage: cx.sh set budget|lead <mode>" ;; esac
-  value=$(tr '|' '\n' <<< "$known" | grep -ixF -- "$3") || die "$2 must be one of: $known"
-  [ -s "$home/plans.md" ] || die "plans.md is not set up yet. Run cx.sh plans"
-  [ "$(tr -d '\r' < "$home/plans.md" | grep -ciE "^[[:space:]]*$2[[:space:]]*:")" = 1 ] || die "plans.md must have one '$2:' line. Run cx.sh plans"
-  new=$(tr -d '\r' < "$home/plans.md" | awk -v k="$2" -v v="$value" '{ l = tolower($0) } l ~ "^[[:space:]]*" k "[[:space:]]*:" { print k ": " v; next } { print }') && [ -n "$new" ] || die "cannot read $home/plans.md"
-  { printf '%s\n' "$new" > "$home/plans.md.new" && mv -f "$home/plans.md.new" "$home/plans.md"; } 2>/dev/null
-  [ "$(plan "$2")" = "$value" ] || die "cannot write $home/plans.md"
-  echo "cx: saved in $home/plans.md: $2: $value"; exit 0
 fi
 # panel: the facts behind limits, account and restart-check for a program to read. Unlike limits, it never stops Codex
 # and saves nothing about the accounts.

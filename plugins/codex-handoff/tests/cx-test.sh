@@ -431,6 +431,33 @@ app west,review-1,high,987,3,2" ] ||
   { echo "FAIL: review accounting with a comma: $(cat "$H/review-results.csv")"; fail=1; }
 CLAUDE_CODE_SESSION_ID= t ok "finish the comma task" bash "$CX" piece done "$comma" claude codex 2 1 0 yes
 is "only the comma task's run and tokens" test "$(tail -1 "$H/pieces.csv" | cut -d, -f2,14,17)" = "app%2Cwest,1,321"
+
+# Numeric-looking task and run names keep their leading zeros. Log all four before looking any up.
+for task in 001 1; do
+  mkdir "$H/runs/$task"
+  printf 'start: %s\nsession: none\n' "$now" > "$H/runs/$task/piece.txt"
+  for run in 007 7; do echo "read $W" > "$H/runs/$task/$run-run.txt"; done
+done
+stamp=$(date -u +%Y-%m-%dT%H:%MZ)
+while read -r task run effort tokens; do
+  echo "$stamp,$task,$run,read,$effort,m,1,0,yes,ok,0%,0%,n/a,n/a,codex,b,l,s,$tokens,n/a,main,n/a,n/a" >> "$H/runs-log.csv"
+done <<'ROWS'
+001 007 max 11
+001 7 medium 22
+1 007 high 44
+1 7 xhigh 88
+ROWS
+for task in 001 1; do
+  for run in 007 7; do t ok "findings for $task/$run" bash "$CX" findings "$H/runs/$task" "$run" 2 1; done
+  CLAUDE_CODE_SESSION_ID= t ok "finish task $task" bash "$CX" piece done "$H/runs/$task" claude codex 4 2 0 yes
+done
+t no "repeat 001/007" "already recorded" bash "$CX" findings "$H/runs/001" 007 2 1
+is "each review keeps its own effort and tokens" test "$(tail -n 4 "$H/review-results.csv" | cut -d, -f2-)" = "001,007,max,11,2,1
+001,7,medium,22,2,1
+1,007,high,44,2,1
+1,7,xhigh,88,2,1"
+is "separate run counts and token totals" test "$(tail -n 2 "$H/pieces.csv" | cut -d, -f2,14,17)" = "001,2,33
+1,2,132"
 ;;
 access)
 # A run with no Claude model named is refused before Codex starts; every other test names one.
@@ -860,7 +887,47 @@ x 0 "a piece is recorded" ",b1," piece "$P1" claude codex 4 3 2 yes b1; n=$((n+1
 t no "a piece twice" "already in pieces.csv" piece "$P1" claude codex 4 3 2 yes; printf 'start: %s\nsession: sess-1\n' $((now - 60)) > "$P2/piece.txt"
 WHO=sess-2 piece "$P2" codex claude n/a n/a 0 no > /dev/null; n=$((n+1)); tail -n 1 "$H/pieces.csv" | grep -qE ',piece-two,n/a,.*,codex,claude,n/a,n/a,0,no,0,0,0,0,Opus,n/a,n/a,n/a,n/a,[0-9.]+$' || { echo "FAIL: another session's tokens -> $(tail -n 1 "$H/pieces.csv")"; fail=1; }
 mv "$T/log.keep" "$H/runs-log.csv"; rm -r "$P1" "$P2"
-cp "$H/plans.md" "$T/plans.keep"; x 0 "set a mode" "budget: Max quality" bash "$CX" set budget "max quality"; n=$((n+1)); [ "$(grep -v '^budget:' "$H/plans.md")" = "$(tr -d '\r' < "$T/plans.keep" | grep -v '^budget:')" ] && [ "$(grep -c '^budget: Max quality$' "$H/plans.md")" = 1 ] || { echo "FAIL: set changed other lines -> $(cat "$H/plans.md")"; fail=1; }
+# A refused mode must leave even comments and line endings alone.
+printf '# keep this comment\r\n' >> "$H/plans.md"
+cp "$H/plans.md" "$T/plans.keep"
+bad_mode() {
+  cp "$T/plans.keep" "$H/plans.md"
+  t no "set $1 with $2" "$1 must be one of" bash "$CX" set "$1" "$3"
+  is "set $1 with $2 left plans intact" cmp "$T/plans.keep" "$H/plans.md"
+}
+bad_mode budget "two modes" $'Best value\nTwo lanes'
+bad_mode budget "other text" $'Max quality\nother'
+bad_mode budget "extra words" "Two lanes please"
+bad_mode budget "a carriage return" $'Two lanes\r'
+bad_mode lead "two modes" $'Auto\nPlanner'
+bad_mode lead "other text" $'other\nLead'
+bad_mode lead "extra words" "Auto please"
+bad_mode lead "a carriage return" $'Planner\r'
+# Even a successful writer can produce a bad replacement.
+echo 'awk() { echo "budget: wrong"; }' > "$T/bad-replacement"
+BASH_ENV="$T/bad-replacement" t no "check before replacing plans" "cannot write" bash "$CX" set budget "Two lanes"
+is "bad replacement left plans intact" cmp "$T/plans.keep" "$H/plans.md"
+echo 'awk() { echo "budget: Two lanes"; }' > "$T/bad-replacement"
+BASH_ENV="$T/bad-replacement" t no "right mode but missing settings and comments" "cannot write" bash "$CX" set budget "Two lanes"
+is "truncated replacement left plans intact" cmp "$T/plans.keep" "$H/plans.md"
+printf 'budget: Best value\nbud\rget: Max quality\n' > "$T/duplicate"
+cp "$T/duplicate" "$H/plans.md"
+t no "duplicate budget after removing carriage returns" "must have one" bash "$CX" set budget "Two lanes"
+is "duplicate refusal left plans intact" cmp "$T/duplicate" "$H/plans.md"
+# Shift the chosen row after lookup, just as the writer starts.
+echo 'awk() { cp "$EDIT" "$HOME/codex-handoff/plans.md" && command awk "$@"; }' > "$T/edit-plans"
+for key in budget lead; do
+  printf 'lead: Planner\nbudget: Best value\n' > "$H/plans.md"
+  { echo '# added by another editor'; cat "$H/plans.md"; } > "$T/edited"
+  mode="Two lanes"; [ "$key" != lead ] || mode=Auto
+  EDIT="$T/edited" BASH_ENV="$T/edit-plans" t no "concurrent $key edit" "plans.md changed, try again" bash "$CX" set "$key" "$mode"
+  is "set $key kept the concurrent edit" cmp "$T/edited" "$H/plans.md"
+done
+cp "$T/plans.keep" "$H/plans.md"
+x 0 "mixed case budget" "budget: Max quality" bash "$CX" set budget "mAX QuaLity"
+x 0 "mixed case lead" "lead: Planner" bash "$CX" set lead "pLaNNeR"
+tr -d '\r' < "$T/plans.keep" | sed 's/^budget:.*/budget: Max quality/; s/^lead:.*/lead: Planner/' > "$T/plans.expected"
+is "only the two modes changed, in their usual spelling" cmp "$T/plans.expected" "$H/plans.md"
 x 0 "set two lanes" "budget: Two lanes" bash "$CX" set budget "two lanes"; x 0 "plans knows two lanes" "plans: ok" bash "$CX" plans; t no "set an unknown mode" "budget must be one of" bash "$CX" set budget "max"; t no "set another line" "usage" bash "$CX" set tighter claude; echo "budget: Best value" >> "$H/plans.md"; t no "set with two such lines" "must have one" bash "$CX" set budget Codex-first
 rm "$H/plans.md"; t no "set with no plans" "not set up yet" bash "$CX" set lead Auto; mv "$T/plans.keep" "$H/plans.md"
 else
@@ -1103,6 +1170,65 @@ lim "a record written with escapes" "week: 100% used"; rm "$H/codex-stopped.md" 
 rec 2026-12-18T23:10:03.000Z "$(win 20 $soon)" > "$O"; echo "not zstd data" > "$S/rollout-bad.jsonl.zst"; touch -t 203001010000 "$S/rollout-bad.jsonl.zst"
 lim "an unreadable newer file is named" "1 newer session file(s) could not be read to the end"; lim "and makes the step unknown" "step unknown"
 rm "$S/rollout-bad.jsonl.zst" "$O"
+
+# An open chat keeps running its original copy after an update.
+unset CX_PIN
+cache="$T/plugin cache/codex-handoff"; rel=skills/codex-handoff/cx.sh
+install_copy() {
+  mkdir -p "$cache/$1/skills/codex-handoff" "$cache/$1/.claude-plugin" &&
+    cp "$CX" "$cache/$1/$rel" &&
+    printf '{"version":"%s"}\n' "$1" > "$cache/$1/.claude-plugin/plugin.json"
+}
+install_copy 1.9.0 || exit 1
+old="$cache/1.9.0/$rel"
+full=$(cd "$cache" && { pwd -W 2>/dev/null || pwd -P; })
+case "$(uname)" in MINGW*|MSYS*) old=$(cygpath -w "$old") ;; esac
+bash "$CX" limits > "$T/baseline" || exit 1
+check_limits() {
+  bash "$2" limits > "$T/stdout" 2> "$T/stderr"; got=$?
+  n=$((n+1))
+  [ "$got" = 0 ] && cmp -s "$T/baseline" "$T/stdout" && cmp -s "$T/expected" "$T/stderr" ||
+    { echo "FAIL: $1 -> $got, stderr: $(cat "$T/stderr"), stdout: $(cat "$T/stdout")"; fail=1; }
+}
+: > "$T/expected"
+check_limits "only the running version" "$old"
+install_copy 1.8.9 || exit 1
+check_limits "only older versions" "$old"
+for v in 2.0.0 2.0.1 2.0.2 2.0.3; do install_copy "$v" || exit 1; done
+rm "$cache/2.0.0/$rel" "$cache/2.0.1/.claude-plugin/plugin.json"
+echo '{"version":"2.0.2"' > "$cache/2.0.2/.claude-plugin/plugin.json"
+echo '{"version":"2.0.4"}' > "$cache/2.0.3/.claude-plugin/plugin.json"
+check_limits "incomplete, broken or mismatched installs" "$old"
+install_copy 1.9.1 && install_copy 1.10.0 || exit 1
+CX_PIN=1 check_limits "pinned" "$old"
+install_copy checkout || exit 1
+echo '{"version":"1.9.0"}' > "$cache/checkout/.claude-plugin/plugin.json"
+check_limits "copy outside a version folder" "$cache/checkout/$rel"
+echo '{}' > "$cache/1.9.0/.claude-plugin/plugin.json"
+check_limits "unknown running version" "$old"
+install_copy 1.9.0 || exit 1
+notice="cx: running codex-handoff 1.9.0. Newer version 1.10.0 installed. For the next call use \"$full/1.10.0/$rel\""
+printf '%s\n' "$notice" > "$T/expected"
+check_limits "1.10 beats 1.9, one line on stderr only" "$old"
+case "$(uname)" in MINGW*|MSYS*)
+  check_limits "Windows script name with different case" "$full/1.9.0/skills/codex-handoff/CX.SH"
+  check_limits "Windows folders with different case" "$full/1.9.0/Skills/CODEX-HANDOFF/cx.sh"
+esac
+cache="$T/large versions/codex-handoff"
+install_copy 1.0.2147483647 && install_copy 1.0.2147483648 || exit 1
+full=$(cd "$cache" && { pwd -W 2>/dev/null || pwd -P; })
+printf 'cx: running codex-handoff 1.0.2147483647. Newer version 1.0.2147483648 installed. For the next call use "%s"\n' "$full/1.0.2147483648/$rel" > "$T/expected"
+check_limits "patch above the signed 32-bit limit" "$cache/1.0.2147483647/$rel"
+for mode in build fix; do
+  session=; [ "$mode" != fix ] || session=builder
+  t no "$mode still rejects a missing brief" "missing or empty brief" bash "$old" "$mode" "$R" missing "$W" ${session:+"$session"}
+  is "$mode gives the notice first" test "${out%%$'\n'*}" = "$notice"
+done
+mkdir -p "$T/backup"
+printf 'codex_backup: %s\n' "$T/backup" > "$H/plans.md"
+LIMITIN=main LIMITHIT="You've hit your usage limit." x 0 "read switches accounts" "went on with the backup account" bash "$old" read "$R" a "$R"
+is "one notice across both launches" test "$(grep -Fxc "$notice" <<< "$out")" = 1
+logged "the original script still ran" ',a,read,.*,backup,1\.9\.0,'
 ;;
 restart)
 # restart-check, in a folder of its own. A stand-in for the process list (ps, or powershell.exe on Windows) prints the
@@ -1159,6 +1285,82 @@ br() { { echo "brief of $1"; echo "$2"; } > "$R/$1-brief.md"; }
 out=$(bash -c 'exit 0'); is2() { d=$1; shift; n=$((n+1)); "$@" >/dev/null 2>&1 || { echo "FAIL: $d -> $out"; fail=1; }; }
 says() { n=$((n+1)); grep -qF -- "$1" <<< "$out" || { echo "FAIL: answers, $desc: no '$1' in: $out"; fail=1; }; }
 saysnot() { n=$((n+1)); ! grep -qF -- "$1" <<< "$out" || { echo "FAIL: answers, $desc: '$1' in: $out"; fail=1; }; }
+# Feed the real checker a list directly, even on disks that cannot hold both spellings.
+sed -n '/^form() {/,/"\$@"; }$/p' "$CX" > "$T/form.sh"
+. "$T/form.sh"
+check_fix() {
+  desc=$1; shift
+  A2 "$@" > "$T/report"
+  out=$(form check fix 1 "$T/report" "$T/changes")
+}
+printf '%s\n' src/Item.js src/item.js > "$T/changes"
+check_fix "exact spelling wins" '1 | fixed | src/item.js | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: src/Item.js."
+check_fix "exact spelling after a Windows folder" '1 | fixed | C:\repo\src\item.js | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: src/Item.js."
+check_fix "exact spelling after a Unix folder and before a line range" '1 | fixed | /repo/src/item.js:3-6 | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: src/Item.js."
+check_fix "neither spelling matches exactly" '1 | fixed | src/ITEM.js | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: src/Item.js, src/item.js."
+check_fix "a written wildcard can name both" '1 | fixed | src/*.js | tested'
+says "every file this round changed is named by an answer (2)"
+check_fix "a leading wildcard survives" '1 | fixed | *.js | tested'
+says "every file this round changed is named by an answer (2)"
+printf '%s\n' a/shared.js b/shared.js src/only.js lib/win.js > "$T/changes"
+check_fix "only the short shared name is ambiguous" '1 | fixed | shared.js, only.js, C:\repo\lib\WIN.js:7 | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: a/shared.js, b/shared.js."
+printf '%s\n' item.js a/src/item.js > "$T/changes"
+check_fix "a shortened path could also have a folder in front" '1 | fixed | src/item.js | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: item.js, a/src/item.js."
+check_fix "a literal path wins over a longer suffix match" '1 | fixed | item.js | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: a/src/item.js."
+printf '%s\n' item.js src/Item.js > "$T/changes"
+check_fix "different repository paths can both end a full path" '1 | fixed | /repo/src/item.js | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: item.js, src/Item.js."
+printf '%s\n' _config.yml _Config.yml > "$T/changes"
+check_fix "a leading underscore belongs to the file" '1 | fixed | _config.yml | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: _Config.yml."
+echo src/foo.js > "$T/changes"
+check_fix "a bold code span names a file" '1 | fixed | **`src/foo.js`** | tested'
+says "every file this round changed is named by an answer (1)"
+for path in 'SRC/FOO.JS' '` src/foo.js `' '** ` src/foo.js:7 ` **' '` **src/foo.js** `:3-6'; do
+  check_fix "one unambiguous name: $path" "1 | fixed | $path | tested"
+  says "every file this round changed is named by an answer (1)"
+done
+printf '%s\n' src/a.css src/b.css src/b.css.map > "$T/changes"
+for list in '**src/a.css, src/b.css**' '`src/a.css, src/b.css`' '`src/a.css`, `src/b.css`'; do
+  check_fix "one wrapper around a list: $list" "1 | fixed | $list | tested"
+  says "CHANGED, BUT NO ANSWER NAMES IT: src/b.css.map."
+done
+printf '%s\n' 'src/two words.js' src/twowords.js > "$T/changes"
+check_fix "padding is removed but a space inside a filename stays" '1 | fixed | ` src/two words.js ` | tested'
+says "CHANGED, BUT NO ANSWER NAMES IT: src/twowords.js."
+
+echo stray.txt > "$T/changes"
+for why in '**n/a** |' 'N/A.' '(none)' '—'; do
+  check_fix "placeholder in other" "| other | changed | stray.txt | $why"
+  says "CHANGED, BUT NO ANSWER NAMES IT: stray.txt."
+  check_fix "placeholder in a numbered answer" "| 1 | fixed | stray.txt | $why"
+  says "0/1"; says "CHANGED, BUT NO ANSWER NAMES IT: stray.txt."
+done
+check_fix "a reason in another alphabet" '1 | fixed | stray.txt | проверено'
+says "1/1"; says "every file this round changed is named by an answer (1)"
+for extra in 'skipped | stray.txt |' 'skipped | stray.txt | unrelated' 'changed | stray.txt |' 'changed | stray.txt | n/a' 'changed | | regenerated'; do
+  check_fix "invalid other: $extra" '1 | fixed | main.txt | tested' "other | $extra"
+  says "CHANGED, BUT NO ANSWER NAMES IT: stray.txt."
+done
+check_fix "valid other" '1 | fixed | main.txt | tested' 'other | changed | stray.txt | regenerated the list'
+says "every file this round changed is named by an answer (1)"
+for point in '1 | maybe | stray.txt | tested' '1 | fixed | stray.txt | none'; do
+  check_fix "invalid point: $point" "$point"
+  says "0/1"; says "CHANGED, BUT NO ANSWER NAMES IT: stray.txt."
+done
+check_fix "a valid but untested fix" '1 | not checked | stray.txt | no browser'
+says "not checked: 1"; says "every file this round changed is named by an answer (1)"
+printf '%s\n' stray.txt main.txt > "$T/changes"
+check_fix "neither duplicate explains a file" '1 | fixed | stray.txt | tested' '1 | fixed | main.txt | tested'
+says "0/1"; says "CHANGED, BUT NO ANSWER NAMES IT: stray.txt, main.txt."
+
 ver=$(sed -n 's/.*"version": "\([^"]*\)".*/\1/p' "$(dirname "$CX")/../../.claude-plugin/plugin.json")
 export SID=builder; echo brief > "$R/z1-brief.md"; was=$(wc -l < "$A"); t no "a build brief that names no points" "Answer each: 1-9, C1-C4" bash "$CX" build "$R" z1 "$W"
 n=$((n+1)); [ "$(grep -c exec "$A")" = "$(head -n "$was" "$A" | grep -c exec)" ] && [ ! -e "$R/z1-run.txt" ] || { echo "FAIL: Codex was started without an 'Answer each:' line"; fail=1; }
@@ -1178,6 +1380,7 @@ if [ "$2" = unix ]; then
   echo old > "$W/before.txt"; echo old > "$W/both.txt"; git -C "$W" add before.txt; mkdir -p "$W/src/x"; st=$(git -C "$W" status --short | grep before)
   br z7 "Answer each: 1-3"; desc="a fix that changed more than it names"
   out=$(CX_EXTRA_ROUND=z7 WRITES="both.txt src/x/new.js stray.txt .env" ANSWER="$(A2 '1 | fixed | [both.txt](/w/self/both.txt:4), new.js | the test fails without it' '2 | skipped | stray.txt | the finding is wrong: line 3 already checks it' '3 | fixed | nowhere.js | seen' )" bash "$CX" fix "$R" z7 "$W" builder 2>&1)
+  x=$?; is2 "an unexplained file leaves the finished fix successful" [ "$x" = 0 ]
   says "answers: 2 of 3 points fixed"; says "skipped: 2"; says "CHANGED, BUT NO ANSWER NAMES IT: stray.txt."; says "z7-changes.diff"; is2 "the round's own diff" grep -q "^+builder" "$R/z7-changes.diff"; is2 "without env files" [ "$(grep -c '^diff.*\.env' "$R/z7-changes.diff")" = 0 ]; is2 "without earlier work" [ "$(grep -c before.txt "$R/z7-changes.diff")" = 0 ]
   is2 "the index is as it was" [ "$st" = "$(git -C "$W" status --short | grep before)" ]; rm -f "$W/.env"
   br z8 "Answer each: 1"; desc="a fix that names everything"; out=$(CX_EXTRA_ROUND=z8 WRITES="both.txt stray.txt" ANSWER="$(A2 '1 | fixed | both.txt | seen' 'other | changed | ./stray.txt | the list is made from it')" bash "$CX" fix "$R" z8 "$W" builder 2>&1); says "every file this round changed is named by an answer (2)"; says "1 of 1 points fixed"
