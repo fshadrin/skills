@@ -15,6 +15,75 @@ fail=0; n=0
 t() { want=$1; desc=$2; why=$3; shift 3; out=$("$@" 2>&1); got=$?; n=$((n + 1))
   { [ "$want" = ok ] && [ "$got" = 0 ] || { [ "$want" = no ] && [ "$got" = 2 ]; }; } && grep -qF -- "$why" <<< "$out" || { echo "FAIL: $desc -> $got $out"; fail=1; }; }
 is() { n=$((n + 1)); [ "$2" = "$3" ] || { echo "FAIL: $1 -> '$2', not '$3'"; fail=1; }; }
+part() { awk -v h="## $1" 'index($0, h) == 1 { on = 1; next } /^## / { on = 0 } on' <<< "$out"; }
+
+# The corrections name each timestamp so a missing line cannot cancel out an extra one.
+mkdir -p "$T/times/app"
+for stamp in 08:59:59.999Z 09:00:00Z 09:00:00.000Z 09:00:00.001Z 09:00:00.750Z 09:00:01Z; do
+  printf '{"type":"user","cwd":"app","timestamp":"2025-01-01T%s","message":{"content":"no, %s"}}\n' "$stamp" "$stamp"
+done > "$T/times/app/one.jsonl"
+# A later nested timestamp gets this old line past the quick filter. Only the record's own time counts.
+echo '{"type":"user","cwd":"app","timestamp":"2025-01-01T08:59:59.999Z","message":{"timestamp":"2025-01-01T09:00:01Z","content":"no, old"}}' >> "$T/times/app/one.jsonl"
+corrections() { perl "${DR%/*}/sessions.pl" "$T/times" "2025-01-01T$1" "$T/metrics" app | sed -n 's/^- no, //p'; }
+is "inclusive start at a whole second" "$(corrections 09:00:00Z)" "$(printf '%s\n' 09:00:00Z 09:00:00.000Z 09:00:00.001Z 09:00:00.750Z 09:00:01Z)"
+is "inclusive start within a second" "$(corrections 09:00:00.001Z)" "$(printf '%s\n' 09:00:00.001Z 09:00:00.750Z 09:00:01Z)"
+
+# The newest chat offered both plugins. Vary only the installed catalog entries.
+mkdir -p "$T/off/app"
+echo '{"cwd":"app","timestamp":"2025-01-01T09:00:00Z","attachment":{"type":"skill_listing","names":["alpha:run","beta:run"]}}' > "$T/off/app/one.jsonl"
+check_plugins() {
+  local out
+  out=$(perl "${DR%/*}/tools.pl" "$T/off" "$HOME" "$T/installed" "$T/projects" "$T/names" "$T/managed")
+  is "$1: already off" "$(part 'Already off')" "- $2"
+  is "$1: still on" "$(part 'Too new to judge')" "- $3"
+}
+printf 'alpha\tfirst/alpha\toff\nbeta\tfirst/beta\toff\n' > "$T/installed"
+check_plugins "all off" "plugin alpha, plugin beta" none
+printf 'alpha\tfirst/alpha\toff\nbeta\tfirst/beta\ton\n' > "$T/installed"
+check_plugins "one off beside one on" "plugin alpha" "plugin beta"
+printf 'alpha\tsecond/alpha\ton\nbeta\tsecond/beta\toff\n' >> "$T/installed"
+check_plugins "one catalog on in either order" none "plugin alpha, plugin beta"
+
+# The two commits straddle midnight UTC. Both authors wrote before the review period.
+mkdir "$T/clock" && cd "$T/clock" && git init -q . || exit 1
+git config user.name t; git config user.email t@t; git config core.autocrlf false
+GIT_AUTHOR_DATE='2000-12-30T23:45:00+0200' GIT_COMMITTER_DATE='2001-01-01T05:25:00+0530' git commit -q --allow-empty -m "before midnight" || exit 1
+GIT_AUTHOR_DATE='2000-12-31T14:00:00-0800' GIT_COMMITTER_DATE='2001-01-01T09:05:00+0900' git commit -q --allow-empty -m "fix: after midnight" || exit 1
+bash "$DR" init > /dev/null || exit 1
+echo 978306600 > "$H/clock/last-review"  # 2000-12-31 23:50 UTC
+expected="- $(git rev-parse --short HEAD) 01-01 00:05 fix: after midnight
+- $(git rev-parse --short HEAD^) 12-31 23:55 before midnight"
+for zone in UTC0 EST5; do
+  out=$(TZ=$zone bash "$DR" collect)
+  is "Git labels commit times in $zone" "$(grep '^## Git ' <<< "$out")" "## Git (commit times in UTC)"
+  is "commit times and order in $zone" "$(grep 'midnight$' <<< "$out")" "$expected"
+  is "commits and fixes in $zone" "$(cut -d, -f2,3 "$H/clock/metrics.new")" "2,1"
+done
+
+# A blocked report stays due. The default folder is absent, then a custom one is available.
+blocked_report() {
+  is "$1: one reason" "$(sed -n '/^## Unused tools$/,/^$/p' <<< "$out")" "## Unused tools
+Cannot make the report on unused tools: $2."
+  is "$1: no recommendation" "$(grep -F 'dr.sh tools' <<< "$out")" ""
+  is "$1: report date unchanged" "$(cat "$H/_shared/tools-last" 2>/dev/null || echo never)" "${3:-never}"
+}
+blocked_report "missing folder" "no session records at $HOME/.claude/projects"
+t no "tools still needs a folder" "no session records at $HOME/.claude/projects" bash "$DR" tools
+export CLAUDE_CONFIG_DIR="$T/custom home"
+mkdir -p "$CLAUDE_CONFIG_DIR/projects"
+# Hide Perl from command -v as well as from calls, without hiding other programs in /usr/bin.
+without_perl() {
+  bash -c 'command() { [ "$*" != "-v perl" ] && builtin command "$@"; }
+           perl() { return 127; }
+           . "$0" "$@"' "$DR" "$@"
+}
+out=$(without_perl collect)
+blocked_report "missing Perl" "Perl is not installed"
+t no "tools still needs Perl" "Perl is needed to read the session records" without_perl tools
+printf '#!/bin/sh\necho "[]"\n' > "$T/bin/claude"
+t ok "report offered as soon as Perl is back with a custom folder" "it was never made). Run: dr.sh tools" bash "$DR" collect
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"
+unset CLAUDE_CONFIG_DIR
 
 cd "$T/repo one" && git init -q . && git config user.name t && git config user.email t@t && git config core.autocrlf false  # a checkout must give back the same bytes, on Windows too
 echo "rule one" > RULES.md; git add . && git commit -q -m "first"
@@ -30,7 +99,7 @@ t ok "a note" "note recorded" bash "$DR" note "the user said: run the tests, bef
 t no "an empty note" "say what to record" bash "$DR" note
 t ok "first collect" "First review here" bash "$DR" collect
 out=$(bash "$DR" collect)
-for want in "Commits: 2 on all local branches, 2 of them on the checked-out one." "Reverts and fixes among them: 1." "fix: a thing" "run the tests, before pushing" "First record of the tools" "git: git version"; do
+for want in "Commits: 2 on all local branches, 2 of them on the checked-out one." "Commits marked as a fix or a revert in their title: 1." "fix: a thing" "run the tests, before pushing" "First record of the tools" "git: git version"; do
   n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $out"; fail=1; }; done
 n=$((n + 1)); grep -q "## GitHub" <<< "$out" && { echo "FAIL: GitHub section without a GitHub remote"; fail=1; }
 git remote add origin https://github.com/example/example.git
@@ -47,12 +116,21 @@ case "$1 $2" in
       echo "$3"
     }
     case "$5 $6" in "--json "*databaseId*) ids=yes ;; *) ids=no ;; esac
+    if [ "$DR_TEST_MIXED" = yes ]; then
+      row 08 10 "failure Mixed on main"
+      row 07 11 "failure Incomplete on main"
+      row 06 12 "failure Empty on main"
+      row 05 13 "failure Unreadable on main"
+      row 04 14 "failure No evidence on main"
+      exit 0
+    fi
     if [ "$DR_TEST_MULTILINE" = yes ]; then
       row 08 31926489012 "failure Build
 and test on main"
       exit 0
     fi
     row 09 90 "success Build on main"
+    [ "$DR_TEST_CANCELLED" != yes ] || { row 08 91 "cancelled Build on main"; exit 0; }
     [ "$DR_TEST_GREEN" != yes ] || exit 0
     row 08 81 "failure Build and test on fix/one"
     row 01 99 "failure Build on main"
@@ -63,6 +141,11 @@ and test on main"
   "run view")
     echo "$*" >> "$HOME/views"
     case "$3" in
+      10) echo '{"jobs":[{"name":"Mac","conclusion":"cancelled"},{"name":"Test","conclusion":"failure","steps":[{"name":"Checks","conclusion":"failure"}]}]}' ;;
+      11) echo '{"jobs":[{"name":"Linux","conclusion":"cancelled"},{"name":"Windows"}]}' ;;
+      12) echo '{"jobs":[]}' ;;
+      13) echo 'invalid JSON' ;;
+      14) echo '{"jobs":[{"name":"Test","conclusion":"success"}]}' ;;
       81|31926489012) echo '{"jobs":[{"name":"Linux tests","conclusion":"failure","steps":[{"name":"Setup","conclusion":"success"},{"name":"Run checks","conclusion":"failure"}]}]}' ;;
       72) exit 1 ;;
       45) exit 124 ;; # timeout
@@ -73,10 +156,13 @@ and test on main"
   *) exit 1 ;;
 esac
 GH
+export DAILY_REVIEW_PROJECT=ci
+bash "$DR" init > /dev/null
 : > "$HOME/views"
 out=$(bash "$DR" collect)
 is "failed run names the failed job and step" "$(grep -F 'Linux tests' <<< "$out")" "  - Linux tests failed: Run checks"
-is "CI summary and newest five failures" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 7, failed: 6.
+is "CI summary and newest five reported failures" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 7, confirmed failures: 2, cancelled only: 1, not established: 3.
+Runs GitHub marked as failures before checking jobs:
 - 1 failure Build and test on fix/one
 - 5 failure Build on main
 - Build and test on fix/one (run 81)
@@ -90,18 +176,61 @@ is "CI summary and newest five failures" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out
   - Windows failed (no failed step reported)
 - Build on main (run 63)
   - Mac cancelled"
-is "all runs still count in metrics" "$(cut -d, -f4,5 "$R/metrics.new")" "7,6"
+is "all runs still count in metrics" "$(cut -d, -f4,5,10,11 "$H/ci/metrics.new")" "7,2,1,3"
 is "only five views, jobs only, newest first" "$(cat "$HOME/views")" "$(printf 'run view %s --json jobs\n' 81 72 45 54 63)"
+t ok "record the CI counts" "recorded" bash "$DR" record 0 none
+is "record keeps the split" "$(cut -d, -f4,5,10,11 "$H/ci/metrics.csv")" "7,2,1,3"
+t ok "weekly CI counts" "CI runs: 7, confirmed failures: 2 (28%), cancelled only: 1, not established: 3" bash "$DR" weekly
+# The fifth field in older records counted failures reported by GitHub.
+earlier=$(perl -MPOSIX -e 'print strftime "%Y-%m-%d", gmtime(time - 10*86400)')
+printf '%s,8,2,5,4,10,3,6,2\n%s,6,1,3,2,4,1,3,1\n' "$earlier" "$(date -u +%Y-%m-%d)" >> "$H/ci/metrics.csv"
+out=$(bash "$DR" weekly)
+is "old CI counts in a mixed week and an older week" "$(grep '^- CI runs:' <<< "$out")" "- CI runs: 10, confirmed failures: 2, cancelled only: 1, not established: 5 (2 from older records) (before: 5, confirmed failures: 0, cancelled only: 0, not established: 4 (4 from older records))"
+is "other fields still line up" "$(grep '^- Failed tool calls' <<< "$out")" "- Failed tool calls in sessions: 25% (before: 30%)"
+unset DAILY_REVIEW_PROJECT
+: > "$HOME/views"
+out=$(DR_TEST_MIXED=yes bash "$DR" collect)
+is "a failed job wins over a cancellation, incomplete evidence stays unknown" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out" | grep -E '^CI runs:|^  - ')" "CI runs: 5, confirmed failures: 1, cancelled only: 0, not established: 4.
+  - Test failed: Checks
+  - Linux cancelled
+  - No failed or cancelled job reported.
+  - Could not read job details.
+  - No failed or cancelled job reported."
+is "no retries on bad details" "$(cat "$HOME/views")" "$(printf 'run view %s --json jobs\n' 10 11 12 13 14)"
 : > "$HOME/views"
 out=$(DR_TEST_GREEN=yes bash "$DR" collect)
-is "no failures" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 1, failed: 0."
+is "no failures" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 1, confirmed failures: 0, cancelled only: 0, not established: 0."
 is "no view when nothing failed" "$(cat "$HOME/views")" ""
+out=$(DR_TEST_CANCELLED=yes bash "$DR" collect)
+is "a run that GitHub itself calls cancelled is counted" "$(grep '^CI runs:' <<< "$out")" "CI runs: 2, confirmed failures: 0, cancelled only: 1, not established: 0."
 out=$(DR_TEST_MULTILINE=yes bash "$DR" collect)
-is "a multiline workflow keeps its full name and branch" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 1, failed: 1.
+is "a multiline workflow keeps its full name and branch" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 1, confirmed failures: 1, cancelled only: 0, not established: 0.
+Runs GitHub marked as failures before checking jobs:
 - 1 failure Build and test on main
 - Build and test on main (run 31926489012)
   - Linux tests failed: Run checks"
 printf '#!/bin/sh\nexit 1\n' > "$T/bin/gh"
+
+# Check positive and negative titles separately so a false positive cannot mask a miss.
+mkdir "$T/titles" && cd "$T/titles" && git init -q . || exit 1
+git config user.name t; git config user.email t@t; git config core.autocrlf false
+bash "$DR" init > /dev/null
+for title in 'fix: a thing' 'Fix(parser): crash' 'daily-review: fix the skill description' 'hotfix: crash' 'Revert "change"' \
+             'ui: HOTFIX: crash' 'api: rEvErT change' 'fix: fix twice' 'Build Tools: fix caching'; do
+  git commit -q --allow-empty -m "$title" || exit 1
+done
+out=$(bash "$DR" collect)
+is "one count per marked title" "$(grep '^Commits marked' <<< "$out")" "Commits marked as a fix or a revert in their title: 9."
+is "all positive titles including multi-word parts" "$(cut -d, -f2,3 "$H/titles/metrics.new")" "9,9"
+for title in 'fixture setup' 'prefix change' 'fewer repairs' 'Release only after the tests pass' 'ui: fixes' 'hotfixes' 'reverted' 'mention a fix' \
+             'Build Tools: fixture setup'; do
+  git commit -q --allow-empty -m "$title" || exit 1
+done
+bash "$DR" collect > /dev/null
+bash "$DR" record 0 none > /dev/null
+is "whole words only, same stored fields" "$(cut -d, -f2,3 "$H/titles/metrics.csv")" "18,9"
+t ok "weekly marked titles" "Commits marked as a fix or a revert in their title: 50%" bash "$DR" weekly
+cd "$T/repo one" || exit 1
 
 # Claude Code's own session records: two sessions of this project, one of another, one line that is not JSON.
 S="$HOME/.claude/projects/some-slug"; mkdir -p "$S" "$HOME/.claude/projects/other"; ts=$(date -u +%Y-%m-%dT%H:%M:%S.000Z); here=$(pwd -P)
@@ -200,7 +329,7 @@ t ok "collect after a review" "No change in tools" bash "$DR" collect
 n=$((n + 1)); bash "$DR" collect | grep -q "First review here" && { echo "FAIL: a second review still says first"; fail=1; }
 t ok "close as done" "closed as done" bash "$DR" close "$id" done "the rule is in RULES.md and the tests ran before the next push"
 n=$((n + 1)); grep -qF "repo one: [rule] Run the tests, before pushing. Why: Tests catch what reading misses." "$H/_shared/proven.md" || { echo "FAIL: the proven change was not shared -> $(cat "$H/_shared/proven.md" 2>&1)"; fail=1; }
-t ok "weekly trend" "Fixes and reverts among commits: 25% (no earlier week yet)" bash "$DR" weekly
+t ok "weekly trend" "Commits marked as a fix or a revert in their title: 25% (no earlier week yet)" bash "$DR" weekly
 t ok "weekly trend of sessions" "Failed tool calls in sessions: 50%" bash "$DR" weekly
 t ok "weekly" "Changes staged: 1. Approved: 1. Rejected: 0. Proven and closed: 1." bash "$DR" weekly
 t ok "weekly counts the review" "Reviews: 1 (0 with no change proposed). Lessons kept: 1." bash "$DR" weekly
@@ -308,10 +437,132 @@ for want in "Runs: 2. Minutes: 15. Ended with an error: 1." "alpha: 2 runs, reac
 # Work on another branch counts, and plugin versions are read whatever marker stands before the name.
 cd "$T/repo one"; cur=$(git rev-parse --abbrev-ref HEAD); before=$(bash "$DR" collect | sed -n 's/^Commits: \([0-9]*\) on all.*/\1/p')
 git checkout -q -b side; git commit -q --allow-empty -m "side work"; git checkout -q "$cur"
-printf '#!/bin/sh\n[ "$1 $2" = "plugin list" ] || exit 1\nprintf "Installed plugins:\\n\\n  \\342\\235\\257 demo@cat\\n    Version: 1.2.3\\n    Scope: user\\n\\n  > other@cat\\n    Version: 0.4.0\\n"\n' > "$T/bin/claude"
+cat > "$T/bin/claude" <<'CLAUDE'
+#!/bin/sh
+case "$*" in
+  --version) echo "Claude ${DR_TOOL:-old}"; exit ;;
+  "plugin list --json")
+    case "$DR_LIST" in
+      legacy|legacyerror|legacystderr) echo "error: unknown option '--json'" >&2; exit 1 ;;
+      jsonstderr) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a","version":"1.0"}]'
+                  printf 'Loading...\r\033[2K\033[1GError: unable to list project plugins\n' >&2 ;;
+      textstderr|textnotice) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a"}]' ;;
+      pathless) echo '[{"id":"demo@cat","enabled":true,"installPath":"","version":"1.0"},
+                       {"id":"other@cat","enabled":false}]' ;;
+      two|one) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a"},
+                      {"id":"demo@cat","enabled":true,"installPath":"/b"}]' ;;
+      badpath) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a","version":"1.0"},
+                      {"id":"other@cat","enabled":true,"installPath":123,"version":"1.0"}]' ;;
+      noisyempty) echo '[]'; echo 'Warning: update available' >&2 ;;
+      partial) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a","version":"wrong"}]'; exit 1 ;;
+      timeout) exit 124 ;;
+      broken) echo '[{' ;;
+      unknown) echo '{"plugins":[]}' ;;
+      badrow) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a","version":"wrong"},{}]' ;;
+      empty) echo '[]' ;;
+      changed) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a","version":"new"}]' ;;
+      *) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a"},
+                {"id":"demo@cat","enabled":true,"installPath":"/b"},
+                {"id":"other@cat","enabled":false,"installPath":"/c","version":"0.4.0"}]' ;;
+    esac ;;
+  "plugin list")
+    case "$DR_LIST" in
+      textstderr|legacystderr) printf '> demo@cat\n  Version: 1.0\n'
+                               printf 'Update available\n  \033[31m\342\234\226 eRrOr:\033[0m unable to list project plugins\n' >&2 ;;
+      textnotice) printf '> demo@cat\n  Version: 1.0\n'
+                  printf 'Update available\nWarning: previous error resolved\n' >&2 ;;
+      pathless) printf '> other@cat\n  Version: 2.0\n' ;;
+      two) printf '> demo@cat\n  Version: 1.0\n> demo@cat\n  Version: 2.0\n' ;;
+      one) printf '> demo@cat\n  Version: 1.0\n' ;;
+      legacyerror) printf '> demo@cat\n  Version: 1.0\n  Error: unable to list project plugins\n' ;;
+      partial) printf '> demo@cat\n  Version: wrong\n'; exit 1 ;;
+      timeout) exit 124 ;;
+      junk) echo "unrecognized output" ;;
+      short) printf '> other@cat\n  Version: 0.4.0\n' ;;
+      valid) printf '* demo@cat\n  Version: 1.2.3\n> demo@cat\n  Version: 1.2.3\n' ;;
+      *) printf "Installed plugins:\r\n\n  \342\235\257 demo@cat\n    Version: 1.2.3\n    Scope: user\n\n  > other@cat\n    Version: 0.4.0\n"
+         [ "$DR_LIST" != textfail ] || exit 1 ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+CLAUDE
+export DR_LIST=legacy
 out=$(bash "$DR" collect)
 for want in "Commits: $((before + 1)) on all local branches, $before of them on the checked-out one." "- side: " "plugin demo@cat: 1.2.3" "plugin other@cat: 0.4.0"; do
   n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $out"; fail=1; }; done
+# Follow one project through collect and record. The text fallback has no installation paths.
+cd "$T/plain"
+DR_LIST=valid
+t ok "JSON with missing versions and a duplicate install" "plugin demo@cat: 1.2.3" bash "$DR" collect
+t ok "save the good list" "recorded" bash "$DR" record 0 none
+saved_plugins() { grep '^plugin ' "$H/plain/environment.txt"; }
+good="plugin demo@cat: 1.2.3
+plugin other@cat: 0.4.0"
+is "one row per plugin and version" "$(saved_plugins)" "$good"
+# A review made by the old text reader could have recorded both copies.
+echo "plugin demo@cat: 1.2.3" >> "$H/plain/environment.txt"
+t ok "an old duplicate is not a removal" "No change in tools or plugin versions" bash "$DR" collect
+t ok "save the normalized list" "recorded" bash "$DR" record 0 none
+export DR_TOOL=updated
+for DR_LIST in partial timeout broken unknown badrow junk short textfail; do
+  t ok "review survives $DR_LIST" "Saved:" bash "$DR" collect
+  is "$DR_LIST gives one warning" "$(grep -c 'Claude plugin list unavailable' <<< "$out")" 1
+  is "$DR_LIST reports no plugin changes" "$(grep -E '^- (before|now): plugin ' <<< "$out")" ""
+  t ok "record after $DR_LIST" "recorded" bash "$DR" record 0 none
+  is "$DR_LIST keeps the last good list" "$(saved_plugins)" "$good"
+  is "other tools still recorded after $DR_LIST" "$(grep '^claude:' "$H/plain/environment.txt")" "claude: Claude updated"
+done
+DR_LIST=changed
+t ok "real changes after failure" "Changed since" bash "$DR" collect
+is "one removal and one version change" "$(grep -E '^- (before|now): plugin ' <<< "$out")" "- before: plugin demo@cat: 1.2.3
+- before: plugin other@cat: 0.4.0
+- now: plugin demo@cat: new"
+t ok "record changes" "recorded" bash "$DR" record 0 none
+t ok "changes do not repeat" "No change in tools or plugin versions" bash "$DR" collect
+DR_LIST=empty
+t ok "successful empty list removes the last plugin" "- before: plugin demo@cat: new" bash "$DR" collect
+t ok "record empty list" "recorded" bash "$DR" record 0 none
+is "empty list persists" "$(saved_plugins)" ""
+DR_LIST=two
+t ok "two installations with distinct versions" "plugin demo@cat: 2.0" bash "$DR" collect
+t ok "record both versions" "recorded" bash "$DR" record 0 none
+both="plugin demo@cat: 1.0
+plugin demo@cat: 2.0"
+is "both versions saved" "$(saved_plugins)" "$both"
+for DR_LIST in one legacyerror badpath jsonstderr textstderr legacystderr; do
+  t ok "reject $DR_LIST" "Claude plugin list unavailable" bash "$DR" collect
+  is "$DR_LIST reports no plugin changes" "$(grep -E '^- (before|now): plugin ' <<< "$out")" ""
+  t ok "record after $DR_LIST" "recorded" bash "$DR" record 0 none
+  is "$DR_LIST keeps both versions" "$(saved_plugins)" "$both"
+done
+DR_LIST=noisyempty
+t ok "stderr warning does not hide successful empty JSON" "- before: plugin demo@cat: 2.0" bash "$DR" collect
+t ok "record empty JSON despite warning" "recorded" bash "$DR" record 0 none
+is "no plugins remain after successful empty JSON" "$(saved_plugins)" ""
+DR_LIST=textnotice
+t ok "a notice mentioning an error does not invalidate text" "- now: plugin demo@cat: 1.0" bash "$DR" collect
+DR_LIST=pathless
+t ok "collect accepts missing paths" "- now: plugin other@cat: 2.0" bash "$DR" collect
+t ok "record versions without paths" "recorded" bash "$DR" record 0 none
+is "JSON and text versions without paths" "$(saved_plugins)" "plugin demo@cat: 1.0
+plugin other@cat: 2.0"
+DR_LIST=valid
+t ok "tools saves enabled plugins" "Saved:" bash "$DR" tools
+DR_LIST=pathless
+t ok "tools accepts missing and empty paths" "Saved:" bash "$DR" tools
+for DR_LIST in jsonstderr legacystderr; do
+  t no "tools refuses $DR_LIST" "Claude plugin list unavailable" bash "$DR" tools
+done
+DR_LIST=partial
+t no "tools refuses a partial list" "Claude plugin list unavailable" bash "$DR" tools
+is "failed tools report keeps its plugin list" "$(cat "$H/_shared/tools-plugins")" demo
+DR_LIST=legacy
+t ok "legacy Claude can still report unused tools" "Saved:" bash "$DR" tools
+is "legacy text without enabled states keeps the enabled list" "$(cat "$H/_shared/tools-plugins")" demo
+DR_LIST=legacyerror
+t no "tools refuses legacy text containing an error" "Claude plugin list unavailable" bash "$DR" tools
+rm -f "$H/_shared/tools-last" "$H/_shared/tools-plugins"
+unset DR_LIST DR_TOOL
 printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"
 
 # A change written into another checkout: the main one stays as it was, and undo works there.
@@ -540,7 +791,6 @@ printf '%s\n' "$list" '{"id":"off@shop","enabled":false,"installPath":"/x"}]' > 
 echo '{"deniedMcpServers":[{"serverName":"claude.ai Blocked One"}]}' > "$CLAUDE_CONFIG_DIR/settings.json"
 printf '#!/bin/sh\ncase "$*" in "plugin list --json") cat "%s" ;; *) exit 1 ;; esac\n' "$T/plugins.json" > "$T/bin/claude"
 cd "$T/plain"; out=$(bash "$DR" tools 2>&1)
-part() { awk -v h="## $1" 'index($0, h) == 1 { on = 1; next } /^## / { on = 0 } on' <<< "$out"; }
 has() { n=$((n + 1)); grep -qF -- "$2" <<< "$(part "$1")" || { echo "FAIL: tools, '$1' lacks '$2' -> $out"; fail=1; }; }
 hasnt() { n=$((n + 1)); ! grep -qF -- "$2" <<< "$(part "$1")" || { echo "FAIL: tools, '$1' shows '$2' -> $out"; fail=1; }; }
 C="Never used"
@@ -571,13 +821,28 @@ rm -r "$P"/*; t ok "tools without records" "No chat in the records" bash "$DR" t
 # Collect says when the report is due: at first, after 30 days, and a week after a plugin was added.
 cd "$T/app"; due="The report on unused tools is due"
 t ok "the report on tools is fresh" "Environment" bash "$DR" collect; n=$((n + 1)); ! grep -qF "$due" <<< "$out" || { echo "FAIL: the report on tools is due right after it was made"; fail=1; }
+is "a fresh report has no advice" "$(grep -E '^## Unused tools|dr\.sh tools' <<< "$out")" ""
 ago() { echo $(( $(date -u +%s) - $1 * 86400 )) > "$H/_shared/tools-last"; }
-ago 31; t ok "the report on tools after a month" "$due" bash "$DR" collect
+ago 30; t ok "the report on tools after a month" "$due (it was last made 30 days ago). Run: dr.sh tools" bash "$DR" collect
 ago 8; out=$(bash "$DR" collect); n=$((n + 1)); ! grep -qF "$due" <<< "$out" || { echo "FAIL: due after 8 days with nothing new"; fail=1; }
-grep -v '^legal' "$H/_shared/tools-plugins" > "$T/p" && cp "$T/p" "$H/_shared/tools-plugins"; t ok "the report on tools after a new plugin" "$due" bash "$DR" collect
+grep -v '^legal' "$H/_shared/tools-plugins" > "$T/p" && cp "$T/p" "$H/_shared/tools-plugins"
+ago 7; last_report=$(cat "$H/_shared/tools-last")
+out=$(CLAUDE_CONFIG_DIR="$T/missing" bash "$DR" collect)
+blocked_report "custom folder overrides the existing default" "no session records at $T/missing/projects" "$last_report"
+out=$(without_perl collect)
+blocked_report "seven-day plugin check without Perl" "Perl is needed to check for new plugins" "$last_report"
+t ok "the report on tools after a new plugin" "$due (new since the last one: legal). Run: dr.sh tools" bash "$DR" collect
 ago 3; out=$(bash "$DR" collect); n=$((n + 1)); ! grep -qF "$due" <<< "$out" || { echo "FAIL: due 3 days after the last one"; fail=1; }
+out=$(without_perl collect)
+is "no plugin check before a week even without Perl" "$(grep -E '^## Unused tools|dr\.sh tools' <<< "$out")" ""
 rm "$H/_shared/tools-last"; t ok "the report on tools for the first time" "$due" bash "$DR" collect
-printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"; unset CLAUDE_CONFIG_DIR; cd "$T/repo one"
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"
+t ok "no advice while the plugin list is unavailable" "Cannot make the report on unused tools: the Claude plugin list is unavailable." bash "$DR" collect
+rm "$T/bin/claude"; cp "$H/_shared/tools-plugins" "$T/p"
+t ok "advice where there is no claude command" "$due" bash "$DR" collect
+t ok "tools works without a claude command" "No chat in the records" bash "$DR" tools
+is "tools without a claude command keeps the enabled list" "$(cat "$H/_shared/tools-plugins")" "$(cat "$T/p")"; rm "$H/_shared/tools-last"
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"; chmod +x "$T/bin/claude"; unset CLAUDE_CONFIG_DIR; cd "$T/repo one"
 
 # The session line: silent where the project is not set up, one line where it is.
 HOOK="$(dirname "$DR")/../../hooks/session-line.sh"

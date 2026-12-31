@@ -87,7 +87,7 @@ These one-line records are what the next review learns from.
 
 ## The weekly roll-up
 
-`dr.sh weekly` gives the numbers for the last seven days, with a comparison against the seven days before: the share of fixes among commits, failed CI runs, failed tool calls, and how often the user had to stop or correct Claude. Say plainly whether the project is getting better by these numbers, and do not explain away a number that got worse. Add, in under 150 words: whether more changes were closed than created, the lessons that repeated, rules that a check now makes unnecessary, and anything applied but still not proven. When fixes, or the times the user had to correct Claude, went up, say that the checks need work before the jobs get bigger. If the same lesson keeps repeating without a change that sticks, say so plainly.
+`dr.sh weekly` gives the numbers for the last seven days, with a comparison against the seven days before: the share of commits marked as a fix or a revert, confirmed CI failures (cancelled runs and runs that could not be checked stand apart), failed tool calls, and how often the user had to stop or correct Claude. Say plainly whether the project is getting better by these numbers, and do not explain away a number that got worse. Add, in under 150 words: whether more changes were closed than created, the lessons that repeated, rules that a check now makes unnecessary, and anything applied but still not proven. When fixes, or the times the user had to correct Claude, went up, say that the checks need work before the jobs get bigger. If the same lesson keeps repeating without a change that sticks, say so plainly.
 
 ## Bigger jobs
 
