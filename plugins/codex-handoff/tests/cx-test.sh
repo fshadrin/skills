@@ -1170,6 +1170,65 @@ lim "a record written with escapes" "week: 100% used"; rm "$H/codex-stopped.md" 
 rec 2026-12-18T23:10:03.000Z "$(win 20 $soon)" > "$O"; echo "not zstd data" > "$S/rollout-bad.jsonl.zst"; touch -t 203001010000 "$S/rollout-bad.jsonl.zst"
 lim "an unreadable newer file is named" "1 newer session file(s) could not be read to the end"; lim "and makes the step unknown" "step unknown"
 rm "$S/rollout-bad.jsonl.zst" "$O"
+
+# An open chat keeps running its original copy after an update.
+unset CX_PIN
+cache="$T/plugin cache/codex-handoff"; rel=skills/codex-handoff/cx.sh
+install_copy() {
+  mkdir -p "$cache/$1/skills/codex-handoff" "$cache/$1/.claude-plugin" &&
+    cp "$CX" "$cache/$1/$rel" &&
+    printf '{"version":"%s"}\n' "$1" > "$cache/$1/.claude-plugin/plugin.json"
+}
+install_copy 1.9.0 || exit 1
+old="$cache/1.9.0/$rel"
+full=$(cd "$cache" && { pwd -W 2>/dev/null || pwd -P; })
+case "$(uname)" in MINGW*|MSYS*) old=$(cygpath -w "$old") ;; esac
+bash "$CX" limits > "$T/baseline" || exit 1
+check_limits() {
+  bash "$2" limits > "$T/stdout" 2> "$T/stderr"; got=$?
+  n=$((n+1))
+  [ "$got" = 0 ] && cmp -s "$T/baseline" "$T/stdout" && cmp -s "$T/expected" "$T/stderr" ||
+    { echo "FAIL: $1 -> $got, stderr: $(cat "$T/stderr"), stdout: $(cat "$T/stdout")"; fail=1; }
+}
+: > "$T/expected"
+check_limits "only the running version" "$old"
+install_copy 1.8.9 || exit 1
+check_limits "only older versions" "$old"
+for v in 2.0.0 2.0.1 2.0.2 2.0.3; do install_copy "$v" || exit 1; done
+rm "$cache/2.0.0/$rel" "$cache/2.0.1/.claude-plugin/plugin.json"
+echo '{"version":"2.0.2"' > "$cache/2.0.2/.claude-plugin/plugin.json"
+echo '{"version":"2.0.4"}' > "$cache/2.0.3/.claude-plugin/plugin.json"
+check_limits "incomplete, broken or mismatched installs" "$old"
+install_copy 1.9.1 && install_copy 1.10.0 || exit 1
+CX_PIN=1 check_limits "pinned" "$old"
+install_copy checkout || exit 1
+echo '{"version":"1.9.0"}' > "$cache/checkout/.claude-plugin/plugin.json"
+check_limits "copy outside a version folder" "$cache/checkout/$rel"
+echo '{}' > "$cache/1.9.0/.claude-plugin/plugin.json"
+check_limits "unknown running version" "$old"
+install_copy 1.9.0 || exit 1
+notice="cx: running codex-handoff 1.9.0. Newer version 1.10.0 installed. For the next call use \"$full/1.10.0/$rel\""
+printf '%s\n' "$notice" > "$T/expected"
+check_limits "1.10 beats 1.9, one line on stderr only" "$old"
+case "$(uname)" in MINGW*|MSYS*)
+  check_limits "Windows script name with different case" "$full/1.9.0/skills/codex-handoff/CX.SH"
+  check_limits "Windows folders with different case" "$full/1.9.0/Skills/CODEX-HANDOFF/cx.sh"
+esac
+cache="$T/large versions/codex-handoff"
+install_copy 1.0.2147483647 && install_copy 1.0.2147483648 || exit 1
+full=$(cd "$cache" && { pwd -W 2>/dev/null || pwd -P; })
+printf 'cx: running codex-handoff 1.0.2147483647. Newer version 1.0.2147483648 installed. For the next call use "%s"\n' "$full/1.0.2147483648/$rel" > "$T/expected"
+check_limits "patch above the signed 32-bit limit" "$cache/1.0.2147483647/$rel"
+for mode in build fix; do
+  session=; [ "$mode" != fix ] || session=builder
+  t no "$mode still rejects a missing brief" "missing or empty brief" bash "$old" "$mode" "$R" missing "$W" ${session:+"$session"}
+  is "$mode gives the notice first" test "${out%%$'\n'*}" = "$notice"
+done
+mkdir -p "$T/backup"
+printf 'codex_backup: %s\n' "$T/backup" > "$H/plans.md"
+LIMITIN=main LIMITHIT="You've hit your usage limit." x 0 "read switches accounts" "went on with the backup account" bash "$old" read "$R" a "$R"
+is "one notice across both launches" test "$(grep -Fxc "$notice" <<< "$out")" = 1
+logged "the original script still ran" ',a,read,.*,backup,1\.9\.0,'
 ;;
 restart)
 # restart-check, in a folder of its own. A stand-in for the process list (ps, or powershell.exe on Windows) prints the

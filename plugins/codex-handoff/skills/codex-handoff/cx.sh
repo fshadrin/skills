@@ -31,6 +31,7 @@
 # room: the last lines say why, and the run is started again under a new name.
 # CX_LOW_OK: at 85% or more used, a run starts only with the user's OK for that task. CX_BUDGET and CX_LEAD name the
 # modes this task really runs in, for the log, when they differ from plans.md.
+# CX_PIN=1 hides the newer plugin notice for read, build, fix and limits. The current call always uses this script.
 set -u
 die() { echo "cx: $*" >&2; exit 2; }
 # Only a fix takes a session. Reject stray arguments before any setup or sign-in.
@@ -45,6 +46,52 @@ esac
 if (pwd -W) >/dev/null 2>&1; then  # Git Bash on Windows: C:/... paths, where upper and lower case are the same
   here() { pwd -W; }; norm() { tr 'A-Z' 'a-z'; }; spelled() { cygpath -m "$1"; }
 else here() { pwd -P; }; norm() { cat; }; spelled() { echo "$1"; }; fi
+# Check once, before any launches or account changes. Only an installed copy has version folders beside it.
+skill_dir=$(dirname "$0")
+newer_plugin() (
+  local dir
+  dir=$(CDPATH= cd -P -- "$skill_dir" && here) || return
+  # Keep Windows case matching local to this check and preserve the spelling of the path we print.
+  case "$dir" in [A-Za-z]:/*|//*) shopt -s nocasematch ;; esac
+  case "$0" in cx.sh|*/cx.sh|*\\cx.sh) ;; *) return ;; esac
+  case "$dir" in */codex-handoff/[0-9]*/skills/codex-handoff) ;; *) return ;; esac
+  perl -MJSON::PP -e '
+    use strict;
+    my $number = qr/[0-9]+\.[0-9]+\.[0-9]+/;
+    my ($cache, $running) = $ARGV[0] =~ m{\A([^\r\n]*/codex-handoff)/($number)/skills/codex-handoff\z}i or exit;
+    my $script = "skills/codex-handoff/cx.sh";
+    # Compare decimal digits directly. The version module caps each component at 2147483647.
+    sub newer {
+      my @left = split /\./, $_[0];
+      my @right = split /\./, $_[1];
+      for my $i (0..2) {
+        my ($x, $y) = ($left[$i], $right[$i]);
+        s/\A0+// for $x, $y;
+        my $order = length($x) <=> length($y) || $x cmp $y;
+        return $order > 0 if $order;
+      }
+      return 0;
+    }
+    sub installed {
+      my ($dir, $v) = @_;
+      my $file = "$dir/.claude-plugin/plugin.json";
+      return unless !-l $dir && -f "$dir/$script" && -r _ && -s _ && -f $file;
+      open my $f, "<", $file or return;
+      local $/;
+      my $plugin = eval { decode_json(scalar <$f>) };
+      return ref $plugin eq "HASH" && $plugin->{version} eq $v;
+    }
+    installed("$cache/$running", $running) or exit;
+    opendir my $dh, $cache or exit;
+    my $best = $running;
+    while (my $v = readdir $dh) {
+      next unless $v =~ /\A$number\z/ && newer($v, $best);
+      $best = $v if installed("$cache/$v", $v);
+    }
+    print qq(cx: running codex-handoff $running. Newer version $best installed. For the next call use "$cache/$best/$script"\n) if $best ne $running;
+  ' "$dir"
+)
+case "${1:-}" in read|build|fix|limits) [ "${CX_PIN:-}" = 1 ] || newer_plugin >&2 2>/dev/null || : ;; esac
 # The real path of a folder. In Git Bash, cd -P does not always follow a Windows junction, and Codex refuses to
 # write through one, so ask realpath or readlink first and fall back to cd -P.
 real() {
@@ -857,7 +904,7 @@ plans() {
 }
 if [ "${1:-}" = plans ]; then plans; exit 0; fi
 # The plugin version this script belongs to, so that tasks built with different versions can be compared.
-version=$(sed -n 's/.*"version"[^"]*"\([^"]*\)".*/\1/p' "$(dirname "$0")/../../.claude-plugin/plugin.json" 2>/dev/null | head -n 1); version=${version:-n/a}
+version=$(sed -n 's/.*"version"[^"]*"\([^"]*\)".*/\1/p' "$skill_dir/../../.claude-plugin/plugin.json" 2>/dev/null | head -n 1); version=${version:-n/a}
 flat() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
 # All three CSVs use the same task key. Escape % first so a literal %2C stays distinct from a comma.
 task_key() {
