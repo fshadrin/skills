@@ -11,6 +11,6 @@ Run this in Bash (Git Bash on Windows), with the number of hours added only if t
 bash "${CLAUDE_PLUGIN_ROOT}/skills/codex-handoff/cx.sh" restart-check
 ```
 
-Then say in one or two plain sentences what it means: restart now, or wait and for about how long. The check covers Codex only, as its last line says. If this session itself has work in progress that a restart would cut off (a test run, a server, an unsaved change, a step half done), say so too. Claim nothing about other sessions' work: the check cannot see it.
+Then say in one or two plain sentences whether to restart now or how long to wait. Tell the user the check covers handoff runs and visible `codex exec` processes but can't see active chats in the Codex desktop app. Mention any work a restart would interrupt in this session (a test, a server, an unsaved change, a step half done). Claim nothing about other sessions' work.
 
 Start, stop and change nothing from this command: no Codex run, no `cx.sh resume`, no ending of a process, and no restart.

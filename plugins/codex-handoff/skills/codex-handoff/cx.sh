@@ -33,6 +33,15 @@
 # modes this task really runs in, for the log, when they differ from plans.md.
 set -u
 die() { echo "cx: $*" >&2; exit 2; }
+# Only a fix takes a session. Reject stray arguments before any setup or sign-in.
+case "${1:-}" in
+  build|read) [ "$#" -eq 4 ] || die "usage: cx.sh $1 <run-folder> <name> <work-folder>" ;;
+  fix)
+    if [ "$#" -ne 5 ] || [ -z "${5:-}" ]; then
+      [ -n "${5:-}" ] || echo "cx: fix needs the build's session id" >&2
+      die "usage: cx.sh fix <run-folder> <name> <work-folder> <session-id>"
+    fi ;;
+esac
 if (pwd -W) >/dev/null 2>&1; then  # Git Bash on Windows: C:/... paths, where upper and lower case are the same
   here() { pwd -W; }; norm() { tr 'A-Z' 'a-z'; }; spelled() { cygpath -m "$1"; }
 else here() { pwd -P; }; norm() { cat; }; spelled() { echo "$1"; }; fi
@@ -1160,7 +1169,6 @@ case "$mode" in
          case "$name" in review-[2-9]|review-[2-9][!0-9]*|review-[1-9][0-9]*) effort=${CX_EFFORT:-high} ;; esac
          case "$name" in review*) [ "$(rounds 'review*' read)" -le "$allowed" ] || over "$((allowed + 1)) reviews" ;; esac ;;
   fix)   limit=3600 effort=${CX_EFFORT:-high}
-         [ -n "$session" ] || die "fix needs the build's session id"
          mine=no
          # The session must be the one a build in this worktree started, not an id that only appears in its output.
          for f in "$run"/*-run.txt; do
@@ -1385,29 +1393,37 @@ if [ -n "$may_change" ]; then files_before=$(outside_files before) || files_befo
 begun=$(date +%s)
 launch "$session" "$given" "$limit"
 [ "$result" != limit ] || snapshot
-cut=
+cut=; retry="Nothing is lost: start it again under a new name with a brief that says to go on from the work in the worktree"
 if [ "$result" = limit ] && [ -n "$switched" ]; then
-  # Go on with the other account at once, in the time this run has left: in the same conversation, or where that does
-  # not work, in a new one that gets the brief, the last messages and the worktree.
+  # Go on with the other account in the time this run has left. Prefer the same conversation.
   from=$acct; to=$(other "$acct"); left=$((limit - (now - begun)))
   if [ "$left" -lt 300 ]; then cut="under 5 minutes of this run's time were left"
   elif [ "$ost" = 3 ] && ! low_ok; then cut="85% or more of the $to account is used too, so ask the user first (CX_LOW_OK=$(basename "$run"))"
   else
     use "$to"; why=$(signed_in 2>&1) || { cut="the $to account can't be used. ${why#cx: }"; use "$from"; }
+    # A failed copy is not a missing session. Keep the original run and its logs intact.
+    if [ -z "$cut" ] && [ -n "$sid" ] && ! bring "$sid"; then
+      use "$from"; cut="session $sid could not be copied to the $to account"
+      retry="No new conversation started because work may already have been done. Check the worktree and the logs in $run before continuing."
+    fi
   fi
   if [ -z "$cut" ]; then
     use "$from"; log_run "$name-part1"; use "$to"
     for f in .jsonl .md -stderr.txt; do [ ! -e "$run/$name$f" ] || mv "$run/$name$f" "$run/$name-part1$f"; done
-    old=$sid; same=no; [ -z "$old" ] || ! bring "$old" || [ -z "$(find "$sessions/" "${sessions%/sessions}/archived_sessions/" -name "rollout-*$old*.jsonl" 2>/dev/null | head -n 1)" ] || same=yes
+    old=$sid; same=no; [ -z "$old" ] || [ -z "$(find "$sessions/" "${sessions%/sessions}/archived_sessions/" -name "rollout-*$old*.jsonl" 2>/dev/null | head -n 1)" ] || same=yes
     sleep 1  # the records of the two parts are told apart by their time, in whole seconds
     if [ "$same" = yes ]; then
       before=$orec; write_carry same
       launch "$old" "$run/$name-carry.md" "$left" "cx: THE LIMIT OF THE $(tr 'a-z' 'A-Z' <<< "$from") ACCOUNT IS REACHED. The run goes on with the $to account, in the same conversation"
       left=$((limit - (now - begun)))
-      # The other account may not be able to read the conversation. That fails before any turn is completed.
-      if [ "$result" = failed ] && ! grep -qx 'turn completed' <<< "$ev" && [ "$rc" -ne 124 ] && [ "$rc" -ne 137 ] && [ "$left" -ge 300 ]; then
+      # Codex reports a missing thread on stderr before writing any events.
+      if [ "$result" = failed ] && [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && [ "$rc" -ne 137 ] && [ "$left" -ge 300 ] &&
+         [ -f "$run/$name.jsonl" ] && [ -r "$run/$name.jsonl" ] && [ ! -s "$run/$name.jsonl" ] && [ ! -s "$run/$name.md" ] &&
+         perl -e 'my $id = shift; while (<STDIN>) { exit 0 if /\bno rollout found for thread id \Q$id\E(?:\s|$)/ } exit 1' -- "$old" < "$run/$name-stderr.txt"; then
         log_run "$name-part2"; for f in .jsonl .md -stderr.txt; do [ ! -e "$run/$name$f" ] || mv "$run/$name$f" "$run/$name-part2$f"; done
         same=no; sleep 1
+      elif [ "$result" = failed ]; then
+        echo "cx: could not resume session $old. No new conversation started because work may already have been done. Check the worktree and the logs in $run before continuing." >&2
       fi
     fi
     if [ "$same" = no ]; then
@@ -1455,6 +1471,6 @@ printf '%s' "$checked"
 if [ -n "$unsaved" ]; then echo "$unsaved" >&2; [ "$result" = ok ] || exit 3
 elif [ -e "$stopfile" ]; then stopped >&2; [ "$result" = ok ] || exit 3
 elif [ -n "$cut" ]; then
-  echo "cx: the $acct account's limit is reached, and the run could not go on by itself: $cut. Nothing is lost: start it again under a new name with a brief that says to go on from the work in the worktree" >&2; exit 4
+  echo "cx: the $acct account's limit is reached, and the run could not go on by itself: $cut. $retry" >&2; exit 4
 elif [ -n "$switched" ]; then echo "cx: the $acct account's limit is reached. The next runs use the $(other "$acct") account" >&2; fi
 [ "$result" = ok ]
