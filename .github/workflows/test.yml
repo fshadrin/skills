@@ -17,6 +17,8 @@ jobs:
           fetch-depth: 0
       - name: The check catches the mistakes it is for
         run: bash .github/scripts/docs-check-test.sh
+      - name: Compare plugin revisions on throwaway records
+        run: bash .github/scripts/real-try-test.sh
       # On a pull request, also: a change to what a plugin ships needs a line in its CHANGELOG.md.
       - name: Change notes, version and command list
         run: bash .github/scripts/docs-check.sh ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
