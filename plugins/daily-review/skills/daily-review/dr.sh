@@ -67,7 +67,7 @@ plugin_list() {
     return "$rc"
   }
   [ -z "$err" ] || perl -CS -ne '
-    s/\e\[[0-9;:]*m//g;
+    s/\e\[[0-9;:?]*[A-Za-z]//g;
     exit 1 if /^[\s\p{P}\p{S}\p{M}]*error\b/i;
   ' <<< "$err"
 } 3>&1
@@ -91,12 +91,12 @@ read_plugins() { # Set installed to tab-separated id, folder, on/off and optiona
       exit 1 unless ref $p eq "HASH" && JSON::PP::is_bool($p->{enabled});
       my ($id, $path, $v) = ($p->{id}, $p->{installPath}, $p->{version} // "");
       exit 1 if ref $id || $id !~ /^[^\s:@\0]+@[^\s:@\0]+\z/;
-      # Only tools uses the folder. A supplied path must still be a string.
-      if ($ARGV[0] eq "collect" && !exists $p->{installPath}) { $path = "" }
-      elsif (encode_json([$path]) !~ /^\["/ || $path !~ /^[^\t\r\n\0]+\z/) { exit 1 }
+      # Built-in plugins have no folder, and a synced one can have an empty one. A supplied path must be a string.
+      $path //= "";
+      exit 1 if encode_json([$path]) !~ /^\["/ || $path =~ /[\t\r\n\0]/;
       exit 1 if ref $v || $v =~ /[\s\0]/;
       print join("\t", $id, $path, ($p->{enabled} ? "on" : "off"), $v), "\n";
-    }' "$cmd" <<< "$raw" 2>/dev/null) || { installed=; return 1; }
+    }' <<< "$raw" 2>/dev/null) || { installed=; return 1; }
 }
 tool_plugins() { # tools.pl uses the short name, folder and state, once per installation.
   awk -F'\t' 'NF { sub(/@.*/, "", $1); print $1 "\t" $2 "\t" $3 }' <<< "$installed"
@@ -437,6 +437,7 @@ collect)
               printf -v details '%s- %s (run %s)\n%s\n' "$details" "${run#failure }" "$id" "${result#*$'\n'}"
             done < <(awk -F '\t' '$3 ~ /^failure /' <<< "$rows" | sort -r | head -5)
             ciunknown=$((reported - cifailed - cicancelled))
+            cicancelled=$((cicancelled + $(grep -c '^cancelled ' <<< "$runs")))  # GitHub names most cancelled runs itself
             echo "CI runs: $ciruns, confirmed failures: $cifailed, cancelled only: $cicancelled, not established: $ciunknown."
             if [ "$reported" != 0 ]; then
               echo "Runs GitHub marked as failures before checking jobs:"
@@ -545,7 +546,11 @@ collect)
         [ -z "$added" ] || due="new since the last one: ${added% }"
       fi
     fi
-    [ -z "$due" ] || blocked=$sessions_unavailable
+    if [ -n "$due" ]; then
+      blocked=$sessions_unavailable
+      # Without the claude command the report still works, only without the list.
+      [ -n "$blocked" ] || [ -z "$unavailable" ] || ! command -v claude > /dev/null 2>&1 || blocked="the Claude plugin list is unavailable"
+    fi
     if [ -n "$due" ] || [ -n "$blocked" ]; then
       echo; echo "## Unused tools"
       if [ -n "$blocked" ]; then echo "Cannot make the report on unused tools: $blocked."
@@ -774,8 +779,12 @@ tools)  # for the whole computer, so it needs no project that is set up. It only
   [ -d "$logs/projects" ] || die "no session records at $logs/projects"
   command -v perl > /dev/null 2>&1 || die "Perl is needed to read the session records"
   # Legacy text can confirm a successful list but does not guarantee paths or enabled states.
-  read_plugins && { [ -z "$legacy" ] || plugin_versions >/dev/null; } ||
-    die "Claude plugin list unavailable. The previous tools report was kept."
+  # With no claude command (only the desktop app) there is no list to read: the report is made without it.
+  if ! command -v claude > /dev/null 2>&1; then installed=; legacy=yes
+  else
+    read_plugins && { [ -z "$legacy" ] || plugin_versions >/dev/null; } ||
+      die "Claude plugin list unavailable. The previous tools report was kept."
+  fi
   S="$home/_shared"; mkdir -p "$S" && tool_plugins > "$S/tools-installed.new" || die "cannot write $S"
   for p in "$home"/*/project-root; do [ -f "$p" ] || continue; p=${p%/project-root}; printf '%s\t%s\n' "$(basename "$p")" "$(cat "$p/project-root")"; done > "$S/tools-projects.new"
   out="$S/tools-$today.md"

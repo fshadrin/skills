@@ -5,9 +5,9 @@ What changed in each version of daily-review, newest first. Dates are the day th
 ## 0.3.5 (2026-12-31)
 
 - **A plugin list that cannot be read no longer looks like removed plugins.** The review says once that the list was unavailable, keeps the last good record and goes on. The report on unused tools stops instead of replacing the previous one.
-- **Cancelled GitHub runs no longer count as failures.** The facts and the weekly numbers keep confirmed failures, cancelled runs and runs that could not be checked apart. The five newest runs that GitHub marks as failed are looked up. Numbers from before this version are named as older records.
+- **Cancelled GitHub runs no longer count as failures.** The facts and the weekly numbers keep confirmed failures, cancelled runs and runs that could not be checked apart. The five newest runs that GitHub marks as failed are looked up. Failures counted by an older version are named as such.
 - **Repairs named after a part are counted,** such as `login: fix the button`. The line now says what it counts: commits marked as a fix or a revert in their title.
-- **The report on unused tools is only advised where it can run.** Without Perl or session records the review says what is missing.
+- **The daily review advises the report on unused tools only where it can run.** Without Perl, session records or a readable plugin list it says what is missing.
 - **Commit times are shown in UTC,** like the rest of the facts.
 - A message sent at exactly the moment the period starts is counted, and plugins stay "off" in the report on unused tools when every plugin is switched off.
 

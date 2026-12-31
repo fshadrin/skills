@@ -128,6 +128,7 @@ and test on main"
       exit 0
     fi
     row 09 90 "success Build on main"
+    [ "$DR_TEST_CANCELLED" != yes ] || { row 08 91 "cancelled Build on main"; exit 0; }
     [ "$DR_TEST_GREEN" != yes ] || exit 0
     row 08 81 "failure Build and test on fix/one"
     row 01 99 "failure Build on main"
@@ -198,6 +199,8 @@ is "no retries on bad details" "$(cat "$HOME/views")" "$(printf 'run view %s --j
 out=$(DR_TEST_GREEN=yes bash "$DR" collect)
 is "no failures" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 1, confirmed failures: 0, cancelled only: 0, not established: 0."
 is "no view when nothing failed" "$(cat "$HOME/views")" ""
+out=$(DR_TEST_CANCELLED=yes bash "$DR" collect)
+is "a run that GitHub itself calls cancelled is counted" "$(grep '^CI runs:' <<< "$out")" "CI runs: 2, confirmed failures: 0, cancelled only: 1, not established: 0."
 out=$(DR_TEST_MULTILINE=yes bash "$DR" collect)
 is "a multiline workflow keeps its full name and branch" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 1, confirmed failures: 1, cancelled only: 0, not established: 0.
 Runs GitHub marked as failures before checking jobs:
@@ -440,9 +443,9 @@ case "$*" in
     case "$DR_LIST" in
       legacy|legacyerror|legacystderr) echo "error: unknown option '--json'" >&2; exit 1 ;;
       jsonstderr) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a","version":"1.0"}]'
-                  echo 'Error: unable to list project plugins' >&2 ;;
+                  printf '\033[2K\033[1GError: unable to list project plugins\n' >&2 ;;
       textstderr|textnotice) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a"}]' ;;
-      pathless) echo '[{"id":"demo@cat","enabled":true,"version":"1.0"},
+      pathless) echo '[{"id":"demo@cat","enabled":true,"installPath":"","version":"1.0"},
                        {"id":"other@cat","enabled":false}]' ;;
       two|one) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a"},
                       {"id":"demo@cat","enabled":true,"installPath":"/b"}]' ;;
@@ -543,7 +546,9 @@ is "JSON and text versions without paths" "$(saved_plugins)" "plugin demo@cat: 1
 plugin other@cat: 2.0"
 DR_LIST=valid
 t ok "tools saves enabled plugins" "Saved:" bash "$DR" tools
-for DR_LIST in jsonstderr legacystderr pathless; do
+DR_LIST=pathless
+t ok "tools accepts missing and empty paths" "Saved:" bash "$DR" tools
+for DR_LIST in jsonstderr legacystderr; do
   t no "tools refuses $DR_LIST" "Claude plugin list unavailable" bash "$DR" tools
 done
 DR_LIST=partial
@@ -829,7 +834,13 @@ ago 3; out=$(bash "$DR" collect); n=$((n + 1)); ! grep -qF "$due" <<< "$out" || 
 out=$(without_perl collect)
 is "no plugin check before a week even without Perl" "$(grep -E '^## Unused tools|dr\.sh tools' <<< "$out")" ""
 rm "$H/_shared/tools-last"; t ok "the report on tools for the first time" "$due" bash "$DR" collect
-printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"; unset CLAUDE_CONFIG_DIR; cd "$T/repo one"
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"
+t ok "no advice while the plugin list is unavailable" "Cannot make the report on unused tools: the Claude plugin list is unavailable." bash "$DR" collect
+rm "$T/bin/claude"; cp "$H/_shared/tools-plugins" "$T/p"
+t ok "advice where there is no claude command" "$due" bash "$DR" collect
+t ok "tools works without a claude command" "No chat in the records" bash "$DR" tools
+is "tools without a claude command keeps the enabled list" "$(cat "$H/_shared/tools-plugins")" "$(cat "$T/p")"; rm "$H/_shared/tools-last"
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"; chmod +x "$T/bin/claude"; unset CLAUDE_CONFIG_DIR; cd "$T/repo one"
 
 # The session line: silent where the project is not set up, one line where it is.
 HOOK="$(dirname "$DR")/../../hooks/session-line.sh"
