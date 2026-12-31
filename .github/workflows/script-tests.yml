@@ -86,7 +86,7 @@ jobs:
           ls "$root/hooks/hooks.json" "$root/hooks/codex-guard.sh" "$root/hooks/bin/codex" "$root/hooks/session-line.sh" "$root/commands/limits.md" "$root/commands/plans.md" "$root/commands/mode.md" "$root/commands/restart-check.md"
           # restart-check with this system's real process list: nothing runs, then a process that looks like a Codex run.
           out=$(CODEX_HANDOFF_HOME="$RUNNER_TEMP/restart-home" /bin/bash "$root/skills/codex-handoff/cx.sh" restart-check); echo "$out"
-          grep -q 'restart: SAFE for Codex' <<< "$out"
+          grep -q 'restart: No active Codex run found' <<< "$out"
           if [ "$RUNNER_OS" = Windows ]; then cmd.exe //c "ping -n 20 127.0.0.1 > nul & rem codex.exe exec x" & else sh -c 'sleep 20; : codex exec x' & fi
           sleep 3; out=$(CODEX_HANDOFF_HOME="$RUNNER_TEMP/restart-home" /bin/bash "$root/skills/codex-handoff/cx.sh" restart-check); echo "$out"
           grep -q 'restart: WAIT' <<< "$out"; grep -q 'belong to no open run' <<< "$out"

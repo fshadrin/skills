@@ -124,7 +124,7 @@ You need Claude Code 2.1.286 or later. It draws in the terminal, in the Code tab
 
 ### Commands and the stop guard
 
-In Claude Code the plugin adds four commands: `/codex-handoff:limits` shows Codex's usage and whether it is stopped, `/codex-handoff:plans` shows or changes your saved plans, `/codex-handoff:mode` shows or switches the modes, and `/codex-handoff:restart-check` lists runs a restart could interrupt and tasks to resume afterwards. It checks handoff runs and visible `codex exec` processes but can't see active chats in the Codex desktop app or Claude's own work.
+In Claude Code the plugin adds four commands: `/codex-handoff:limits` shows Codex's usage and whether it is stopped, `/codex-handoff:plans` shows or changes your saved plans, `/codex-handoff:mode` shows or switches the modes, and `/codex-handoff:restart-check` lists runs a restart could interrupt and tasks to resume afterwards. It checks handoff runs and visible `codex exec` processes. It can miss active runs, especially if it can't list processes, and it can't see Claude's own work. Even if it finds nothing, check the Codex app and other terminals for work in progress before restarting.
 
 While Codex is stopped at its limit, a plain `codex` command from Claude's shell is refused until you say it may run again. This is a reminder for a session that forgot, not a lock: a call by full path gets past it, and the script's own stop check still applies. When there is something to say, a session also opens with one line: that Codex is stopped, or how much of its limit was used after the last logged run. These need the plugin: a copied skill folder has neither the commands nor the reminders.
 
