@@ -5,9 +5,11 @@ Reusable skills for Claude Code and Codex, by [fshadrin](https://github.com/fsha
 | Skill | What it does |
 | --- | --- |
 | [codex-handoff](plugins/codex-handoff/README.md) | Claude briefs. Codex builds. Claude checks the work. |
-| [daily-review](plugins/daily-review/README.md) | A daily review of any project: lessons, decisions and one proposed change a day. You approve every change. |
+| [daily-review](plugins/daily-review/README.md) | Saves lessons and decisions automatically. Proposes up to one change a day and applies it only with your approval. |
 
 ## Install
+
+On Windows, install Git Bash before setting up daily-review. Without it, the plugin can't show a message.
 
 In Claude Code:
 

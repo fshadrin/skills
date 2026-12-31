@@ -2,13 +2,13 @@
 description: Set this project up for a daily review and offer a daily schedule
 ---
 
-1. Run this in Bash (Git Bash on Windows) from the project's folder and show the output:
+1. On Windows, install Git Bash before setup. Without it, the plugin can't show a message. Run this in Bash from the project's folder and show the output:
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/skills/daily-review/dr.sh" init
 ```
 
-2. Say in two sentences what happens now: a review once a day reads what happened, keeps lessons and decisions, and proposes one change, which is applied only after the user's yes. Records are kept in the folder the script printed, outside the project.
+2. Tell the user the review saves records without asking in the local folder shown above. If they set `DAILY_REVIEW_HOME`, choose a folder outside every repository. The review proposes up to one change a day and applies it only after their yes.
 
 3. Offer the daily schedule and ask for a time of day. Then:
    - If this session has a tool that creates scheduled tasks, create one: daily at that time, on this computer, in this project's folder, with the instructions `/daily-review:review`. Tell the user what was created and where to see it.

@@ -2,7 +2,7 @@
 
 A daily review that makes any project, and the setup around it, a little better each day.
 
-Once a day Claude reads what happened, keeps the lessons and the decisions, and proposes **one change**. You say yes or no. Nothing is changed without your yes.
+Once a day Claude reviews what happened and saves lessons and decisions without asking. It proposes up to **one change** a day and applies it only if you say yes.
 
 It works in any folder: a code repository, a folder of documents, with or without Git.
 
@@ -15,7 +15,7 @@ Most lessons are lost when a session ends. The same mistake comes back a week la
 1. **Collect.** A script gathers the facts since the last review. No AI runs in this step.
 2. **Follow up.** Changes applied earlier are checked first: are they really in effect?
 3. **Learn.** Four questions against the facts: what was meant to happen, what happened, why the difference, what should change. At most three lessons are kept.
-4. **Propose.** One change is staged as a diff. The most lasting form that fits is chosen:
+4. **Propose.** If a change is worth making, Claude stages it for you to review. It chooses the most lasting form that fits:
 
    | Form | Example |
    | --- | --- |
@@ -92,6 +92,8 @@ The next review learns from these. Decisions are also listed in the weekly roll-
 
 ## Install
 
+**On Windows, install Git Bash before setup.** It comes with Git for Windows. Without Git Bash, the plugin can't show a message.
+
 In Claude Code:
 
 ```
@@ -116,7 +118,7 @@ It sets the project up and offers a daily schedule.
 | `/daily-review:pending` | Show the changes that wait for your answer |
 | `/daily-review:approve` | Apply a proposed change |
 | `/daily-review:reject` | Drop a proposed change |
-| `/daily-review:undo` | Take an applied change back |
+| `/daily-review:undo` | Restore files or record a manual undo |
 | `/daily-review:weekly` | The last seven days in numbers, with what repeated |
 | `/daily-review:bigger` | Propose one bigger job for this project, and the checks it needs first |
 | `/daily-review:tools` | Connectors, plugins and skills that no chat used, and what they cost |
@@ -125,24 +127,26 @@ You can also just answer in words: "yes, apply it", "no", "show me the diff".
 
 ## Safety
 
-- **Nothing changes without your yes.** A proposed change is a copy in the plugin's own folder until you approve it. A scheduled run never approves.
-- **One change a day.**
-- **Checked before it is applied.** If a file changed since the change was staged, nothing is written.
-- **Undo works even after a change is closed.** The files must still match what daily-review wrote, and the saved copies must be intact. Undo removes a file only if daily-review recorded that it created it. Older changes that added files need to be undone by hand.
-- **The script reads session records locally.** Claude receives a summary that can include short excerpts from your messages and errors. The script can also query GitHub. Codex run totals and the unused-tools report cover all projects on this computer.
-- **Nothing is committed for you.** Approved files are written to disk; committing is yours.
-- **Records stay out of your repository.** They are kept in `~/daily-review/<project>`. Set `DAILY_REVIEW_HOME` to keep them elsewhere.
-- **A change is closed only when it is proven in effect**, with the evidence written down. A change with no proof after seven days is dropped.
-- **One project at a time.** A review never changes another project.
+- **Only proposals need your yes.** The review saves its own records automatically. It writes the proposed files only after you approve. A scheduled run never approves.
+- **Check the paths.** A proposal can name files outside the project, including settings shared with other projects. `--in` redirects only project files to another worktree. Outside files are written at their original paths.
+- **One proposal a day by default.** Pending, open and rejected proposals staged today (UTC) count toward the limit. Closed proposals do not.
+- **All destinations are checked first.** With `--in`, the script checks project files in the chosen worktree. If any destination differs from what the script saw at staging, none are written. If all pass, the script writes one file at a time. If a write fails, earlier writes stay in place. The error names the failed file and tells you to check the earlier ones.
+- **Undo can restore files even after a change is closed.** Files must still match what daily-review wrote, and saved copies must be intact. Undo removes a file only if daily-review recorded that it created it. Undo older file additions by hand. If the proposal named no files, undo the work by hand too.
+- **Treat the records as private.** The facts Claude reads can include unredacted parts of commands, error messages and your messages. Proposals keep full copies of the files they change, including settings files.
+- **The script reads sessions locally.** It can also query GitHub. Codex run totals and the unused-tools report cover all projects on this computer.
+- **Nothing is committed for you.** You decide when to commit.
+- **Dropping a change does not undo it.** A review marks a change `done` with proof or `dropped` if it gives up or finds no proof after seven days.
 
 ## Where things are kept
+
+Records stay on this computer in `~/daily-review/<project>` by default. If you set `DAILY_REVIEW_HOME`, choose a local folder outside every repository.
 
 ```
 ~/daily-review/<project>/
   facts/<date>.md     the collected facts of each review
   pending/<id>/       proposed changes that wait for you
   open/<id>/          applied, not yet proven
-  closed/<id>/        proven, or dropped
+  closed/<id>/        proven, dropped or undone
   rejected/<id>/      rejected by you
   lessons.md          one line per lesson
   decisions.md        one line per decision, with its reason
@@ -160,7 +164,7 @@ Two projects whose folders have the same name need `DAILY_REVIEW_PROJECT` set to
 ## Limits
 
 - A scheduled task on your computer runs only while the Claude desktop app is open and the computer is awake. A missed run is caught up once.
-- An unattended run may stop at a permission prompt the first time, because the records are outside the project folder. Allow it once.
+- Claude Code may ask for permission to write outside the project on the first run. This can stop an unattended review.
 - The plugin cannot create the schedule by itself: Claude Code plugins cannot ship one. `/daily-review:setup` creates it with you.
 - It does not measure what a review costs in Claude usage.
 - How well a review reads a folder of non-code work has had little testing.
@@ -169,6 +173,6 @@ Two projects whose folders have the same name need `DAILY_REVIEW_PROJECT` set to
 
 ## Requirements
 
-Claude Code, and Bash (on Windows: Git Bash, which comes with Git for Windows). Perl, which comes with Git Bash and macOS, is needed to read the session records. Git and the `gh` tool are optional and add more facts.
+Claude Code and Bash. Perl, which comes with Git Bash and macOS, is needed to read the session records. Git and the `gh` tool are optional and add more facts.
 
 MIT licensed. See [LICENSE](../../LICENSE).

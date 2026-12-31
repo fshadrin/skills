@@ -2,6 +2,16 @@
 
 What changed in each version of daily-review, newest first. Dates are the day the version reached `main` (UTC).
 
+## 0.3.6 (2026-12-31)
+
+Only the guides change; the script stays the same.
+
+- **They say more exactly what is written without asking.** The review saves its own records by itself. Only the proposed change waits for your yes.
+- **They name the limits of a yes.** A proposal can name files outside the project, and `--in` does not redirect those. If a write fails halfway, the files written before it stay.
+- **They name what undo cannot do:** changes without files, and files added by older versions, are taken back by hand. Dropping a change does not undo it.
+- **They say that the records are private:** the facts can hold parts of commands, errors and messages, and a proposal holds full copies of the files it changes.
+- On Windows, install Git Bash before the setup. Without it the plugin cannot show a message.
+
 ## 0.3.5 (2026-12-31)
 
 - **A plugin list that cannot be read no longer looks like removed plugins.** The review says once that the list was unavailable, keeps the last good record and goes on. The report on unused tools stops instead of replacing the previous one.
