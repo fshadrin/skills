@@ -1327,12 +1327,17 @@ for path in 'SRC/FOO.JS' '` src/foo.js `' '** ` src/foo.js:7 ` **' '` **src/foo.
   check_fix "one unambiguous name: $path" "1 | fixed | $path | tested"
   says "every file this round changed is named by an answer (1)"
 done
+printf '%s\n' src/a.css src/b.css src/b.css.map > "$T/changes"
+for list in '**src/a.css, src/b.css**' '`src/a.css, src/b.css`' '`src/a.css`, `src/b.css`'; do
+  check_fix "one wrapper around a list: $list" "1 | fixed | $list | tested"
+  says "CHANGED, BUT NO ANSWER NAMES IT: src/b.css.map."
+done
 printf '%s\n' 'src/two words.js' src/twowords.js > "$T/changes"
 check_fix "padding is removed but a space inside a filename stays" '1 | fixed | ` src/two words.js ` | tested'
 says "CHANGED, BUT NO ANSWER NAMES IT: src/twowords.js."
 
 echo stray.txt > "$T/changes"
-for why in '**n/a** |' '—'; do
+for why in '**n/a** |' 'N/A.' '(none)' '—'; do
   check_fix "placeholder in other" "| other | changed | stray.txt | $why"
   says "CHANGED, BUT NO ANSWER NAMES IT: stray.txt."
   check_fix "placeholder in a numbered answer" "| 1 | fixed | stray.txt | $why"

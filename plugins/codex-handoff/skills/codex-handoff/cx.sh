@@ -272,7 +272,7 @@ form() { perl -e '
   my (%a, %twice, @files); my %known = map { lc $_ => 1 } @ids;
   sub has_reason {
     my $why = shift;
-    return utf8::decode($why) && $why =~ /[\p{L}\p{N}]/ && $why !~ m{^(?:n/?a|none)$}i;
+    return utf8::decode($why) && $why =~ /[\p{L}\p{N}]/ && $why !~ m{^\W*(?:n/?a|none)\W*$}i;
   }
   for (@l[$from .. $#l]) {
     s/^[\s>]*(?:[-*]\s+)?\|?\s*//; next unless /\|/;
@@ -303,6 +303,7 @@ form() { perl -e '
   print "cx: answers: $well of ", scalar @ids, " points $good{$mode}", (@say ? ". LOOK AT THESE FIRST, before any review: " . join("; ", @say) : ", each with a check named. That is a claim, not evidence"), "\n";
   if ($mode eq "fix" && -e $changes) {
     my @c = grep { length } lines($changes); my %named = map { $_ => 0 } @c;
+    s/^\s*(\*\*|`)((?:(?!\1).)+)\1\s*$/$2/ for @files; # one wrapper around a whole list
     for my $t (map { s/\[[^\]]*\]\(<?([^)>]*)>?\)/$1/g; split /[,;]|<br>/ } @files) {
       $t =~ s/^[\s(]+|[\s)]+$//g;
       # Padding and line numbers can be inside or outside each Markdown wrapper.
