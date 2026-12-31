@@ -243,7 +243,7 @@ Claude Code plugin only: at startup Bash `PATH` shim refuses plain `codex exec` 
 
 ### Before a restart
 
-Asked if safe to restart Claude or computer? Show output of `bash "${CLAUDE_SKILL_DIR}/cx.sh" restart-check`. Read-only run folder and process scan covers Codex only: active runs (wait), interrupted runs, tasks with runs in last 12 hours and sentences for their sessions afterwards. Report this session's own work separately, claim nothing about others. Restart interruption (`-run.txt` without `-exit.txt`): inspect worktree first, treat as failure, rename next run.
+Asked about restarting Claude or the computer? Show `bash "${CLAUDE_SKILL_DIR}/cx.sh" restart-check` output. Heed `WAIT`. The scan can miss runs, especially without a process list. Ask the user to check the Codex app and other terminals first. Report this session's own work separately, claim nothing about others. Restart interruption (`-run.txt` without `-exit.txt`): inspect worktree first, treat as failure, rename next run.
 
 ### Stuck processes
 

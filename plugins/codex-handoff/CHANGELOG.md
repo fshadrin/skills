@@ -2,6 +2,10 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.20.1 (2026-12-31)
+
+- **The restart check no longer says SAFE.** It says that it found no active Codex run, that this is no guarantee, and that you should look in the Codex app and other terminals before you restart. When the processes can't be listed, it calls itself a limited check. Nothing on a computer can prove that no Codex run is working: a run in the app or one started in an unusual way can be missed. `WAIT`, the lists below it and the exit codes stay the same.
+
 ## 1.20.0 (2026-12-31)
 
 - **An open chat now learns that a newer version is installed.** A chat keeps calling the version it started with, also after an update. `read`, `build`, `fix` and `limits` now say so in one line, with the path to use from the next call on. The running call goes on unchanged. `CX_PIN=1` leaves the line out.

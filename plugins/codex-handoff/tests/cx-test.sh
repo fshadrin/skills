@@ -1234,36 +1234,46 @@ restart)
 # restart-check, in a folder of its own. A stand-in for the process list (ps, or powershell.exe on Windows) prints the
 # file $PSOUT, so the result does not depend on what else runs on this computer.
 RC="$T/rc"; mkdir -p "$RC/runs/t0" "$RC/runs/t1"; printf '#!/bin/sh\ncase "$0" in *ps) echo "1 init" ;; esac\n[ -z "$PSOUT" ] || cat "$PSOUT"\nexit ${PSRC:-0}\n' > "$T/bin/ps"; cp "$T/bin/ps" "$T/bin/powershell.exe"; chmod +x "$T/bin/ps" "$T/bin/powershell.exe"
-rc() { desc=$1; shift; out=$(env CODEX_HANDOFF_HOME="$RC" "$@" bash "$CX" restart-check 2>&1); }
+clear_line="cx: restart: No active Codex run found. This is no guarantee. Check the Codex app and other terminals for work in progress before restarting."
+limited_line="cx: restart: Limited check. Processes could not be listed. No active Codex run found. This is no guarantee. Check the Codex app and other terminals for work in progress before restarting."
+wait_line="cx: restart: WAIT. A restart now would cut off Codex."
+rc() {
+  local label=$1 expected=$2
+  shift 2
+  t ok "$label" env CODEX_HANDOFF_HOME="$RC" bash "$CX" restart-check "$@"
+  local first=${out%%$'\n'*}
+  is "restart-check, $label: expected '$expected', got '$first'" test "$first" = "$expected"
+  not "SAFE"
+}
 yes() { n=$((n+1)); grep -qF -- "$1" <<< "$out" || { echo "FAIL: restart-check, $desc: no '$1' in: $out"; fail=1; }; }
 not() { n=$((n+1)); ! grep -qF -- "$1" <<< "$out" || { echo "FAIL: restart-check, $desc: '$1' in: $out"; fail=1; }; }
 aged() { perl -e '$t = time - shift; utime $t, $t, @ARGV' "$@"; }
-rc "nothing ever ran"; yes "restart: SAFE for Codex"; yes "No task had a Codex run"
-rc "no process list" PSRC=1; yes "restart: PROBABLY SAFE"
+rc "nothing ever ran" "$clear_line"; yes "No task had a Codex run"
+PSRC=1 rc "no process list" "$limited_line"
 echo "read /w/t0" > "$RC/runs/t0/a-run.txt"; echo 0 > "$RC/runs/t0/a-exit.txt"
-rc "a finished run"; yes "restart: SAFE for Codex"; yes "No Codex run of task t0 was cut off: the last one, 'a', finished with exit 0"
-out=$(CODEX_HANDOFF_HOME="$RC" bash "$CX" restart-check 0 2>&1); desc="hours given"; yes "No task had a Codex run in the last 0 hours"
-t no "restart-check with a bad number" "usage: cx.sh restart-check" env CODEX_HANDOFF_HOME="$RC" bash "$CX" restart-check soon
+rc "a finished run" "$clear_line"; yes "No Codex run of task t0 was cut off: the last one, 'a', finished with exit 0"
+rc "hours given" "$clear_line" 0; yes "No task had a Codex run in the last 0 hours"
+t no "restart-check with a bad number" "usage: cx.sh restart-check" env CODEX_HANDOFF_HOME="$RC" bash "$CX" restart-check soon; not "SAFE"
 echo "build /w/t1" > "$RC/runs/t1/b-run.txt"
-rc "a run in its first minute"; yes "restart: WAIT"; yes "t1 / b (build) in /w/t1"; yes "does not count the runs in progress"
+rc "a run in its first minute" "$wait_line"; yes "t1 / b (build) in /w/t1"; yes "does not count the runs in progress"
 aged 600 "$RC/runs/t1/b-run.txt"
-rc "an open run that nothing works on"; yes "restart: SAFE for Codex"; yes "Cut off earlier"; yes "Codex run 'b' of task t1 was cut off"; not "In progress"
-rc "the same without a process list" PSRC=1; yes "restart: WAIT"; yes "at most 80 min more"
+rc "an open run that nothing works on" "$clear_line"; yes "Cut off earlier"; yes "Codex run 'b' of task t1 was cut off"; not "In progress"
+PSRC=1 rc "the same without a process list" "$wait_line"; yes "at most 80 min more"
 printf '%s\n' '4242 C:\x\codex.exe exec -m m --json -o D:\any\runs\t1\b.md -' > "$T/ps1"
-rc "its process is alive" PSOUT="$T/ps1"; yes "restart: WAIT"; yes "In progress"; not "belong to no open run"; not "Cut off earlier"
+PSOUT="$T/ps1" rc "its process is alive" "$wait_line"; yes "In progress"; not "belong to no open run"; not "Cut off earlier"
 printf '%s\n' '77 /usr/bin/codex exec -m z' > "$T/ps2"
-rc "another Codex process" PSOUT="$T/ps2"; yes "restart: WAIT"; yes "belong to no open run"; yes "pid 77"; yes "Cut off earlier"
+PSOUT="$T/ps2" rc "another Codex process" "$wait_line"; yes "belong to no open run"; yes "pid 77"; yes "Cut off earlier"
 aged 10800 "$RC/runs/t1/b-run.txt"
-rc "past its time limit, no process list" PSRC=1; yes "restart: PROBABLY SAFE"; yes "Cut off earlier"
+PSRC=1 rc "past its time limit, no process list" "$limited_line"; yes "Cut off earlier"
 aged 700000 "$RC/runs/t1/b-run.txt"
-rc "an old open run"; yes "1 open run(s) older than 7 days"; not "Cut off earlier"
-echo stop > "$RC/codex-stopped.md"; rc "while Codex is stopped"; yes "stays stopped after a restart"
+rc "an old open run" "$clear_line"; yes "1 open run(s) older than 7 days"; not "Cut off earlier"
+echo stop > "$RC/codex-stopped.md"; rc "while Codex is stopped" "$clear_line"; yes "stays stopped after a restart"
 n=$((n+1)); [ "$(cd "$RC" && find . -type f | sort | tr '\n' ' ')" = "./codex-stopped.md ./runs/t0/a-exit.txt ./runs/t0/a-run.txt ./runs/t1/b-run.txt " ] || { echo "FAIL: restart-check wrote files: $(cd "$RC" && find . -type f)"; fail=1; }
 rm "$T/bin/ps" "$T/bin/powershell.exe" "$RC/codex-stopped.md"; hash -r
 # The real process list, where the fake Codex is a shell script that shows up in it (not on Windows).
 if [ "$2" = unix ] && ! (pwd -W) >/dev/null 2>&1; then
   aged 300 "$RC/runs/t1/b-run.txt"; SID=hang "$T/bin/codex" exec --json -o "$RC/runs/t1/b.md" - </dev/null >/dev/null 2>&1 & live=$!; sleep 1
-  rc "a live process, really listed"; yes "In progress"; yes "t1 / b (build)"; kill $live 2>/dev/null; wait $live 2>/dev/null
+  rc "a live process, really listed" "$wait_line"; yes "In progress"; yes "t1 / b (build)"; kill $live 2>/dev/null; wait $live 2>/dev/null
 fi
 ;;
 deadline)

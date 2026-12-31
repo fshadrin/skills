@@ -11,7 +11,7 @@
 #        cx.sh findings <run-folder> <review run's name> <findings made> <findings confirmed>   (what a review was worth, kept in review-results.csv)
 #        cx.sh piece start <run-folder>   (a task begins: keeps the time and which Claude session works on it)
 #        cx.sh piece done <run-folder> <builder> <reviewer> <findings made|n/a> <confirmed|n/a> <repairs> <handed over: yes|no> [batch]   (one line in pieces.csv: who built and reviewed, time, and what both models used)
-#        cx.sh restart-check [hours]   (is a Codex run in progress, so that restarting the computer or Claude would cut it off? Starts nothing)
+#        cx.sh restart-check [hours]   (looks for Codex runs a restart could interrupt. Starts nothing)
 #        cx.sh set budget|lead <mode>   (saves one mode in plans.md, for every project; only when the user chose it)
 #        cx.sh panel   (what the control panel shows, as lines of tab-separated values. Changes nothing)
 #        [CX_EFFORT=medium|high|xhigh|max] [CX_MODEL=name] [CX_ROUNDS=1|2|3] [CX_EXTRA_ROUND=<this run's name>] [CX_LOW_OK=<the task's run folder name>] [CX_BUDGET=<mode>] [CX_LEAD=<mode>] cx.sh build|read|fix <run-folder> <name> <work-folder> [session-id, for fix]
@@ -1105,9 +1105,10 @@ if [ "${1:-}" = panel ]; then
   show main; [ "$can" != ok ] || show backup
   out end; exit 0
 fi
-# restart-check: would a restart cut off a Codex run? It reads the run folders and the list of processes, and starts,
-# stops and changes nothing. A run is open while it has a -run.txt and no -exit.txt. An open run that a Codex process
-# is still working on is in progress; an open run that nothing is working on was cut off earlier.
+# restart-check reads run folders and looks for visible codex exec processes.
+# Shared setup creates the runs and worktrees directories if missing. The check neither starts nor stops Codex runs.
+# It can miss work in the Codex app or other terminals, especially when processes can't be listed.
+# A run is open while it has a -run.txt and no -exit.txt. A matching process counts as evidence of work in progress.
 # Processes that look like a Codex run ("codex exec ..."), as "<pid> <command line>". Fails if they can't be listed.
 codex_procs() {
   if (pwd -W) >/dev/null 2>&1; then
@@ -1154,8 +1155,8 @@ if [ "${1:-}" = restart-check ]; then
   done <<< "$scan"
   others=$(grep -vxF -- "$claimed" <<< "$procs" | grep .)
   if [ -n "$running" ] || [ -n "$others" ]; then echo "cx: restart: WAIT. A restart now would cut off Codex."
-  elif [ "$listed" = no ]; then echo "cx: restart: PROBABLY SAFE for Codex. No run in $home/runs is inside its time limit, but the processes on this computer could not be listed, so a Codex run started another way would not be seen."
-  else echo "cx: restart: SAFE for Codex. No Codex run is in progress."; fi
+  elif [ "$listed" = no ]; then echo "cx: restart: Limited check. Processes could not be listed. No active Codex run found. This is no guarantee. Check the Codex app and other terminals for work in progress before restarting."
+  else echo "cx: restart: No active Codex run found. This is no guarantee. Check the Codex app and other terminals for work in progress before restarting."; fi
   [ -z "$running" ] || printf 'In progress:\n%s' "$running"
   [ -z "$others" ] || printf 'Codex processes that belong to no open run in %s (started another way, or by an older copy of the script). Check them before restarting:\n%s\n' "$home/runs" "$(sed 's/^/  pid /' <<< "$others" | cut -c1-300)"
   [ -z "$cut" ] || printf 'Cut off earlier (started, never finished, and no process is working on them now). A restart changes nothing for these:\n%s' "$cut"
