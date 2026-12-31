@@ -284,8 +284,11 @@ collect)
     echo; echo "## Claude Code sessions in this project"
     tools=0; toolerr=0; corrections=0
     logs="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
-    if [ ! -d "$logs" ]; then echo "Not read: no session records at $logs."
-    elif ! command -v perl > /dev/null 2>&1; then echo "Not read: Perl is not installed."
+    sessions_unavailable=
+    if [ ! -d "$logs" ]; then sessions_unavailable="no session records at $logs"
+    elif ! command -v perl > /dev/null 2>&1; then sessions_unavailable="Perl is not installed"
+    fi
+    if [ -n "$sessions_unavailable" ]; then echo "Not read: $sessions_unavailable."
     else
       alt=$root; command -v cygpath > /dev/null 2>&1 && alt=$(cygpath -m "$root" 2>/dev/null)
       perl "$(dirname "$0")/sessions.pl" "$logs" "$iso" "$D/sessions.new" "$root" "$alt" 2>/dev/null || echo "Not read: the session records could not be parsed."
@@ -297,7 +300,7 @@ collect)
       # Git Bash skips automatic path conversion when the path contains brackets.
       gitrepo=$repo
       command -v cygpath > /dev/null 2>&1 && gitrepo=$(cygpath -m "$repo")
-      echo; echo "## Git"
+      echo; echo "## Git (commit times in UTC)"
       [ "$repo" = "$root" ] || echo "Repository: ${repo#"$root"/}"
       # Every local branch is counted, not only the checked-out one: work on review branches and in worktrees
       # is the day's work too.
@@ -309,7 +312,7 @@ collect)
       if [ "$n" != 0 ]; then
         fixes=$(git -C "$gitrepo" log --branches HEAD --since="$iso" --pretty=%s 2>/dev/null | grep -ciE '^(revert|fix|hotfix)')
         echo "Reverts and fixes among them: $fixes."
-        git -C "$gitrepo" log --branches HEAD --since="$iso" --date=format:'%m-%d %H:%M' --pretty='- %h %ad %s' -40 2>/dev/null
+        TZ=UTC0 git -C "$gitrepo" log --branches HEAD --since="$iso" --date=format-local:'%m-%d %H:%M' --pretty='- %h %cd %s' -40 2>/dev/null
         if [ "$n" != "$here" ]; then
           echo "Branches with commits in the period:"
           git -C "$gitrepo" for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null | while IFS= read -r br; do
@@ -429,13 +432,22 @@ collect)
 
     # Unused tools are looked at once for all projects: every 30 days, or a week after the last time when a plugin was added.
     last=$(cat "$home/_shared/tools-last" 2>/dev/null); case "$last" in ''|*[!0-9]*) last=0 ;; esac
-    days=$(( (now - last) / 86400 )); due=
+    days=$(( (now - last) / 86400 )); due=; blocked=
     if [ "$days" -ge 30 ]; then due="it was last made $days days ago"; [ "$last" != 0 ] || due="it was never made"
-    elif [ "$days" -ge 7 ]; then
-      added=$(plugins | awk -F'\t' '$3 == "on" { print $1 }' | sort -u | grep -vxF -f <(cat "$home/_shared/tools-plugins" 2>/dev/null; echo " ") | tr '\n' ' ')
-      [ -z "$added" ] || due="new since the last one: ${added% }"
+    elif [ "$days" -ge 7 ] && command -v claude > /dev/null 2>&1; then
+      if ! command -v perl > /dev/null 2>&1; then
+        blocked="Perl is needed to check for new plugins"
+      else
+        added=$(plugins | awk -F'\t' '$3 == "on" { print $1 }' | sort -u | grep -vxF -f <(cat "$home/_shared/tools-plugins" 2>/dev/null; echo " ") | tr '\n' ' ')
+        [ -z "$added" ] || due="new since the last one: ${added% }"
+      fi
     fi
-    [ -z "$due" ] || { echo; echo "## Unused tools"; echo "The report on unused tools is due ($due). Run: dr.sh tools"; }
+    [ -z "$due" ] || blocked=$sessions_unavailable
+    if [ -n "$due" ] || [ -n "$blocked" ]; then
+      echo; echo "## Unused tools"
+      if [ -n "$blocked" ]; then echo "Cannot make the report on unused tools: $blocked."
+      else echo "The report on unused tools is due ($due). Run: dr.sh tools"; fi
+    fi
     echo "$today,$commits,$fixes,$ciruns,$cifailed,$tools,$toolerr,$corrections,$missing" > "$D/metrics.new"
   } > "$out" 2>/dev/null || die "cannot write $out"
   cat "$out"; echo; echo "Saved: $out"

@@ -44,6 +44,45 @@ check_plugins "one off beside one on" "plugin alpha" "plugin beta"
 printf 'alpha\tsecond/alpha\ton\nbeta\tsecond/beta\toff\n' >> "$T/installed"
 check_plugins "one catalog on in either order" none "plugin alpha, plugin beta"
 
+# The two commits straddle midnight UTC. Both authors wrote before the review period.
+mkdir "$T/clock" && cd "$T/clock" && git init -q . || exit 1
+git config user.name t; git config user.email t@t; git config core.autocrlf false
+GIT_AUTHOR_DATE='2000-12-30T23:45:00+0200' GIT_COMMITTER_DATE='2001-01-01T05:25:00+0530' git commit -q --allow-empty -m "before midnight" || exit 1
+GIT_AUTHOR_DATE='2000-12-31T14:00:00-0800' GIT_COMMITTER_DATE='2001-01-01T09:05:00+0900' git commit -q --allow-empty -m "fix: after midnight" || exit 1
+bash "$DR" init > /dev/null || exit 1
+echo 978306600 > "$H/clock/last-review"  # 2000-12-31 23:50 UTC
+expected="- $(git rev-parse --short HEAD) 01-01 00:05 fix: after midnight
+- $(git rev-parse --short HEAD^) 12-31 23:55 before midnight"
+for zone in UTC0 EST5; do
+  out=$(TZ=$zone bash "$DR" collect)
+  is "Git labels commit times in $zone" "$(grep '^## Git ' <<< "$out")" "## Git (commit times in UTC)"
+  is "commit times and order in $zone" "$(grep 'midnight$' <<< "$out")" "$expected"
+  is "commits and fixes in $zone" "$(cut -d, -f2,3 "$H/clock/metrics.new")" "2,1"
+done
+
+# A blocked report stays due. The default folder is absent, then a custom one is available.
+blocked_report() {
+  is "$1: one reason" "$(sed -n '/^## Unused tools$/,/^$/p' <<< "$out")" "## Unused tools
+Cannot make the report on unused tools: $2."
+  is "$1: no recommendation" "$(grep -F 'dr.sh tools' <<< "$out")" ""
+  is "$1: report date unchanged" "$(cat "$H/_shared/tools-last" 2>/dev/null || echo never)" "${3:-never}"
+}
+blocked_report "missing folder" "no session records at $HOME/.claude/projects"
+t no "tools still needs a folder" "no session records at $HOME/.claude/projects" bash "$DR" tools
+export CLAUDE_CONFIG_DIR="$T/custom home"
+mkdir -p "$CLAUDE_CONFIG_DIR/projects"
+# Hide Perl from command -v as well as from calls, without hiding other programs in /usr/bin.
+without_perl() {
+  bash -c 'command() { [ "$*" != "-v perl" ] && builtin command "$@"; }
+           perl() { return 127; }
+           . "$0" "$@"' "$DR" "$@"
+}
+out=$(without_perl collect)
+blocked_report "missing Perl" "Perl is not installed"
+t no "tools still needs Perl" "Perl is needed to read the session records" without_perl tools
+t ok "report offered as soon as Perl is back with a custom folder" "it was never made). Run: dr.sh tools" bash "$DR" collect
+unset CLAUDE_CONFIG_DIR
+
 cd "$T/repo one" && git init -q . && git config user.name t && git config user.email t@t && git config core.autocrlf false  # a checkout must give back the same bytes, on Windows too
 echo "rule one" > RULES.md; git add . && git commit -q -m "first"
 R="$H/repo one"
@@ -598,11 +637,20 @@ rm -r "$P"/*; t ok "tools without records" "No chat in the records" bash "$DR" t
 # Collect says when the report is due: at first, after 30 days, and a week after a plugin was added.
 cd "$T/app"; due="The report on unused tools is due"
 t ok "the report on tools is fresh" "Environment" bash "$DR" collect; n=$((n + 1)); ! grep -qF "$due" <<< "$out" || { echo "FAIL: the report on tools is due right after it was made"; fail=1; }
+is "a fresh report has no advice" "$(grep -E '^## Unused tools|dr\.sh tools' <<< "$out")" ""
 ago() { echo $(( $(date -u +%s) - $1 * 86400 )) > "$H/_shared/tools-last"; }
-ago 31; t ok "the report on tools after a month" "$due" bash "$DR" collect
+ago 30; t ok "the report on tools after a month" "$due (it was last made 30 days ago). Run: dr.sh tools" bash "$DR" collect
 ago 8; out=$(bash "$DR" collect); n=$((n + 1)); ! grep -qF "$due" <<< "$out" || { echo "FAIL: due after 8 days with nothing new"; fail=1; }
-grep -v '^legal' "$H/_shared/tools-plugins" > "$T/p" && cp "$T/p" "$H/_shared/tools-plugins"; t ok "the report on tools after a new plugin" "$due" bash "$DR" collect
+grep -v '^legal' "$H/_shared/tools-plugins" > "$T/p" && cp "$T/p" "$H/_shared/tools-plugins"
+ago 7; last_report=$(cat "$H/_shared/tools-last")
+out=$(CLAUDE_CONFIG_DIR="$T/missing" bash "$DR" collect)
+blocked_report "custom folder overrides the existing default" "no session records at $T/missing/projects" "$last_report"
+out=$(without_perl collect)
+blocked_report "seven-day plugin check without Perl" "Perl is needed to check for new plugins" "$last_report"
+t ok "the report on tools after a new plugin" "$due (new since the last one: legal). Run: dr.sh tools" bash "$DR" collect
 ago 3; out=$(bash "$DR" collect); n=$((n + 1)); ! grep -qF "$due" <<< "$out" || { echo "FAIL: due 3 days after the last one"; fail=1; }
+out=$(without_perl collect)
+is "no plugin check before a week even without Perl" "$(grep -E '^## Unused tools|dr\.sh tools' <<< "$out")" ""
 rm "$H/_shared/tools-last"; t ok "the report on tools for the first time" "$due" bash "$DR" collect
 printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"; unset CLAUDE_CONFIG_DIR; cd "$T/repo one"
 
