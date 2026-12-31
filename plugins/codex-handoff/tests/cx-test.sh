@@ -431,6 +431,33 @@ app west,review-1,high,987,3,2" ] ||
   { echo "FAIL: review accounting with a comma: $(cat "$H/review-results.csv")"; fail=1; }
 CLAUDE_CODE_SESSION_ID= t ok "finish the comma task" bash "$CX" piece done "$comma" claude codex 2 1 0 yes
 is "only the comma task's run and tokens" test "$(tail -1 "$H/pieces.csv" | cut -d, -f2,14,17)" = "app%2Cwest,1,321"
+
+# Numeric-looking task and run names keep their leading zeros. Log all four before looking any up.
+for task in 001 1; do
+  mkdir "$H/runs/$task"
+  printf 'start: %s\nsession: none\n' "$now" > "$H/runs/$task/piece.txt"
+  for run in 007 7; do echo "read $W" > "$H/runs/$task/$run-run.txt"; done
+done
+stamp=$(date -u +%Y-%m-%dT%H:%MZ)
+while read -r task run effort tokens; do
+  echo "$stamp,$task,$run,read,$effort,m,1,0,yes,ok,0%,0%,n/a,n/a,codex,b,l,s,$tokens,n/a,main,n/a,n/a" >> "$H/runs-log.csv"
+done <<'ROWS'
+001 007 max 11
+001 7 medium 22
+1 007 high 44
+1 7 xhigh 88
+ROWS
+for task in 001 1; do
+  for run in 007 7; do t ok "findings for $task/$run" bash "$CX" findings "$H/runs/$task" "$run" 2 1; done
+  CLAUDE_CODE_SESSION_ID= t ok "finish task $task" bash "$CX" piece done "$H/runs/$task" claude codex 4 2 0 yes
+done
+t no "repeat 001/007" "already recorded" bash "$CX" findings "$H/runs/001" 007 2 1
+is "each review keeps its own effort and tokens" test "$(tail -n 4 "$H/review-results.csv" | cut -d, -f2-)" = "001,007,max,11,2,1
+001,7,medium,22,2,1
+1,007,high,44,2,1
+1,7,xhigh,88,2,1"
+is "separate run counts and token totals" test "$(tail -n 2 "$H/pieces.csv" | cut -d, -f2,14,17)" = "001,2,33
+1,2,132"
 ;;
 access)
 # A run with no Claude model named is refused before Codex starts; every other test names one.
@@ -860,7 +887,47 @@ x 0 "a piece is recorded" ",b1," piece "$P1" claude codex 4 3 2 yes b1; n=$((n+1
 t no "a piece twice" "already in pieces.csv" piece "$P1" claude codex 4 3 2 yes; printf 'start: %s\nsession: sess-1\n' $((now - 60)) > "$P2/piece.txt"
 WHO=sess-2 piece "$P2" codex claude n/a n/a 0 no > /dev/null; n=$((n+1)); tail -n 1 "$H/pieces.csv" | grep -qE ',piece-two,n/a,.*,codex,claude,n/a,n/a,0,no,0,0,0,0,Opus,n/a,n/a,n/a,n/a,[0-9.]+$' || { echo "FAIL: another session's tokens -> $(tail -n 1 "$H/pieces.csv")"; fail=1; }
 mv "$T/log.keep" "$H/runs-log.csv"; rm -r "$P1" "$P2"
-cp "$H/plans.md" "$T/plans.keep"; x 0 "set a mode" "budget: Max quality" bash "$CX" set budget "max quality"; n=$((n+1)); [ "$(grep -v '^budget:' "$H/plans.md")" = "$(tr -d '\r' < "$T/plans.keep" | grep -v '^budget:')" ] && [ "$(grep -c '^budget: Max quality$' "$H/plans.md")" = 1 ] || { echo "FAIL: set changed other lines -> $(cat "$H/plans.md")"; fail=1; }
+# A refused mode must leave even comments and line endings alone.
+printf '# keep this comment\r\n' >> "$H/plans.md"
+cp "$H/plans.md" "$T/plans.keep"
+bad_mode() {
+  cp "$T/plans.keep" "$H/plans.md"
+  t no "set $1 with $2" "$1 must be one of" bash "$CX" set "$1" "$3"
+  is "set $1 with $2 left plans intact" cmp "$T/plans.keep" "$H/plans.md"
+}
+bad_mode budget "two modes" $'Best value\nTwo lanes'
+bad_mode budget "other text" $'Max quality\nother'
+bad_mode budget "extra words" "Two lanes please"
+bad_mode budget "a carriage return" $'Two lanes\r'
+bad_mode lead "two modes" $'Auto\nPlanner'
+bad_mode lead "other text" $'other\nLead'
+bad_mode lead "extra words" "Auto please"
+bad_mode lead "a carriage return" $'Planner\r'
+# Even a successful writer can produce a bad replacement.
+echo 'awk() { echo "budget: wrong"; }' > "$T/bad-replacement"
+BASH_ENV="$T/bad-replacement" t no "check before replacing plans" "cannot write" bash "$CX" set budget "Two lanes"
+is "bad replacement left plans intact" cmp "$T/plans.keep" "$H/plans.md"
+echo 'awk() { echo "budget: Two lanes"; }' > "$T/bad-replacement"
+BASH_ENV="$T/bad-replacement" t no "right mode but missing settings and comments" "cannot write" bash "$CX" set budget "Two lanes"
+is "truncated replacement left plans intact" cmp "$T/plans.keep" "$H/plans.md"
+printf 'budget: Best value\nbud\rget: Max quality\n' > "$T/duplicate"
+cp "$T/duplicate" "$H/plans.md"
+t no "duplicate budget after removing carriage returns" "must have one" bash "$CX" set budget "Two lanes"
+is "duplicate refusal left plans intact" cmp "$T/duplicate" "$H/plans.md"
+# Shift the chosen row after lookup, just as the writer starts.
+echo 'awk() { cp "$EDIT" "$HOME/codex-handoff/plans.md" && command awk "$@"; }' > "$T/edit-plans"
+for key in budget lead; do
+  printf 'lead: Planner\nbudget: Best value\n' > "$H/plans.md"
+  { echo '# added by another editor'; cat "$H/plans.md"; } > "$T/edited"
+  mode="Two lanes"; [ "$key" != lead ] || mode=Auto
+  EDIT="$T/edited" BASH_ENV="$T/edit-plans" t no "concurrent $key edit" "plans.md changed, try again" bash "$CX" set "$key" "$mode"
+  is "set $key kept the concurrent edit" cmp "$T/edited" "$H/plans.md"
+done
+cp "$T/plans.keep" "$H/plans.md"
+x 0 "mixed case budget" "budget: Max quality" bash "$CX" set budget "mAX QuaLity"
+x 0 "mixed case lead" "lead: Planner" bash "$CX" set lead "pLaNNeR"
+tr -d '\r' < "$T/plans.keep" | sed 's/^budget:.*/budget: Max quality/; s/^lead:.*/lead: Planner/' > "$T/plans.expected"
+is "only the two modes changed, in their usual spelling" cmp "$T/plans.expected" "$H/plans.md"
 x 0 "set two lanes" "budget: Two lanes" bash "$CX" set budget "two lanes"; x 0 "plans knows two lanes" "plans: ok" bash "$CX" plans; t no "set an unknown mode" "budget must be one of" bash "$CX" set budget "max"; t no "set another line" "usage" bash "$CX" set tighter claude; echo "budget: Best value" >> "$H/plans.md"; t no "set with two such lines" "must have one" bash "$CX" set budget Codex-first
 rm "$H/plans.md"; t no "set with no plans" "not set up yet" bash "$CX" set lead Auto; mv "$T/plans.keep" "$H/plans.md"
 else

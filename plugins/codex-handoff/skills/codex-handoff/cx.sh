@@ -65,6 +65,35 @@ case "${1:-}" in plans|limits|announced|claude-week|resume|restart-check|finding
 esac
 H=${CODEX_HANDOFF_HOME:-$HOME/codex-handoff}; WT=${CODEX_HANDOFF_WORKTREES:-}
 for d in "$H" ${WT:+"$WT"}; do case "$d" in /*|[A-Za-z]:[/\\]*) ;; *) die "CODEX_HANDOFF_HOME and CODEX_HANDOFF_WORKTREES must be full paths: $d" ;; esac; done
+# set needs only plans.md. Check the whole argument before preparing any files or folders.
+if [ "${1:-}" = set ]; then
+  [ $# -eq 3 ] || die "usage: cx.sh set budget|lead <mode>"
+  case "$2" in budget) known="Codex-first|Claude-first|Best value|Two lanes|Max quality" ;; lead) known="Auto|Supervisor|Planner|Lead" ;; *) die "usage: cx.sh set budget|lead <mode>" ;; esac
+  # Even with -F, grep treats a newline as the start of another pattern.
+  case "$3" in *$'\n'*|*$'\r'*) die "$2 must be one of: $known" ;; esac
+  value=$(tr '|' '\n' <<< "$known" | LC_ALL=C grep -ixF -- "$3") || die "$2 must be one of: $known"
+  file="$H/plans.md"
+  [ -s "$file" ] || die "plans.md is not set up yet. Run cx.sh plans"
+  # Keep the exact original for the final comparison. The dot protects trailing newlines.
+  original=$(cat "$file" && printf .) || die "cannot read $file"
+  original=${original%.}
+  text=${original%$'\n'}  # the here-strings below supply one final newline
+  key="^[[:space:]]*$2[[:space:]]*:"
+  # Match plan's removal of every CR, even inside a key. Two matches give two line numbers.
+  set -o pipefail
+  row=$(tr -d '\r' <<< "$text" | grep -inE "$key" | cut -d: -f1) || row=
+  case "$row" in ''|*[!0-9]*) die "plans.md must have one '$2:' line. Run cx.sh plans" ;; esac
+  tmp=$(mktemp "$file.new.XXXXXX") || die "cannot write $file"
+  trap 'rm -f "$tmp"' EXIT
+  # Independently check every line of the replacement against the same snapshot.
+  awk -v row="$row" -v line="$2: $value" '
+    { sub(/\r$/, ""); if (NR == row) $0 = line; print }
+  ' <<< "$text" > "$tmp" &&
+    sed -e $'s/\r$//' -e "${row}s/.*/$2: $value/" <<< "$text" | cmp -s - "$tmp" || die "cannot write $file"
+  printf '%s' "$original" | cmp -s - "$file" || die "plans.md changed, try again"
+  mv -f "$tmp" "$file" || die "cannot write $file"
+  echo "cx: saved in $file: $2: $value"; exit 0
+fi
 mkdir -p "$H/runs" || die "cannot create $H/runs"
 home=$(cd "$H" && here) || die "cannot open $H"
 # Resolve the worktrees folder from the resolved home, so a link to the home folder (a Windows junction) works as in 1.2.0.
@@ -839,11 +868,11 @@ if [ "${1:-}" = findings ]; then
   for v in "$4" "$5"; do case "$v" in ''|*[!0-9]*) die "the two counts must be whole numbers: findings made, then findings confirmed" ;; esac; done
   [ "$5" -le "$4" ] || die "more findings confirmed ($5) than made ($4)"
   res="$home/review-results.csv"
-  was=$(tr -d '\r' < "$home/runs-log.csv" 2>/dev/null | TASK_KEY="$task" awk -F, -v r="$fname" '(":" $2) == (":" ENVIRON["TASK_KEY"]) && $3 == r { e = $5; k = $19 } END { print (e == "" ? "n/a" : e) "," (k == "" ? "n/a" : k) }')
+  was=$(tr -d '\r' < "$home/runs-log.csv" 2>/dev/null | TASK_KEY="$task" awk -F, -v r="$fname" '(":" $2) == (":" ENVIRON["TASK_KEY"]) && (":" $3) == (":" r) { e = $5; k = $19 } END { print (e == "" ? "n/a" : e) "," (k == "" ? "n/a" : k) }')
   locked_csv "$res" "$task" "$fname" "$(date -u +%Y-%m-%dT%H:%MZ),$task,$fname,${was:-n/a,n/a},$4,$5" <<'CSV' || exit 2
   res=$1 task=$2 fname=$3
   [ -s "$res" ] || echo "date,task,run,effort,tokens,found,confirmed" > "$res" || { echo "cx: cannot write $res" >&2; exit 2; }
-  if TASK_KEY="$task" awk -F, -v r="$fname" '(":" $2) == (":" ENVIRON["TASK_KEY"]) && $3 == r { hit = 1 } END { exit !hit }' "$res"; then
+  if TASK_KEY="$task" awk -F, -v r="$fname" '(":" $2) == (":" ENVIRON["TASK_KEY"]) && (":" $3) == (":" r) { hit = 1 } END { exit !hit }' "$res"; then
     echo "cx: the findings of '$fname' are already recorded in $res" >&2; exit 2
   fi
   echo "$4" >> "$res" || { echo "cx: cannot write $res" >&2; exit 2; }
@@ -978,18 +1007,6 @@ if [ "${1:-}" = limits ]; then
   early_resets
   if [ -e "$stopfile" ]; then stopped; else echo "cx: $(advice "$step" "$rd")"; fi
   exit 0
-fi
-# set: one mode in plans.md, the other lines as they are.
-if [ "${1:-}" = set ]; then
-  [ $# -eq 3 ] || die "usage: cx.sh set budget|lead <mode>"
-  case "$2" in budget) known="Codex-first|Claude-first|Best value|Two lanes|Max quality" ;; lead) known="Auto|Supervisor|Planner|Lead" ;; *) die "usage: cx.sh set budget|lead <mode>" ;; esac
-  value=$(tr '|' '\n' <<< "$known" | grep -ixF -- "$3") || die "$2 must be one of: $known"
-  [ -s "$home/plans.md" ] || die "plans.md is not set up yet. Run cx.sh plans"
-  [ "$(tr -d '\r' < "$home/plans.md" | grep -ciE "^[[:space:]]*$2[[:space:]]*:")" = 1 ] || die "plans.md must have one '$2:' line. Run cx.sh plans"
-  new=$(tr -d '\r' < "$home/plans.md" | awk -v k="$2" -v v="$value" '{ l = tolower($0) } l ~ "^[[:space:]]*" k "[[:space:]]*:" { print k ": " v; next } { print }') && [ -n "$new" ] || die "cannot read $home/plans.md"
-  { printf '%s\n' "$new" > "$home/plans.md.new" && mv -f "$home/plans.md.new" "$home/plans.md"; } 2>/dev/null
-  [ "$(plan "$2")" = "$value" ] || die "cannot write $home/plans.md"
-  echo "cx: saved in $home/plans.md: $2: $value"; exit 0
 fi
 # panel: the facts behind limits, account and restart-check for a program to read. Unlike limits, it never stops Codex
 # and saves nothing about the accounts.
