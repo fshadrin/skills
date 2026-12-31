@@ -58,16 +58,97 @@ case "$project" in ''|.|..|_shared|*/*|*\\*) die "the project name '$project' ca
 home=${DAILY_REVIEW_HOME:-$HOME/daily-review}; home=${home%/}; D="$home/$project"
 cmd=${1:-}; [ $# -gt 0 ] && shift
 
-plugins() { # the installed plugins, one a line: name, tab, folder, tab, on or off
-  command -v claude > /dev/null 2>&1 || return 0
-  limit 30 claude plugin list --json 2>/dev/null | tr -d '\r' | perl -0777 -MJSON::PP -e '
-    my $all = eval { decode_json(scalar <STDIN>) }; exit unless ref $all eq "ARRAY";
-    for my $p (@$all) { next unless $p->{id}; my ($n) = split /\@/, $p->{id}; print "$n\t", $p->{installPath} // "", "\t", ($p->{enabled} ? "on" : "off"), "\n" }' 2>/dev/null
+plugin_list() {
+  local err rc
+  # Send the list to the caller on fd 3 and inspect only stderr, even on success.
+  err=$(limit 30 claude plugin list "$@" </dev/null 2>&1 >&3) || {
+    rc=$?
+    printf '%s\n' "$err"  # Keep the diagnostic for the legacy option check.
+    return "$rc"
+  }
+  [ -z "$err" ] || perl -CS -ne '
+    s/\e\[[0-9;:?]*[A-Za-z]//g; tr/\r/\n/;
+    exit 1 if /^[\s\p{P}\p{S}\p{M}]*error\b/im;
+  ' <<< "$err"
+} 3>&1
+read_plugins() { # Set installed to tab-separated id, folder, on/off and optional version. [] is a success.
+  local raw
+  installed=; legacy=
+  command -v claude > /dev/null 2>&1 || return 1
+  raw=$(plugin_list --json) || {
+    # A failed call can print plausible rows. Only an explicit option error warrants a text retry.
+    case $? in 124|142) return 1 ;; esac
+    case "$raw" in
+      *"unknown option"*--json*|*"unrecognized option"*--json*|*"unsupported option"*--json*) legacy=yes; return 0 ;;
+    esac
+    return 1
+  }
+  installed=$(perl -0777 -MJSON::PP -e '
+    binmode STDOUT, ":utf8";
+    my $all = decode_json(scalar <STDIN>);
+    exit 1 unless ref $all eq "ARRAY";
+    for my $p (@$all) {
+      exit 1 unless ref $p eq "HASH" && JSON::PP::is_bool($p->{enabled});
+      my ($id, $path, $v) = ($p->{id}, $p->{installPath}, $p->{version} // "");
+      exit 1 if ref $id || $id !~ /^[^\s:@\0]+@[^\s:@\0]+\z/;
+      # Built-in plugins have no folder, and a synced one can have an empty one. A supplied path must be a string.
+      $path //= "";
+      exit 1 if encode_json([$path]) !~ /^\["/ || $path =~ /[\t\r\n\0]/;
+      exit 1 if ref $v || $v =~ /[\s\0]/;
+      print join("\t", $id, $path, ($p->{enabled} ? "on" : "off"), $v), "\n";
+    }' <<< "$raw" 2>/dev/null) || { installed=; return 1; }
 }
-run_jobs() { # failed jobs and their failed steps, or cancellations when no job failed
+tool_plugins() { # tools.pl uses the short name, folder and state, once per installation.
+  awk -F'\t' 'NF { sub(/@.*/, "", $1); print $1 "\t" $2 "\t" $3 }' <<< "$installed"
+}
+plugin_versions() {
+  local listing=
+  if [ "$legacy" ] || grep -q $'\t$' <<< "$installed"; then
+    listing=$(plugin_list) || return 1
+  fi
+  # Match by full id, regardless of the display mark. Text must account for every missing version.
+  awk -v legacy="$legacy" '
+    NR == FNR {
+      if (NF) {
+        split($0, row, "\t")
+        count[row[1]]++
+        if (row[4] == "") need[row[1]] = 1
+        else versions[row[1] ": " row[4]] = 1
+      }
+      next
+    }
+    { sub(/\r$/, "") }
+    !NF || /^Installed plugins:$/ { next }
+    /^No plugins installed\.?$/ { empty = 1; next }
+    !/:/ && $NF ~ /^[^@ ]+@[^@ ]+$/ {
+      if (name != "") bad = 1
+      name = $NF; next
+    }
+    $1 == "Version:" {
+      if (name == "" || NF != 2) bad = 1
+      if (legacy || (name in need)) { versions[name ": " $2] = 1; found[name]++ }
+      name = ""; next
+    }
+    /^[[:space:]]+(Scope|Status|Path|Install path|Installed at|Source|Marketplace):/ { next }
+    { bad = 1 }
+    END {
+      if (bad || name != "") exit 1
+      # Count installations before collapsing identical versions into one review row.
+      for (id in need) if (found[id] != count[id]) exit 1
+      for (v in versions) {
+        if (empty) exit 1
+        print "plugin " v
+        any = 1
+      }
+      if (legacy && !any && !empty) exit 1
+    }' <(printf '%s\n' "$installed") - <<< "$listing"
+}
+run_jobs() { # First line is the outcome. The rest describes the jobs and steps.
   local jobs
   jobs=$(cd "$repo" && GH_PROMPT_DISABLED=1 limit 10 gh run view "$1" --json jobs </dev/null) || {
-    case $? in
+    local status=$?
+    echo unknown
+    case $status in
       124|142) echo "  - Reading job details timed out." ;;
       *) echo "  - Could not read job details." ;;
     esac
@@ -78,18 +159,24 @@ run_jobs() { # failed jobs and their failed steps, or cancellations when no job 
     my $jobs = decode_json(scalar <STDIN>)->{jobs};
     exit 1 unless ref $jobs eq "ARRAY";
     my (@failed, @cancelled);
+    my $complete = 1;
     for my $job (@$jobs) {
-      my $name = $job->{name};
-      push @cancelled, "$name cancelled" if $job->{conclusion} eq "cancelled";
-      next unless $job->{conclusion} eq "failure";
-      my @steps = map { $_->{name} } grep { $_->{conclusion} eq "failure" } @{$job->{steps} // []};
+      if (ref $job ne "HASH") { $complete = 0; next }
+      my $name = $job->{name} // "Unnamed job";
+      my $result = $job->{conclusion} // "";
+      next if $result =~ /^(success|skipped|neutral)$/;
+      if ($result eq "cancelled") { push @cancelled, "$name cancelled"; next }
+      if ($result ne "failure") { $complete = 0; next }
+      my $steps = ref $job->{steps} eq "ARRAY" ? $job->{steps} : [];
+      my @steps = map { $_->{name} } grep { ref $_ eq "HASH" && $_->{conclusion} eq "failure" } @$steps;
       push @failed, "$name failed" . (@steps ? ": " . join(", ", @steps) : " (no failed step reported)");
     }
+    print @failed ? "failed\n" : @cancelled && $complete ? "cancelled\n" : "unknown\n";
     my @lines = @failed ? @failed : @cancelled;
     print "  - No failed or cancelled job reported.\n" unless @lines;
     for (@lines) {
       s/[\r\n]/ /g; print "  - $_\n";
-    }' <<< "$jobs" || echo "  - Could not read job details."
+    }' <<< "$jobs" || printf 'unknown\n  - Could not read job details.\n'
 }
 newest_model() { # the Claude model of the newest chat on this computer, or nothing
   local f; f=$(find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" -maxdepth 2 -name '*.jsonl' -mtime -7 -exec ls -t {} + 2>/dev/null | head -1)
@@ -284,20 +371,23 @@ collect)
     echo; echo "## Claude Code sessions in this project"
     tools=0; toolerr=0; corrections=0
     logs="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
-    if [ ! -d "$logs" ]; then echo "Not read: no session records at $logs."
-    elif ! command -v perl > /dev/null 2>&1; then echo "Not read: Perl is not installed."
+    sessions_unavailable=
+    if [ ! -d "$logs" ]; then sessions_unavailable="no session records at $logs"
+    elif ! command -v perl > /dev/null 2>&1; then sessions_unavailable="Perl is not installed"
+    fi
+    if [ -n "$sessions_unavailable" ]; then echo "Not read: $sessions_unavailable."
     else
       alt=$root; command -v cygpath > /dev/null 2>&1 && alt=$(cygpath -m "$root" 2>/dev/null)
       perl "$(dirname "$0")/sessions.pl" "$logs" "$iso" "$D/sessions.new" "$root" "$alt" 2>/dev/null || echo "Not read: the session records could not be parsed."
       [ ! -f "$D/sessions.new" ] || { IFS=, read -r tools toolerr corrections < "$D/sessions.new"; rm -f "$D/sessions.new"; }
     fi
 
-    commits=0; fixes=0; ciruns=0; cifailed=0
+    commits=0; fixes=0; ciruns=0; cifailed=0; cicancelled=0; ciunknown=0
     if [ "$isgit" = 1 ]; then
       # Git Bash skips automatic path conversion when the path contains brackets.
       gitrepo=$repo
       command -v cygpath > /dev/null 2>&1 && gitrepo=$(cygpath -m "$repo")
-      echo; echo "## Git"
+      echo; echo "## Git (commit times in UTC)"
       [ "$repo" = "$root" ] || echo "Repository: ${repo#"$root"/}"
       # Every local branch is counted, not only the checked-out one: work on review branches and in worktrees
       # is the day's work too.
@@ -307,9 +397,9 @@ collect)
       [ "$behind" = 0 ] || echo "This checkout is $behind commits behind its remote branch as last fetched: files read here may be out of date. Stage a change from current files."
       echo "Commits: $n on all local branches, $here of them on the checked-out one. Uncommitted files: $(git -C "$gitrepo" status --porcelain 2>/dev/null | wc -l | tr -d ' '). Branch: $(git -C "$gitrepo" rev-parse --abbrev-ref HEAD 2>/dev/null)."
       if [ "$n" != 0 ]; then
-        fixes=$(git -C "$gitrepo" log --branches HEAD --since="$iso" --pretty=%s 2>/dev/null | grep -ciE '^(revert|fix|hotfix)')
-        echo "Reverts and fixes among them: $fixes."
-        git -C "$gitrepo" log --branches HEAD --since="$iso" --date=format:'%m-%d %H:%M' --pretty='- %h %ad %s' -40 2>/dev/null
+        fixes=$(git -C "$gitrepo" log --branches HEAD --since="$iso" --pretty=%s 2>/dev/null | grep -ciE '^([^:[:space:]][^:]*:[[:space:]]*)?(revert|fix|hotfix)([^[:alnum:]_]|$)')
+        echo "Commits marked as a fix or a revert in their title: $fixes."
+        TZ=UTC0 git -C "$gitrepo" log --branches HEAD --since="$iso" --date=format-local:'%m-%d %H:%M' --pretty='- %h %cd %s' -40 2>/dev/null
         if [ "$n" != "$here" ]; then
           echo "Branches with commits in the period:"
           git -C "$gitrepo" for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null | while IFS= read -r br; do
@@ -335,16 +425,24 @@ collect)
               NR > 1 { printf "%s", (NF >= 3 && $1 ~ /^[0-9-]+T/ && $2 ~ /^[0-9]+$/) ? "\n" : " " }
               { sub(/\r$/, ""); printf "%s", $0 }' <<< "$rows")
             runs=$(cut -f3- <<< "$rows")
-            total=$(grep -c . <<< "$runs"); failed=$(grep -c '^failure ' <<< "$runs")
-            echo "CI runs: $total, failed: $failed."; ciruns=$total; cifailed=$failed
-            if [ "$failed" != 0 ]; then
+            ciruns=$(grep -c . <<< "$runs"); reported=$(grep -c '^failure ' <<< "$runs")
+            # Check the newest five once. Keep the descriptions until the counts are known.
+            details=
+            while IFS=$'\t' read -r created id run; do
+              result=$(run_jobs "$id")
+              case "${result%%$'\n'*}" in
+                failed) cifailed=$((cifailed + 1)) ;;
+                cancelled) cicancelled=$((cicancelled + 1)) ;;
+              esac
+              printf -v details '%s- %s (run %s)\n%s\n' "$details" "${run#failure }" "$id" "${result#*$'\n'}"
+            done < <(awk -F '\t' '$3 ~ /^failure /' <<< "$rows" | sort -r | head -5)
+            ciunknown=$((reported - cifailed - cicancelled))
+            cicancelled=$((cicancelled + $(grep -c '^cancelled ' <<< "$runs")))  # GitHub names most cancelled runs itself
+            echo "CI runs: $ciruns, confirmed failures: $cifailed, cancelled only: $cicancelled, not established: $ciunknown."
+            if [ "$reported" != 0 ]; then
+              echo "Runs GitHub marked as failures before checking jobs:"
               grep '^failure ' <<< "$runs" | sort | uniq -c | sed 's/^ */- /' | head -10
-              # Sort by creation time before limiting the detail calls. Keep IDs out of the groups above.
-              awk -F '\t' '$3 ~ /^failure /' <<< "$rows" | sort -r | head -5 |
-                while IFS=$'\t' read -r created id run; do
-                  printf -- '- %s (run %s)\n' "${run#failure }" "$id"
-                  run_jobs "$id"
-                done
+              printf '%s' "$details"
             fi
           fi
         fi ;;
@@ -409,34 +507,57 @@ collect)
     fi
 
     echo; echo "## Environment"
+    unavailable=; nolist=
+    read_plugins || nolist=yes
+    if ! { [ -z "$nolist" ] && rows=$(plugin_versions) && versions=$(sort <<< "$rows"); }; then
+      echo "Claude plugin list unavailable. Plugin changes were not checked."
+      unavailable=yes
+      versions=$(grep '^plugin ' "$D/environment.txt" 2>/dev/null)
+    fi
     env_now=$(
       echo "system: $(uname -s) $(uname -r | cut -d- -f1)"
       for tool in git gh claude codex node python3; do
         command -v "$tool" > /dev/null 2>&1 || continue
         echo "$tool: $("$tool" --version 2>/dev/null | head -1 | tr -d '\r')"
       done
-      if command -v claude > /dev/null 2>&1; then
-        # The marker before a plugin's name differs between systems, so the name is taken as the last word of
-        # a line that holds name@catalog and no colon.
-        limit 30 claude plugin list 2>/dev/null | tr -d '\r' | awk '!/:/ && $NF ~ /^[^@ ]+@[^@ ]+$/ { name = $NF } /Version:/ && name != "" { print "plugin " name ": " $2; name = "" }' | sort
-      fi
+      [ -z "$versions" ] || printf '%s\n' "$versions"
     )
     if [ -f "$D/environment.txt" ]; then
-      changed=$(diff "$D/environment.txt" <(printf '%s\n' "$env_now") | grep '^[<>]' | sed 's/^</- before:/; s/^>/- now:/')
-      if [ -n "$changed" ]; then echo "Changed since the last review:"; printf '%s\n' "$changed"; else echo "No change in tools or plugin versions since the last review."; fi
-    else echo "First record of the tools and plugin versions:"; printf '%s\n' "$env_now" | grep -v '^plugin ' | sed 's/^/- /'; echo "- Claude Code plugins recorded: $(grep -c '^plugin ' <<< "$env_now")"; fi
+      # Older records may repeat a version installed in two scopes.
+      changed=$(diff <(awk -v keep="$unavailable" 'keep || !/^plugin / || !seen[$0]++' "$D/environment.txt") \
+                     <(printf '%s\n' "$env_now") | grep '^[<>]' | sed 's/^</- before:/; s/^>/- now:/')
+      if [ -n "$changed" ]; then echo "Changed since the last review:"; printf '%s\n' "$changed"
+      elif [ "$unavailable" ]; then echo "No change in tools since the last review."
+      else echo "No change in tools or plugin versions since the last review."; fi
+    else
+      echo "First record of the tools and plugin versions:"; printf '%s\n' "$env_now" | grep -v '^plugin ' | sed 's/^/- /'
+      [ "$unavailable" ] || echo "- Claude Code plugins recorded: $(grep -c '^plugin ' <<< "$env_now")"
+    fi
     printf '%s\n' "$env_now" > "$D/environment.new"
 
     # Unused tools are looked at once for all projects: every 30 days, or a week after the last time when a plugin was added.
     last=$(cat "$home/_shared/tools-last" 2>/dev/null); case "$last" in ''|*[!0-9]*) last=0 ;; esac
-    days=$(( (now - last) / 86400 )); due=
+    days=$(( (now - last) / 86400 )); due=; blocked=
     if [ "$days" -ge 30 ]; then due="it was last made $days days ago"; [ "$last" != 0 ] || due="it was never made"
-    elif [ "$days" -ge 7 ]; then
-      added=$(plugins | awk -F'\t' '$3 == "on" { print $1 }' | sort -u | grep -vxF -f <(cat "$home/_shared/tools-plugins" 2>/dev/null; echo " ") | tr '\n' ' ')
-      [ -z "$added" ] || due="new since the last one: ${added% }"
+    elif [ "$days" -ge 7 ] && command -v claude > /dev/null 2>&1; then
+      if ! command -v perl > /dev/null 2>&1; then
+        blocked="Perl is needed to check for new plugins"
+      else
+        added=$(tool_plugins | awk -F'\t' '$3 == "on" { print $1 }' | sort -u | grep -vxF -f <(cat "$home/_shared/tools-plugins" 2>/dev/null; echo " ") | tr '\n' ' ')
+        [ -z "$added" ] || due="new since the last one: ${added% }"
+      fi
     fi
-    [ -z "$due" ] || { echo; echo "## Unused tools"; echo "The report on unused tools is due ($due). Run: dr.sh tools"; }
-    echo "$today,$commits,$fixes,$ciruns,$cifailed,$tools,$toolerr,$corrections,$missing" > "$D/metrics.new"
+    if [ -n "$due" ]; then
+      blocked=$sessions_unavailable
+      # Without the claude command the report still works, only without the list.
+      [ -n "$blocked" ] || [ -z "$nolist" ] || ! command -v claude > /dev/null 2>&1 || blocked="the Claude plugin list is unavailable"
+    fi
+    if [ -n "$due" ] || [ -n "$blocked" ]; then
+      echo; echo "## Unused tools"
+      if [ -n "$blocked" ]; then echo "Cannot make the report on unused tools: $blocked."
+      else echo "The report on unused tools is due ($due). Run: dr.sh tools"; fi
+    fi
+    echo "$today,$commits,$fixes,$ciruns,$cifailed,$tools,$toolerr,$corrections,$missing,$cicancelled,$ciunknown" > "$D/metrics.new"
   } > "$out" 2>/dev/null || die "cannot write $out"
   cat "$out"; echo; echo "Saved: $out"
   ;;
@@ -626,12 +747,23 @@ weekly)
   if [ -s "$D/metrics.csv" ]; then
     tr -d '\r' < "$D/metrics.csv" | awk -F, -v a="$from" -v b="$before" '
       $1 >= a { w = 1 } $1 < a && $1 >= b { w = 2 } $1 < b { next }
-      { days[w]++; c[w] += $2; f[w] += $3; r[w] += $4; x[w] += $5; t[w] += $6; e[w] += $7; u[w] += $8; m[w] = $9 }
+      {
+        days[w]++; c[w] += $2; f[w] += $3; r[w] += $4; t[w] += $6; e[w] += $7; u[w] += $8; m[w] = $9
+        # Before the two extra columns, field 5 counted unverified GitHub labels.
+        if (NF < 11) older[w] += $5
+        else { failed[w] += $5; cancelled[w] += $10; unknown[w] += $11 }
+      }
       function rate(p, q) { return q ? sprintf("%d%%", 100 * p / q) : "n/a" }
       function was(v) { return days[2] ? " (before: " v ")" : " (no earlier week yet)" }
+      function ci(w,   pct, note) {
+        if (older[w]) note = sprintf(" (%d from older records)", older[w])
+        else if (r[w]) pct = " (" rate(failed[w], r[w]) ")"
+        return sprintf("%d, confirmed failures: %d%s, cancelled only: %d, not established: %d%s",
+                       r[w], failed[w], pct, cancelled[w], unknown[w] + older[w], note)
+      }
       END {
-        printf "- Fixes and reverts among commits: %s%s\n", rate(f[1], c[1]), was(rate(f[2], c[2]))
-        printf "- Failed CI runs: %s%s\n", rate(x[1], r[1]), was(rate(x[2], r[2]))
+        printf "- Commits marked as a fix or a revert in their title: %s%s\n", rate(f[1], c[1]), was(rate(f[2], c[2]))
+        printf "- CI runs: %s%s\n", ci(1), was(ci(2))
         printf "- Failed tool calls in sessions: %s%s\n", rate(e[1], t[1]), was(rate(e[2], t[2]))
         printf "- Times the user stopped or corrected Claude: %d%s\n", u[1], was(u[2] + 0)
         printf "- Basic documents missing: %d%s\n", m[1], was(m[2] + 0)
@@ -647,7 +779,14 @@ tools)  # for the whole computer, so it needs no project that is set up. It only
   logs="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
   [ -d "$logs/projects" ] || die "no session records at $logs/projects"
   command -v perl > /dev/null 2>&1 || die "Perl is needed to read the session records"
-  S="$home/_shared"; mkdir -p "$S" && plugins > "$S/tools-installed.new" || die "cannot write $S"
+  # Legacy text can confirm a successful list but does not guarantee paths or enabled states.
+  # With no claude command (only the desktop app) there is no list to read: the report is made without it.
+  if ! command -v claude > /dev/null 2>&1; then installed=; legacy=yes
+  else
+    read_plugins && { [ -z "$legacy" ] || plugin_versions >/dev/null; } ||
+      die "Claude plugin list unavailable. The previous tools report was kept."
+  fi
+  S="$home/_shared"; mkdir -p "$S" && tool_plugins > "$S/tools-installed.new" || die "cannot write $S"
   for p in "$home"/*/project-root; do [ -f "$p" ] || continue; p=${p%/project-root}; printf '%s\t%s\n' "$(basename "$p")" "$(cat "$p/project-root")"; done > "$S/tools-projects.new"
   out="$S/tools-$today.md"
   case "$(uname -s)" in  # where an administrator's settings lie: they can block a connector
@@ -657,7 +796,11 @@ tools)  # for the whole computer, so it needs no project that is set up. It only
   esac
   { echo "# Tools on this computer that no chat used, $today"; echo
     perl "$(dirname "$0")/tools.pl" "$logs/projects" "$logs" "$S/tools-installed.new" "$S/tools-projects.new" "$S/connector-names.txt" "$managed"; } > "$out.new" || die "the session records could not be read"
-  mv "$out.new" "$out"; awk -F'\t' '$3 == "on" { print $1 }' "$S/tools-installed.new" | sort -u > "$S/tools-plugins"; echo "$now" > "$S/tools-last"
+  mv "$out.new" "$out"
+  if [ -z "$legacy" ]; then
+    awk -F'\t' '$3 == "on" { print $1 }' "$S/tools-installed.new" | sort -u > "$S/tools-plugins"
+  fi
+  echo "$now" > "$S/tools-last"
   rm -f "$S/tools-installed.new" "$S/tools-projects.new"
   cat "$out"; echo; echo "Saved: $out. Nothing was switched off."
   ;;

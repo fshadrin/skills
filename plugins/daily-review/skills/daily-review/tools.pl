@@ -27,7 +27,15 @@ for my $f ("$config/settings.json", "$managed/managed-settings.json", glob(qq("$
 }
 # Parts of the Claude app itself: they are offered like connectors, and there is nothing to switch off.
 my $app = qr/^(?:connector (?:ccd_\w+|mcp-registry|visualize|terminal|Claude_Browser|claude-in-chrome|computer-use|scheduled-tasks|hearthbot|claude-code-remote|claude-artifacts|remote-devices)|plugin anthropic-skills)$/;
-sub isoff { my $i = shift; return 0 if $i =~ $app; return $off{'connector ' . lc plain($1)} if $i =~ /^connector (.+)/; $i =~ /^plugin (.+)/ && %on && !$on{$1} && ($listed{$1} || !$latest{$i}) }   # a plugin that comes with the app is in no list, so there the newest chat decides
+sub isoff {
+  my $i = shift;
+  return 0 if $i =~ $app;
+  return $off{'connector ' . lc plain($1)} if $i =~ /^connector (.+)/;
+  return 0 unless $i =~ /^plugin (.+)/;
+  return !$on{$1} if $listed{$1};
+  # A plugin that comes with the app is in no list. Keep the newest-chat check for unlisted plugins.
+  return %on && !$latest{$i};
+}
 for (rows($projects)) { my ($n, $p) = split /\t/; $root{$n} = $p }
 for (rows($names)) { $called{$1} = $2 if /^\W*([0-9a-f]{8})[0-9a-f-]*"?[\s:=]+"?([^"]*[^"\s,])/ }
 my %byfolder = map { norm($folder{$_}) => $_ } keys %folder;
