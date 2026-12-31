@@ -64,10 +64,12 @@ plugins() { # the installed plugins, one a line: name, tab, folder, tab, on or o
     my $all = eval { decode_json(scalar <STDIN>) }; exit unless ref $all eq "ARRAY";
     for my $p (@$all) { next unless $p->{id}; my ($n) = split /\@/, $p->{id}; print "$n\t", $p->{installPath} // "", "\t", ($p->{enabled} ? "on" : "off"), "\n" }' 2>/dev/null
 }
-run_jobs() { # failed jobs and their failed steps, or cancellations when no job failed
+run_jobs() { # First line is the outcome. The rest describes the jobs and steps.
   local jobs
   jobs=$(cd "$repo" && GH_PROMPT_DISABLED=1 limit 10 gh run view "$1" --json jobs </dev/null) || {
-    case $? in
+    local status=$?
+    echo unknown
+    case $status in
       124|142) echo "  - Reading job details timed out." ;;
       *) echo "  - Could not read job details." ;;
     esac
@@ -78,18 +80,24 @@ run_jobs() { # failed jobs and their failed steps, or cancellations when no job 
     my $jobs = decode_json(scalar <STDIN>)->{jobs};
     exit 1 unless ref $jobs eq "ARRAY";
     my (@failed, @cancelled);
+    my $complete = 1;
     for my $job (@$jobs) {
-      my $name = $job->{name};
-      push @cancelled, "$name cancelled" if $job->{conclusion} eq "cancelled";
-      next unless $job->{conclusion} eq "failure";
-      my @steps = map { $_->{name} } grep { $_->{conclusion} eq "failure" } @{$job->{steps} // []};
+      if (ref $job ne "HASH") { $complete = 0; next }
+      my $name = $job->{name} // "Unnamed job";
+      my $result = $job->{conclusion} // "";
+      next if $result =~ /^(success|skipped|neutral)$/;
+      if ($result eq "cancelled") { push @cancelled, "$name cancelled"; next }
+      if ($result ne "failure") { $complete = 0; next }
+      my $steps = ref $job->{steps} eq "ARRAY" ? $job->{steps} : [];
+      my @steps = map { $_->{name} } grep { ref $_ eq "HASH" && $_->{conclusion} eq "failure" } @$steps;
       push @failed, "$name failed" . (@steps ? ": " . join(", ", @steps) : " (no failed step reported)");
     }
+    print @failed ? "failed\n" : @cancelled && $complete ? "cancelled\n" : "unknown\n";
     my @lines = @failed ? @failed : @cancelled;
     print "  - No failed or cancelled job reported.\n" unless @lines;
     for (@lines) {
       s/[\r\n]/ /g; print "  - $_\n";
-    }' <<< "$jobs" || echo "  - Could not read job details."
+    }' <<< "$jobs" || printf 'unknown\n  - Could not read job details.\n'
 }
 newest_model() { # the Claude model of the newest chat on this computer, or nothing
   local f; f=$(find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" -maxdepth 2 -name '*.jsonl' -mtime -7 -exec ls -t {} + 2>/dev/null | head -1)
@@ -295,7 +303,7 @@ collect)
       [ ! -f "$D/sessions.new" ] || { IFS=, read -r tools toolerr corrections < "$D/sessions.new"; rm -f "$D/sessions.new"; }
     fi
 
-    commits=0; fixes=0; ciruns=0; cifailed=0
+    commits=0; fixes=0; ciruns=0; cifailed=0; cicancelled=0; ciunknown=0
     if [ "$isgit" = 1 ]; then
       # Git Bash skips automatic path conversion when the path contains brackets.
       gitrepo=$repo
@@ -310,8 +318,8 @@ collect)
       [ "$behind" = 0 ] || echo "This checkout is $behind commits behind its remote branch as last fetched: files read here may be out of date. Stage a change from current files."
       echo "Commits: $n on all local branches, $here of them on the checked-out one. Uncommitted files: $(git -C "$gitrepo" status --porcelain 2>/dev/null | wc -l | tr -d ' '). Branch: $(git -C "$gitrepo" rev-parse --abbrev-ref HEAD 2>/dev/null)."
       if [ "$n" != 0 ]; then
-        fixes=$(git -C "$gitrepo" log --branches HEAD --since="$iso" --pretty=%s 2>/dev/null | grep -ciE '^(revert|fix|hotfix)')
-        echo "Reverts and fixes among them: $fixes."
+        fixes=$(git -C "$gitrepo" log --branches HEAD --since="$iso" --pretty=%s 2>/dev/null | grep -ciE '^([^:[:space:]][^:]*:[[:space:]]*)?(revert|fix|hotfix)([^[:alnum:]_]|$)')
+        echo "Commits marked as a fix or a revert in their title: $fixes."
         TZ=UTC0 git -C "$gitrepo" log --branches HEAD --since="$iso" --date=format-local:'%m-%d %H:%M' --pretty='- %h %cd %s' -40 2>/dev/null
         if [ "$n" != "$here" ]; then
           echo "Branches with commits in the period:"
@@ -338,16 +346,23 @@ collect)
               NR > 1 { printf "%s", (NF >= 3 && $1 ~ /^[0-9-]+T/ && $2 ~ /^[0-9]+$/) ? "\n" : " " }
               { sub(/\r$/, ""); printf "%s", $0 }' <<< "$rows")
             runs=$(cut -f3- <<< "$rows")
-            total=$(grep -c . <<< "$runs"); failed=$(grep -c '^failure ' <<< "$runs")
-            echo "CI runs: $total, failed: $failed."; ciruns=$total; cifailed=$failed
-            if [ "$failed" != 0 ]; then
+            ciruns=$(grep -c . <<< "$runs"); reported=$(grep -c '^failure ' <<< "$runs")
+            # Check the newest five once. Keep the descriptions until the counts are known.
+            details=
+            while IFS=$'\t' read -r created id run; do
+              result=$(run_jobs "$id")
+              case "${result%%$'\n'*}" in
+                failed) cifailed=$((cifailed + 1)) ;;
+                cancelled) cicancelled=$((cicancelled + 1)) ;;
+              esac
+              printf -v details '%s- %s (run %s)\n%s\n' "$details" "${run#failure }" "$id" "${result#*$'\n'}"
+            done < <(awk -F '\t' '$3 ~ /^failure /' <<< "$rows" | sort -r | head -5)
+            ciunknown=$((reported - cifailed - cicancelled))
+            echo "CI runs: $ciruns, confirmed failures: $cifailed, cancelled only: $cicancelled, not established: $ciunknown."
+            if [ "$reported" != 0 ]; then
+              echo "Runs GitHub marked as failures before checking jobs:"
               grep '^failure ' <<< "$runs" | sort | uniq -c | sed 's/^ */- /' | head -10
-              # Sort by creation time before limiting the detail calls. Keep IDs out of the groups above.
-              awk -F '\t' '$3 ~ /^failure /' <<< "$rows" | sort -r | head -5 |
-                while IFS=$'\t' read -r created id run; do
-                  printf -- '- %s (run %s)\n' "${run#failure }" "$id"
-                  run_jobs "$id"
-                done
+              printf '%s' "$details"
             fi
           fi
         fi ;;
@@ -448,7 +463,7 @@ collect)
       if [ -n "$blocked" ]; then echo "Cannot make the report on unused tools: $blocked."
       else echo "The report on unused tools is due ($due). Run: dr.sh tools"; fi
     fi
-    echo "$today,$commits,$fixes,$ciruns,$cifailed,$tools,$toolerr,$corrections,$missing" > "$D/metrics.new"
+    echo "$today,$commits,$fixes,$ciruns,$cifailed,$tools,$toolerr,$corrections,$missing,$cicancelled,$ciunknown" > "$D/metrics.new"
   } > "$out" 2>/dev/null || die "cannot write $out"
   cat "$out"; echo; echo "Saved: $out"
   ;;
@@ -638,12 +653,23 @@ weekly)
   if [ -s "$D/metrics.csv" ]; then
     tr -d '\r' < "$D/metrics.csv" | awk -F, -v a="$from" -v b="$before" '
       $1 >= a { w = 1 } $1 < a && $1 >= b { w = 2 } $1 < b { next }
-      { days[w]++; c[w] += $2; f[w] += $3; r[w] += $4; x[w] += $5; t[w] += $6; e[w] += $7; u[w] += $8; m[w] = $9 }
+      {
+        days[w]++; c[w] += $2; f[w] += $3; r[w] += $4; t[w] += $6; e[w] += $7; u[w] += $8; m[w] = $9
+        # Before the two extra columns, field 5 counted unverified GitHub labels.
+        if (NF < 11) older[w] += $5
+        else { failed[w] += $5; cancelled[w] += $10; unknown[w] += $11 }
+      }
       function rate(p, q) { return q ? sprintf("%d%%", 100 * p / q) : "n/a" }
       function was(v) { return days[2] ? " (before: " v ")" : " (no earlier week yet)" }
+      function ci(w,   pct, note) {
+        if (older[w]) note = sprintf(" (%d from older records)", older[w])
+        else if (r[w]) pct = " (" rate(failed[w], r[w]) ")"
+        return sprintf("%d, confirmed failures: %d%s, cancelled only: %d, not established: %d%s",
+                       r[w], failed[w], pct, cancelled[w], unknown[w] + older[w], note)
+      }
       END {
-        printf "- Fixes and reverts among commits: %s%s\n", rate(f[1], c[1]), was(rate(f[2], c[2]))
-        printf "- Failed CI runs: %s%s\n", rate(x[1], r[1]), was(rate(x[2], r[2]))
+        printf "- Commits marked as a fix or a revert in their title: %s%s\n", rate(f[1], c[1]), was(rate(f[2], c[2]))
+        printf "- CI runs: %s%s\n", ci(1), was(ci(2))
         printf "- Failed tool calls in sessions: %s%s\n", rate(e[1], t[1]), was(rate(e[2], t[2]))
         printf "- Times the user stopped or corrected Claude: %d%s\n", u[1], was(u[2] + 0)
         printf "- Basic documents missing: %d%s\n", m[1], was(m[2] + 0)

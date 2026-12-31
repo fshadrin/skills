@@ -97,7 +97,7 @@ t ok "a note" "note recorded" bash "$DR" note "the user said: run the tests, bef
 t no "an empty note" "say what to record" bash "$DR" note
 t ok "first collect" "First review here" bash "$DR" collect
 out=$(bash "$DR" collect)
-for want in "Commits: 2 on all local branches, 2 of them on the checked-out one." "Reverts and fixes among them: 1." "fix: a thing" "run the tests, before pushing" "First record of the tools" "git: git version"; do
+for want in "Commits: 2 on all local branches, 2 of them on the checked-out one." "Commits marked as a fix or a revert in their title: 1." "fix: a thing" "run the tests, before pushing" "First record of the tools" "git: git version"; do
   n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $out"; fail=1; }; done
 n=$((n + 1)); grep -q "## GitHub" <<< "$out" && { echo "FAIL: GitHub section without a GitHub remote"; fail=1; }
 git remote add origin https://github.com/example/example.git
@@ -114,6 +114,14 @@ case "$1 $2" in
       echo "$3"
     }
     case "$5 $6" in "--json "*databaseId*) ids=yes ;; *) ids=no ;; esac
+    if [ "$DR_TEST_MIXED" = yes ]; then
+      row 08 10 "failure Mixed on main"
+      row 07 11 "failure Incomplete on main"
+      row 06 12 "failure Empty on main"
+      row 05 13 "failure Unreadable on main"
+      row 04 14 "failure No evidence on main"
+      exit 0
+    fi
     if [ "$DR_TEST_MULTILINE" = yes ]; then
       row 08 31926489012 "failure Build
 and test on main"
@@ -130,6 +138,11 @@ and test on main"
   "run view")
     echo "$*" >> "$HOME/views"
     case "$3" in
+      10) echo '{"jobs":[{"name":"Mac","conclusion":"cancelled"},{"name":"Test","conclusion":"failure","steps":[{"name":"Checks","conclusion":"failure"}]}]}' ;;
+      11) echo '{"jobs":[{"name":"Linux","conclusion":"cancelled"},{"name":"Windows"}]}' ;;
+      12) echo '{"jobs":[]}' ;;
+      13) echo 'invalid JSON' ;;
+      14) echo '{"jobs":[{"name":"Test","conclusion":"success"}]}' ;;
       81|31926489012) echo '{"jobs":[{"name":"Linux tests","conclusion":"failure","steps":[{"name":"Setup","conclusion":"success"},{"name":"Run checks","conclusion":"failure"}]}]}' ;;
       72) exit 1 ;;
       45) exit 124 ;; # timeout
@@ -140,10 +153,13 @@ and test on main"
   *) exit 1 ;;
 esac
 GH
+export DAILY_REVIEW_PROJECT=ci
+bash "$DR" init > /dev/null
 : > "$HOME/views"
 out=$(bash "$DR" collect)
 is "failed run names the failed job and step" "$(grep -F 'Linux tests' <<< "$out")" "  - Linux tests failed: Run checks"
-is "CI summary and newest five failures" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 7, failed: 6.
+is "CI summary and newest five reported failures" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 7, confirmed failures: 2, cancelled only: 1, not established: 3.
+Runs GitHub marked as failures before checking jobs:
 - 1 failure Build and test on fix/one
 - 5 failure Build on main
 - Build and test on fix/one (run 81)
@@ -157,18 +173,59 @@ is "CI summary and newest five failures" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out
   - Windows failed (no failed step reported)
 - Build on main (run 63)
   - Mac cancelled"
-is "all runs still count in metrics" "$(cut -d, -f4,5 "$R/metrics.new")" "7,6"
+is "all runs still count in metrics" "$(cut -d, -f4,5,10,11 "$H/ci/metrics.new")" "7,2,1,3"
 is "only five views, jobs only, newest first" "$(cat "$HOME/views")" "$(printf 'run view %s --json jobs\n' 81 72 45 54 63)"
+t ok "record the CI counts" "recorded" bash "$DR" record 0 none
+is "record keeps the split" "$(cut -d, -f4,5,10,11 "$H/ci/metrics.csv")" "7,2,1,3"
+t ok "weekly CI counts" "CI runs: 7, confirmed failures: 2 (28%), cancelled only: 1, not established: 3" bash "$DR" weekly
+# The fifth field in older records counted failures reported by GitHub.
+earlier=$(perl -MPOSIX -e 'print strftime "%Y-%m-%d", gmtime(time - 10*86400)')
+printf '%s,8,2,5,4,10,3,6,2\n%s,6,1,3,2,4,1,3,1\n' "$earlier" "$(date -u +%Y-%m-%d)" >> "$H/ci/metrics.csv"
+out=$(bash "$DR" weekly)
+is "old CI counts in a mixed week and an older week" "$(grep '^- CI runs:' <<< "$out")" "- CI runs: 10, confirmed failures: 2, cancelled only: 1, not established: 5 (2 from older records) (before: 5, confirmed failures: 0, cancelled only: 0, not established: 4 (4 from older records))"
+is "other fields still line up" "$(grep '^- Failed tool calls' <<< "$out")" "- Failed tool calls in sessions: 25% (before: 30%)"
+unset DAILY_REVIEW_PROJECT
+: > "$HOME/views"
+out=$(DR_TEST_MIXED=yes bash "$DR" collect)
+is "a failed job wins over a cancellation, incomplete evidence stays unknown" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out" | grep -E '^CI runs:|^  - ')" "CI runs: 5, confirmed failures: 1, cancelled only: 0, not established: 4.
+  - Test failed: Checks
+  - Linux cancelled
+  - No failed or cancelled job reported.
+  - Could not read job details.
+  - No failed or cancelled job reported."
+is "no retries on bad details" "$(cat "$HOME/views")" "$(printf 'run view %s --json jobs\n' 10 11 12 13 14)"
 : > "$HOME/views"
 out=$(DR_TEST_GREEN=yes bash "$DR" collect)
-is "no failures" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 1, failed: 0."
+is "no failures" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 1, confirmed failures: 0, cancelled only: 0, not established: 0."
 is "no view when nothing failed" "$(cat "$HOME/views")" ""
 out=$(DR_TEST_MULTILINE=yes bash "$DR" collect)
-is "a multiline workflow keeps its full name and branch" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 1, failed: 1.
+is "a multiline workflow keeps its full name and branch" "$(sed -n '/^CI runs:/,/^$/p' <<< "$out")" "CI runs: 1, confirmed failures: 1, cancelled only: 0, not established: 0.
+Runs GitHub marked as failures before checking jobs:
 - 1 failure Build and test on main
 - Build and test on main (run 31926489012)
   - Linux tests failed: Run checks"
 printf '#!/bin/sh\nexit 1\n' > "$T/bin/gh"
+
+# Check positive and negative titles separately so a false positive cannot mask a miss.
+mkdir "$T/titles" && cd "$T/titles" && git init -q . || exit 1
+git config user.name t; git config user.email t@t; git config core.autocrlf false
+bash "$DR" init > /dev/null
+for title in 'fix: a thing' 'Fix(parser): crash' 'daily-review: fix the skill description' 'hotfix: crash' 'Revert "change"' \
+             'ui: HOTFIX: crash' 'api: rEvErT change' 'fix: fix twice' 'Build Tools: fix caching'; do
+  git commit -q --allow-empty -m "$title" || exit 1
+done
+out=$(bash "$DR" collect)
+is "one count per marked title" "$(grep '^Commits marked' <<< "$out")" "Commits marked as a fix or a revert in their title: 9."
+is "all positive titles including multi-word parts" "$(cut -d, -f2,3 "$H/titles/metrics.new")" "9,9"
+for title in 'fixture setup' 'prefix change' 'fewer repairs' 'Release only after the tests pass' 'ui: fixes' 'hotfixes' 'reverted' 'mention a fix' \
+             'Build Tools: fixture setup'; do
+  git commit -q --allow-empty -m "$title" || exit 1
+done
+bash "$DR" collect > /dev/null
+bash "$DR" record 0 none > /dev/null
+is "whole words only, same stored fields" "$(cut -d, -f2,3 "$H/titles/metrics.csv")" "18,9"
+t ok "weekly marked titles" "Commits marked as a fix or a revert in their title: 50%" bash "$DR" weekly
+cd "$T/repo one" || exit 1
 
 # Claude Code's own session records: two sessions of this project, one of another, one line that is not JSON.
 S="$HOME/.claude/projects/some-slug"; mkdir -p "$S" "$HOME/.claude/projects/other"; ts=$(date -u +%Y-%m-%dT%H:%M:%S.000Z); here=$(pwd -P)
@@ -267,7 +324,7 @@ t ok "collect after a review" "No change in tools" bash "$DR" collect
 n=$((n + 1)); bash "$DR" collect | grep -q "First review here" && { echo "FAIL: a second review still says first"; fail=1; }
 t ok "close as done" "closed as done" bash "$DR" close "$id" done "the rule is in RULES.md and the tests ran before the next push"
 n=$((n + 1)); grep -qF "repo one: [rule] Run the tests, before pushing. Why: Tests catch what reading misses." "$H/_shared/proven.md" || { echo "FAIL: the proven change was not shared -> $(cat "$H/_shared/proven.md" 2>&1)"; fail=1; }
-t ok "weekly trend" "Fixes and reverts among commits: 25% (no earlier week yet)" bash "$DR" weekly
+t ok "weekly trend" "Commits marked as a fix or a revert in their title: 25% (no earlier week yet)" bash "$DR" weekly
 t ok "weekly trend of sessions" "Failed tool calls in sessions: 50%" bash "$DR" weekly
 t ok "weekly" "Changes staged: 1. Approved: 1. Rejected: 0. Proven and closed: 1." bash "$DR" weekly
 t ok "weekly counts the review" "Reviews: 1 (0 with no change proposed). Lessons kept: 1." bash "$DR" weekly
