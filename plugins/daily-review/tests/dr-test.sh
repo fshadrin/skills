@@ -432,10 +432,130 @@ for want in "Runs: 2. Minutes: 15. Ended with an error: 1." "alpha: 2 runs, reac
 # Work on another branch counts, and plugin versions are read whatever marker stands before the name.
 cd "$T/repo one"; cur=$(git rev-parse --abbrev-ref HEAD); before=$(bash "$DR" collect | sed -n 's/^Commits: \([0-9]*\) on all.*/\1/p')
 git checkout -q -b side; git commit -q --allow-empty -m "side work"; git checkout -q "$cur"
-printf '#!/bin/sh\n[ "$1 $2" = "plugin list" ] || exit 1\nprintf "Installed plugins:\\n\\n  \\342\\235\\257 demo@cat\\n    Version: 1.2.3\\n    Scope: user\\n\\n  > other@cat\\n    Version: 0.4.0\\n"\n' > "$T/bin/claude"
+cat > "$T/bin/claude" <<'CLAUDE'
+#!/bin/sh
+case "$*" in
+  --version) echo "Claude ${DR_TOOL:-old}"; exit ;;
+  "plugin list --json")
+    case "$DR_LIST" in
+      legacy|legacyerror|legacystderr) echo "error: unknown option '--json'" >&2; exit 1 ;;
+      jsonstderr) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a","version":"1.0"}]'
+                  echo 'Error: unable to list project plugins' >&2 ;;
+      textstderr|textnotice) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a"}]' ;;
+      pathless) echo '[{"id":"demo@cat","enabled":true,"version":"1.0"},
+                       {"id":"other@cat","enabled":false}]' ;;
+      two|one) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a"},
+                      {"id":"demo@cat","enabled":true,"installPath":"/b"}]' ;;
+      badpath) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a","version":"1.0"},
+                      {"id":"other@cat","enabled":true,"installPath":123,"version":"1.0"}]' ;;
+      noisyempty) echo '[]'; echo 'Warning: update available' >&2 ;;
+      partial) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a","version":"wrong"}]'; exit 1 ;;
+      timeout) exit 124 ;;
+      broken) echo '[{' ;;
+      unknown) echo '{"plugins":[]}' ;;
+      badrow) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a","version":"wrong"},{}]' ;;
+      empty) echo '[]' ;;
+      changed) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a","version":"new"}]' ;;
+      *) echo '[{"id":"demo@cat","enabled":true,"installPath":"/a"},
+                {"id":"demo@cat","enabled":true,"installPath":"/b"},
+                {"id":"other@cat","enabled":false,"installPath":"/c","version":"0.4.0"}]' ;;
+    esac ;;
+  "plugin list")
+    case "$DR_LIST" in
+      textstderr|legacystderr) printf '> demo@cat\n  Version: 1.0\n'
+                               printf 'Update available\n  \033[31m\342\234\226 eRrOr:\033[0m unable to list project plugins\n' >&2 ;;
+      textnotice) printf '> demo@cat\n  Version: 1.0\n'
+                  printf 'Update available\nWarning: previous error resolved\n' >&2 ;;
+      pathless) printf '> other@cat\n  Version: 2.0\n' ;;
+      two) printf '> demo@cat\n  Version: 1.0\n> demo@cat\n  Version: 2.0\n' ;;
+      one) printf '> demo@cat\n  Version: 1.0\n' ;;
+      legacyerror) printf '> demo@cat\n  Version: 1.0\n  Error: unable to list project plugins\n' ;;
+      partial) printf '> demo@cat\n  Version: wrong\n'; exit 1 ;;
+      timeout) exit 124 ;;
+      junk) echo "unrecognized output" ;;
+      short) printf '> other@cat\n  Version: 0.4.0\n' ;;
+      valid) printf '* demo@cat\n  Version: 1.2.3\n> demo@cat\n  Version: 1.2.3\n' ;;
+      *) printf "Installed plugins:\r\n\n  \342\235\257 demo@cat\n    Version: 1.2.3\n    Scope: user\n\n  > other@cat\n    Version: 0.4.0\n"
+         [ "$DR_LIST" != textfail ] || exit 1 ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+CLAUDE
+export DR_LIST=legacy
 out=$(bash "$DR" collect)
 for want in "Commits: $((before + 1)) on all local branches, $before of them on the checked-out one." "- side: " "plugin demo@cat: 1.2.3" "plugin other@cat: 0.4.0"; do
   n=$((n + 1)); grep -qF -- "$want" <<< "$out" || { echo "FAIL: collect lacks '$want' -> $out"; fail=1; }; done
+# Follow one project through collect and record. The text fallback has no installation paths.
+cd "$T/plain"
+DR_LIST=valid
+t ok "JSON with missing versions and a duplicate install" "plugin demo@cat: 1.2.3" bash "$DR" collect
+t ok "save the good list" "recorded" bash "$DR" record 0 none
+saved_plugins() { grep '^plugin ' "$H/plain/environment.txt"; }
+good="plugin demo@cat: 1.2.3
+plugin other@cat: 0.4.0"
+is "one row per plugin and version" "$(saved_plugins)" "$good"
+# A review made by the old text reader could have recorded both copies.
+echo "plugin demo@cat: 1.2.3" >> "$H/plain/environment.txt"
+t ok "an old duplicate is not a removal" "No change in tools or plugin versions" bash "$DR" collect
+t ok "save the normalized list" "recorded" bash "$DR" record 0 none
+export DR_TOOL=updated
+for DR_LIST in partial timeout broken unknown badrow junk short textfail; do
+  t ok "review survives $DR_LIST" "Saved:" bash "$DR" collect
+  is "$DR_LIST gives one warning" "$(grep -c 'Claude plugin list unavailable' <<< "$out")" 1
+  is "$DR_LIST reports no plugin changes" "$(grep -E '^- (before|now): plugin ' <<< "$out")" ""
+  t ok "record after $DR_LIST" "recorded" bash "$DR" record 0 none
+  is "$DR_LIST keeps the last good list" "$(saved_plugins)" "$good"
+  is "other tools still recorded after $DR_LIST" "$(grep '^claude:' "$H/plain/environment.txt")" "claude: Claude updated"
+done
+DR_LIST=changed
+t ok "real changes after failure" "Changed since" bash "$DR" collect
+is "one removal and one version change" "$(grep -E '^- (before|now): plugin ' <<< "$out")" "- before: plugin demo@cat: 1.2.3
+- before: plugin other@cat: 0.4.0
+- now: plugin demo@cat: new"
+t ok "record changes" "recorded" bash "$DR" record 0 none
+t ok "changes do not repeat" "No change in tools or plugin versions" bash "$DR" collect
+DR_LIST=empty
+t ok "successful empty list removes the last plugin" "- before: plugin demo@cat: new" bash "$DR" collect
+t ok "record empty list" "recorded" bash "$DR" record 0 none
+is "empty list persists" "$(saved_plugins)" ""
+DR_LIST=two
+t ok "two installations with distinct versions" "plugin demo@cat: 2.0" bash "$DR" collect
+t ok "record both versions" "recorded" bash "$DR" record 0 none
+both="plugin demo@cat: 1.0
+plugin demo@cat: 2.0"
+is "both versions saved" "$(saved_plugins)" "$both"
+for DR_LIST in one legacyerror badpath jsonstderr textstderr legacystderr; do
+  t ok "reject $DR_LIST" "Claude plugin list unavailable" bash "$DR" collect
+  is "$DR_LIST reports no plugin changes" "$(grep -E '^- (before|now): plugin ' <<< "$out")" ""
+  t ok "record after $DR_LIST" "recorded" bash "$DR" record 0 none
+  is "$DR_LIST keeps both versions" "$(saved_plugins)" "$both"
+done
+DR_LIST=noisyempty
+t ok "stderr warning does not hide successful empty JSON" "- before: plugin demo@cat: 2.0" bash "$DR" collect
+t ok "record empty JSON despite warning" "recorded" bash "$DR" record 0 none
+is "no plugins remain after successful empty JSON" "$(saved_plugins)" ""
+DR_LIST=textnotice
+t ok "a notice mentioning an error does not invalidate text" "- now: plugin demo@cat: 1.0" bash "$DR" collect
+DR_LIST=pathless
+t ok "collect accepts missing paths" "- now: plugin other@cat: 2.0" bash "$DR" collect
+t ok "record versions without paths" "recorded" bash "$DR" record 0 none
+is "JSON and text versions without paths" "$(saved_plugins)" "plugin demo@cat: 1.0
+plugin other@cat: 2.0"
+DR_LIST=valid
+t ok "tools saves enabled plugins" "Saved:" bash "$DR" tools
+for DR_LIST in jsonstderr legacystderr pathless; do
+  t no "tools refuses $DR_LIST" "Claude plugin list unavailable" bash "$DR" tools
+done
+DR_LIST=partial
+t no "tools refuses a partial list" "Claude plugin list unavailable" bash "$DR" tools
+is "failed tools report keeps its plugin list" "$(cat "$H/_shared/tools-plugins")" demo
+DR_LIST=legacy
+t ok "legacy Claude can still report unused tools" "Saved:" bash "$DR" tools
+is "legacy text without enabled states keeps the enabled list" "$(cat "$H/_shared/tools-plugins")" demo
+DR_LIST=legacyerror
+t no "tools refuses legacy text containing an error" "Claude plugin list unavailable" bash "$DR" tools
+rm -f "$H/_shared/tools-last" "$H/_shared/tools-plugins"
+unset DR_LIST DR_TOOL
 printf '#!/bin/sh\nexit 1\n' > "$T/bin/claude"
 
 # A change written into another checkout: the main one stays as it was, and undo works there.

@@ -58,11 +58,90 @@ case "$project" in ''|.|..|_shared|*/*|*\\*) die "the project name '$project' ca
 home=${DAILY_REVIEW_HOME:-$HOME/daily-review}; home=${home%/}; D="$home/$project"
 cmd=${1:-}; [ $# -gt 0 ] && shift
 
-plugins() { # the installed plugins, one a line: name, tab, folder, tab, on or off
-  command -v claude > /dev/null 2>&1 || return 0
-  limit 30 claude plugin list --json 2>/dev/null | tr -d '\r' | perl -0777 -MJSON::PP -e '
-    my $all = eval { decode_json(scalar <STDIN>) }; exit unless ref $all eq "ARRAY";
-    for my $p (@$all) { next unless $p->{id}; my ($n) = split /\@/, $p->{id}; print "$n\t", $p->{installPath} // "", "\t", ($p->{enabled} ? "on" : "off"), "\n" }' 2>/dev/null
+plugin_list() {
+  local err rc
+  # Send the list to the caller on fd 3 and inspect only stderr, even on success.
+  err=$(limit 30 claude plugin list "$@" </dev/null 2>&1 >&3) || {
+    rc=$?
+    printf '%s\n' "$err"  # Keep the diagnostic for the legacy option check.
+    return "$rc"
+  }
+  [ -z "$err" ] || perl -CS -ne '
+    s/\e\[[0-9;:]*m//g;
+    exit 1 if /^[\s\p{P}\p{S}\p{M}]*error\b/i;
+  ' <<< "$err"
+} 3>&1
+read_plugins() { # Set installed to tab-separated id, folder, on/off and optional version. [] is a success.
+  local raw
+  installed=; legacy=
+  command -v claude > /dev/null 2>&1 || return 1
+  raw=$(plugin_list --json) || {
+    # A failed call can print plausible rows. Only an explicit option error warrants a text retry.
+    case $? in 124|142) return 1 ;; esac
+    case "$raw" in
+      *"unknown option"*--json*|*"unrecognized option"*--json*|*"unsupported option"*--json*) legacy=yes; return 0 ;;
+    esac
+    return 1
+  }
+  installed=$(perl -0777 -MJSON::PP -e '
+    binmode STDOUT, ":utf8";
+    my $all = decode_json(scalar <STDIN>);
+    exit 1 unless ref $all eq "ARRAY";
+    for my $p (@$all) {
+      exit 1 unless ref $p eq "HASH" && JSON::PP::is_bool($p->{enabled});
+      my ($id, $path, $v) = ($p->{id}, $p->{installPath}, $p->{version} // "");
+      exit 1 if ref $id || $id !~ /^[^\s:@\0]+@[^\s:@\0]+\z/;
+      # Only tools uses the folder. A supplied path must still be a string.
+      if ($ARGV[0] eq "collect" && !exists $p->{installPath}) { $path = "" }
+      elsif (encode_json([$path]) !~ /^\["/ || $path !~ /^[^\t\r\n\0]+\z/) { exit 1 }
+      exit 1 if ref $v || $v =~ /[\s\0]/;
+      print join("\t", $id, $path, ($p->{enabled} ? "on" : "off"), $v), "\n";
+    }' "$cmd" <<< "$raw" 2>/dev/null) || { installed=; return 1; }
+}
+tool_plugins() { # tools.pl uses the short name, folder and state, once per installation.
+  awk -F'\t' 'NF { sub(/@.*/, "", $1); print $1 "\t" $2 "\t" $3 }' <<< "$installed"
+}
+plugin_versions() {
+  local listing=
+  if [ "$legacy" ] || grep -q $'\t$' <<< "$installed"; then
+    listing=$(plugin_list) || return 1
+  fi
+  # Match by full id, regardless of the display mark. Text must account for every missing version.
+  awk -v legacy="$legacy" '
+    NR == FNR {
+      if (NF) {
+        split($0, row, "\t")
+        count[row[1]]++
+        if (row[4] == "") need[row[1]] = 1
+        else versions[row[1] ": " row[4]] = 1
+      }
+      next
+    }
+    { sub(/\r$/, "") }
+    !NF || /^Installed plugins:$/ { next }
+    /^No plugins installed\.?$/ { empty = 1; next }
+    !/:/ && $NF ~ /^[^@ ]+@[^@ ]+$/ {
+      if (name != "") bad = 1
+      name = $NF; next
+    }
+    $1 == "Version:" {
+      if (name == "" || NF != 2) bad = 1
+      if (legacy || (name in need)) { versions[name ": " $2] = 1; found[name]++ }
+      name = ""; next
+    }
+    /^[[:space:]]+(Scope|Status|Path|Install path|Installed at|Source|Marketplace):/ { next }
+    { bad = 1 }
+    END {
+      if (bad || name != "") exit 1
+      # Count installations before collapsing identical versions into one review row.
+      for (id in need) if (found[id] != count[id]) exit 1
+      for (v in versions) {
+        if (empty) exit 1
+        print "plugin " v
+        any = 1
+      }
+      if (legacy && !any && !empty) exit 1
+    }' <(printf '%s\n' "$installed") - <<< "$listing"
 }
 run_jobs() { # First line is the outcome. The rest describes the jobs and steps.
   local jobs
@@ -427,22 +506,31 @@ collect)
     fi
 
     echo; echo "## Environment"
+    unavailable=
+    if ! { read_plugins && rows=$(plugin_versions) && versions=$(sort <<< "$rows"); }; then
+      echo "Claude plugin list unavailable. Plugin changes were not checked."
+      unavailable=yes
+      versions=$(grep '^plugin ' "$D/environment.txt" 2>/dev/null)
+    fi
     env_now=$(
       echo "system: $(uname -s) $(uname -r | cut -d- -f1)"
       for tool in git gh claude codex node python3; do
         command -v "$tool" > /dev/null 2>&1 || continue
         echo "$tool: $("$tool" --version 2>/dev/null | head -1 | tr -d '\r')"
       done
-      if command -v claude > /dev/null 2>&1; then
-        # The marker before a plugin's name differs between systems, so the name is taken as the last word of
-        # a line that holds name@catalog and no colon.
-        limit 30 claude plugin list 2>/dev/null | tr -d '\r' | awk '!/:/ && $NF ~ /^[^@ ]+@[^@ ]+$/ { name = $NF } /Version:/ && name != "" { print "plugin " name ": " $2; name = "" }' | sort
-      fi
+      [ -z "$versions" ] || printf '%s\n' "$versions"
     )
     if [ -f "$D/environment.txt" ]; then
-      changed=$(diff "$D/environment.txt" <(printf '%s\n' "$env_now") | grep '^[<>]' | sed 's/^</- before:/; s/^>/- now:/')
-      if [ -n "$changed" ]; then echo "Changed since the last review:"; printf '%s\n' "$changed"; else echo "No change in tools or plugin versions since the last review."; fi
-    else echo "First record of the tools and plugin versions:"; printf '%s\n' "$env_now" | grep -v '^plugin ' | sed 's/^/- /'; echo "- Claude Code plugins recorded: $(grep -c '^plugin ' <<< "$env_now")"; fi
+      # Older records may repeat a version installed in two scopes.
+      changed=$(diff <(awk -v keep="$unavailable" 'keep || !/^plugin / || !seen[$0]++' "$D/environment.txt") \
+                     <(printf '%s\n' "$env_now") | grep '^[<>]' | sed 's/^</- before:/; s/^>/- now:/')
+      if [ -n "$changed" ]; then echo "Changed since the last review:"; printf '%s\n' "$changed"
+      elif [ "$unavailable" ]; then echo "No change in tools since the last review."
+      else echo "No change in tools or plugin versions since the last review."; fi
+    else
+      echo "First record of the tools and plugin versions:"; printf '%s\n' "$env_now" | grep -v '^plugin ' | sed 's/^/- /'
+      [ "$unavailable" ] || echo "- Claude Code plugins recorded: $(grep -c '^plugin ' <<< "$env_now")"
+    fi
     printf '%s\n' "$env_now" > "$D/environment.new"
 
     # Unused tools are looked at once for all projects: every 30 days, or a week after the last time when a plugin was added.
@@ -453,7 +541,7 @@ collect)
       if ! command -v perl > /dev/null 2>&1; then
         blocked="Perl is needed to check for new plugins"
       else
-        added=$(plugins | awk -F'\t' '$3 == "on" { print $1 }' | sort -u | grep -vxF -f <(cat "$home/_shared/tools-plugins" 2>/dev/null; echo " ") | tr '\n' ' ')
+        added=$(tool_plugins | awk -F'\t' '$3 == "on" { print $1 }' | sort -u | grep -vxF -f <(cat "$home/_shared/tools-plugins" 2>/dev/null; echo " ") | tr '\n' ' ')
         [ -z "$added" ] || due="new since the last one: ${added% }"
       fi
     fi
@@ -685,7 +773,10 @@ tools)  # for the whole computer, so it needs no project that is set up. It only
   logs="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
   [ -d "$logs/projects" ] || die "no session records at $logs/projects"
   command -v perl > /dev/null 2>&1 || die "Perl is needed to read the session records"
-  S="$home/_shared"; mkdir -p "$S" && plugins > "$S/tools-installed.new" || die "cannot write $S"
+  # Legacy text can confirm a successful list but does not guarantee paths or enabled states.
+  read_plugins && { [ -z "$legacy" ] || plugin_versions >/dev/null; } ||
+    die "Claude plugin list unavailable. The previous tools report was kept."
+  S="$home/_shared"; mkdir -p "$S" && tool_plugins > "$S/tools-installed.new" || die "cannot write $S"
   for p in "$home"/*/project-root; do [ -f "$p" ] || continue; p=${p%/project-root}; printf '%s\t%s\n' "$(basename "$p")" "$(cat "$p/project-root")"; done > "$S/tools-projects.new"
   out="$S/tools-$today.md"
   case "$(uname -s)" in  # where an administrator's settings lie: they can block a connector
@@ -695,7 +786,11 @@ tools)  # for the whole computer, so it needs no project that is set up. It only
   esac
   { echo "# Tools on this computer that no chat used, $today"; echo
     perl "$(dirname "$0")/tools.pl" "$logs/projects" "$logs" "$S/tools-installed.new" "$S/tools-projects.new" "$S/connector-names.txt" "$managed"; } > "$out.new" || die "the session records could not be read"
-  mv "$out.new" "$out"; awk -F'\t' '$3 == "on" { print $1 }' "$S/tools-installed.new" | sort -u > "$S/tools-plugins"; echo "$now" > "$S/tools-last"
+  mv "$out.new" "$out"
+  if [ -z "$legacy" ]; then
+    awk -F'\t' '$3 == "on" { print $1 }' "$S/tools-installed.new" | sort -u > "$S/tools-plugins"
+  fi
+  echo "$now" > "$S/tools-last"
   rm -f "$S/tools-installed.new" "$S/tools-projects.new"
   cat "$out"; echo; echo "Saved: $out. Nothing was switched off."
   ;;
