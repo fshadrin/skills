@@ -1019,10 +1019,10 @@ plans() {
   echo "cx: saved in $home/plans.md:"; cat "$home/plans.md"
 }
 if [ "${1:-}" = plans ]; then plans; exit 0; fi
-# Sign-in gets four seconds and the server eight. A timeout can add five
-# seconds for shutdown. A sign-in timeout ends the check before the server.
+# Sign-in gets 15 seconds and the server 20: on a Windows PC they took about 3 and 2, and a busy one is slower. A
+# timeout can add five seconds for shutdown. A sign-in timeout ends the check before the server.
 live_reading() {
-  CODEX_HOME="${CODEX_HOME:-$main_home}" perl_limited 1 8 perl -MIPC::Open2 -MJSON::PP -e '
+  CODEX_HOME="${CODEX_HOME:-$main_home}" perl_limited 1 20 perl -MIPC::Open2 -MJSON::PP -e '
     my $pid = open2(my $from, my $to, @ARGV);
     $SIG{TERM} = "IGNORE";  # keep the group supervised through the grace period
     $SIG{PIPE} = "IGNORE";
@@ -1047,13 +1047,13 @@ live_reading() {
 # Use the normal choice, even when a spare account would waive the ordinary
 # 85% check. Keep the session baseline for the run log and post-run comparison.
 may_start() {
-  local action=may-start source=live data
+  local action=may-start source=live data problem=
   [ "$two" = no ] || pick || :
   # The answer is one line, so what zstd says about a damaged file is left out: such a file counts as unknown.
   # Compare like with like, including a permission denial already present before the start.
   [ "$1" != run ] || before=$(reading guarded)
   if [ -e "$stopfile" ]; then source="session files"; data=$(reading strict 2>/dev/null)
-  elif ! (signed_in 4) 2>/dev/null; then data=sign-in
+  elif ! problem=$( (signed_in 15) 2>&1 ); then data=sign-in
   else
     data=; [ "$parser" = yes ] && data=$(live_reading)
     if [ -z "$data" ]; then source="session files"; data=$(reading strict 2>/dev/null); fi
@@ -1063,6 +1063,7 @@ may_start() {
   report=${report%$'\n'}  # ordinary assess diagnostics include their own newline
   [ ! -e "$stopfile" ] || step=stopped
   if [ "$step" != 0 ]; then
+    [ "$step" != sign-in ] || [ -z "$problem" ] || report=$(tr '\r\n' '  ' <<< "${problem##*problem: }")
     printf 'no: %s: %s (%s) %s\n' "$step" "$acct" "$source" "${report:-no usable windows}"
     return 1
   fi

@@ -539,8 +539,15 @@ sub check {
     local @ENV{qw(TMPDIR TEMP TMP)} = ($tmp) x 3;
     my $file = "$j->{out}/$name.txt";
     my $marker = "check-start-$owner";
+    my ($bash, $script) = ('bash', "echo $marker\n$s->{check}");
+    if ($os eq 'windows') {
+        # The sandbox starts a program only by its full path. codex.cmd hands its arguments to cmd.exe, which would act
+        # on quotes, & and % in a check, outside the sandbox too. So the check travels as hex.
+        ($bash = native('/usr/bin/bash.exe')) =~ tr{/}{\\};
+        $script = "IFS=;set -f;eval \$(perl -e 'print pack q(H*),q(".unpack('H*',"unset IFS;set +f\n$script").")')";
+    }
     my $rc = execute($j, $file, $s->{minutes}*60, 'codex', 'sandbox', '-P', ':workspace',
-                     '-C', $j->{work}, '--', 'bash', '-c', "echo $marker\n$s->{check}");
+                     '-C', $j->{work}, '--', $bash, '-c', $script);
     my $log = readfile($file);
     my $started = $log =~ s/^\Q$marker\E\r?\n//m;
     my @lines = split /\n/, $log;
@@ -1161,7 +1168,12 @@ sub launcher {
     my $config = $ENV{CLAUDE_CONFIG_DIR} || "$ENV{HOME}/.claude";
     my %env = (HOME=>$ENV{HOME}, CODEX_HOME=>($ENV{CODEX_HOME} || "$ENV{HOME}/.codex"),
                CODEX_HANDOFF_HOME=>$home, CODEX_HANDOFF_WORKTREES=>$trees);
-    return "#!/usr/bin/env bash\nPATH=/usr/bin:/bin:/mingw64/bin:\$PATH:".quote_arg($ENV{PATH})."\n".
+    # Each folder once: cmd.exe, which starts an npm codex on Windows, finds nothing in a PATH above 8191 characters.
+    my %seen;
+    my $path = join ':', grep { length && !$seen{$_}++ } qw(/usr/bin /bin /mingw64/bin), split /:/, $ENV{PATH};
+    return "#!/usr/bin/env bash\nnow=\$PATH; PATH=".quote_arg($path)."\nset -f; IFS=:\n".
+        "for d in \$now; do case \":\$PATH:\" in *\":\$d:\"*) ;; *) PATH=\$PATH:\$d ;; esac; done\n".
+        "unset IFS; set +f; export PATH\n".
         join('',map { "export $_=".quote_arg($env{$_})."\n" } sort keys %env).
         "cache=".quote_arg("$config/plugins/cache/fshadrin-skills/codex-handoff")."\n".
         "fallback=".quote_arg($script)."\n".<<'LAUNCH';

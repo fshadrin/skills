@@ -20,7 +20,7 @@ echo "$1 $acct $CODEX_HOME" >> "$A"
 case "$1" in
   login)
     if [ "$FAKE" = signed-out ]; then echo "Not logged in" >&2; exit 1; fi
-    [ "$FAKE" != slow-login ] || sleep 21
+    [ "$FAKE" != slow-login ] || sleep 40
     echo "Logged in using ChatGPT" >&2; exit 0 ;;
   exec)
     echo '{"type":"thread.started","thread_id":"builder"}'
@@ -50,7 +50,7 @@ case "$FAKE" in
   never|late)
     trap '' TERM
     echo "$$" > "$HOME/pids"
-    sleep 25 &
+    sleep 50 &
     echo $! >> "$HOME/pids"
     wait
     [ "$FAKE" = late ] || exit ;;
@@ -213,7 +213,7 @@ DATA="{\"accountId\":\"two\",\"rateLimits\":$with_id}" no unknown
 DATA="{\"accountId\":\"one\",\"rateLimits\":$with_id}" yes_at main live
 
 rec 5 "$due" > "$F"
-FAKE=signed-out no sign-in
+FAKE=signed-out no sign-in; has 'Codex is not signed in'
 FAKE=signed-out CX_UNTIL=70 run 5 'no: sign-in: main' read "$R" signed "$R"
 FAKE=child yes_at main live
 is 'child started' test -s "$HOME/child"
@@ -230,7 +230,7 @@ BASH_ENV="$T/no-parser" FAKE=old no unknown main 'session files'
 rec 5 "$due" > "$F"
 start=$SECONDS
 FAKE=slow-login CX_UNTIL=70 run 5 'no: sign-in: main' read "$R" slow "$R"
-is 'sign-in within 20 seconds' test "$((SECONDS - start))" -le 20
+is 'sign-in within 25 seconds' test "$((SECONDS - start))" -le 25
 is 'failed sign-in never launched a model' test ! -e "$R/slow-run.txt"
 
 # A denial newly written during the run stops later runs, even after successful work.
@@ -276,7 +276,7 @@ rm "$H/plans.md" "$H/codex-stopped.md"; rec 91 "$due" > "$F"
 for problem in never late; do
   if [ "$problem" = late ]; then printf '#!/bin/sh\nexit 1\n' > bin/timeout; chmod +x bin/timeout; fi
   start=$SECONDS; FAKE=$problem no used main 'session files'
-  is "$problem within 20 seconds" test "$((SECONDS - start))" -le 20
+  is "$problem within 35 seconds" test "$((SECONDS - start))" -le 35
   is "$problem really ran" test -s "$HOME/pids"
   while read -r pid; do n=$((n+1)); if alive "$pid"; then bad "$problem left process $pid"; fi; done < "$HOME/pids"
   rm "$HOME/pids"

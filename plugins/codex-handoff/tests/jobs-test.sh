@@ -98,14 +98,21 @@ CX
 cat > "$t/bin/codex" <<'SANDBOX'
 #!/usr/bin/env bash
 set -eu
-[ "$1 $2 $3 $4 $6 $7 $8" = 'sandbox -P :workspace -C -- bash -c' ]
+[ "$1 $2 $3 $4 $6 $8" = 'sandbox -P :workspace -C -- -c' ]
+script=$9
+case "$7" in
+  bash) ;;
+  # Windows: a full path, and nothing that cmd.exe would act on.
+  [A-Z]:\\*\\bash.exe) case "$9" in *[\"\&\|%^\<\>]*) exit 1 ;; esac; script=$(bash -c "${9/eval/printf %s}") ;;
+  *) exit 1 ;;
+esac
 cd "$5"
 [ -d "$TMPDIR" ]
 echo "$TMPDIR" >> "$STUB/sandbox"
-case "$9" in
+case "$script" in
   *'$(touch /tmp/x)'*) echo 'saw literal' >> "$STUB/literal"; exit 1 ;;
 esac
-exec bash -c "$9"
+exec "$7" -c "$9"
 SANDBOX
 chmod +x "$t/bin/codex"
 group "registration, hooks, settings and brief validation"
@@ -560,9 +567,11 @@ MOCK
     cache="$CLAUDE_CONFIG_DIR/plugins/cache/fshadrin-skills/codex-handoff"
     for v in 1.9 1.10; do
       d="$cache/$v/skills/codex-handoff"; mkdir -p "$d"
-      echo 'printf "%s\n" "$0" "$1" "$CODEX_HANDOFF_HOME" "$CODEX_HANDOFF_WORKTREES" "$CODEX_HOME" > "$STUB/launch"' > "$d/jobs.sh"
+      echo 'printf "%s\n" "$0" "$1" "$CODEX_HANDOFF_HOME" "$CODEX_HANDOFF_WORKTREES" "$CODEX_HOME" > "$STUB/launch"; tr : "\n" <<< "$PATH" > "$STUB/path"' > "$d/jobs.sh"
     done
-    (unset CODEX_HANDOFF_HOME CODEX_HANDOFF_WORKTREES CODEX_HOME; bash "$sj/scheduled.sh")
+    (unset CODEX_HANDOFF_HOME CODEX_HANDOFF_WORKTREES CODEX_HOME; PATH="$PATH:$PATH:$t/only now"; bash "$sj/scheduled.sh")
+    # A doubled PATH can pass the length that cmd.exe can search.
+    [ -z "$(sort "$t/path" | uniq -d)" ]; has "$t/path" "$t/only now"
     printf '%s\n' "$d/jobs.sh" run "$CODEX_HANDOFF_HOME" "$CODEX_HANDOFF_WORKTREES" "$CODEX_HOME" | cmp - "$t/launch"
     schedule off
     cmp "$t/before" "$t/table"; [ ! -e "$sj/scheduled.sh" ]
