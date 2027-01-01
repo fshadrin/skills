@@ -29,8 +29,33 @@ sub native {
     $p =~ tr{\\}{/};
     return $p;
 }
-$home = native($home);
-$trees = native($trees);
+# Git names a folder by its real place. Below a Windows junction, Cygwin's abs_path does not, so ask the shell there.
+sub real {
+    my ($p) = @_;
+    my $at;
+    if ($^O =~ /^(cygwin|msys)$/) {
+        open my $r, '-|', 'bash', '-c', 'cd -- "$1" && pwd -W', '_', $p or die "cannot start bash: $!\n";
+        $at = <$r>;
+        close $r or undef $at;
+        $at =~ s/[\r\n]+\z// if defined $at;
+    } else { $at = abs_path($p) }
+    return $at // die "cannot resolve $p\n";
+}
+# The same for a folder that may not exist yet.
+sub place {
+    my ($p) = @_;
+    my $below = '';
+    until (-d $p) {
+        $below = '/'.basename($p).$below;
+        $p = dirname($p);
+        die "cannot find the disk of $_[0]\n" if $p eq '.';
+    }
+    $p = real($p);
+    $p =~ s{/\z}{} if $below;
+    return $p.$below;
+}
+$home = place($home);
+$trees = place($trees);
 my $root = "$home/jobs";
 my $header = "date,job,kind,result,found,open,repairs,check,minutes,runs,tokens,looked,words\n";
 my @bins = qw(todo doing done failed);
@@ -77,7 +102,6 @@ sub name {
     return $_[0];
 }
 sub absolute { $_[0] =~ m{^(?:/|[A-Za-z]:[/\\])} && $_[0] !~ /[\r\n]/ }
-sub real { native(abs_path($_[0]) // die "cannot resolve $_[0]: $!\n") }
 
 # Only expected configuration and preflight failures skip a project. A failed
 # write or an unexpected exception must unwind the current worker.
