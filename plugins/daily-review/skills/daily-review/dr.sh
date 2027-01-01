@@ -233,6 +233,9 @@ check_list() { # Each numbered copy must have exactly one complete line, even th
     [ "$k" -ge 1 ] && [ "$k" -le "$n" ] || die "$bad"
   done
 }
+real() { # the real place of a folder. Below a Windows junction to another drive, pwd -P keeps the link's path.
+  case "$OSTYPE" in cygwin*|msys*) (cd "$1/" && realpath -- .) ;; *) (cd -P "$1/" && pwd -P) ;; esac
+}
 add_target() { # Keep the spelling for undo, but compare the files as resolved, including new files.
   local p=$1 link dir name part j
   case "$OSTYPE:$p" in cygwin*|msys*|*:?:*) p=${p//\\//} ;; esac
@@ -248,7 +251,7 @@ add_target() { # Keep the spelling for undo, but compare the files as resolved, 
     part=${dir##*/}; dir=${dir%/*}
     case "$part" in ''|.) ;; ..) die "cannot resolve $1" ;; *) name=$part/$name ;; esac
   done
-  dir=$(cd -P "$dir/" && pwd -P) || die "cannot resolve $1"
+  dir=$(real "$dir") || die "cannot resolve $1"
   if [ -n "$2" ]; then
     case "$dir/" in "$2/"*) ;; *) die "$1 leads outside $2, so nothing was applied." ;; esac
   fi
@@ -573,13 +576,14 @@ propose)
       [ -d "$c" ] && die "today already has a change ($(basename "$c")). One change a day. If the user asked for another, set DAILY_REVIEW_MORE=1."
     done
   fi
-  i=0
+  i=0; own=$(real "$home") || die "cannot resolve $home"
   for f in "$@"; do  # every target is checked before anything is created
     case "$f" in /*|?:*) abs=$f ;; *) abs="$root/$f" ;; esac
     case "$abs" in "$home"/*) die "$f is inside daily-review's own folder" ;; esac
     [ ! -d "$abs" ] || die "$f is a folder. Name the files."
     case "$abs" in *$'\t'*|*$'\r'*|*$'\n'*) die "a target cannot contain a tab or line break" ;; esac
     add_target "$abs" ""
+    case "${dirs[i]}/" in "$own/"*) die "$f is inside daily-review's own folder" ;; esac
   done
   n=1; while ls -d "$D"/*/"${today//-/}-$n" > /dev/null 2>&1; do n=$((n + 1)); done
   id="${today//-/}-$n"; C="$D/pending/$id"; mkdir -p "$C/base" "$C/new" || die "cannot create $C"
@@ -620,7 +624,7 @@ approve)
   into=
   if [ "${2:-}" = --in ]; then
     [ -d "${3:-}" ] || die "usage: dr.sh approve $id --in <folder>: the folder must exist"
-    into=$(cd "$3" && pwd -P)
+    into=$(real "$3") || die "cannot resolve $3"
     [ ! "$into" -ef "$root" ] || die "--in names the project folder itself. Leave it out, or name another checkout."
     store=$(git_store "$root"); other=$(git_store "$into"); top=$(git -C "$into" rev-parse --show-toplevel 2>/dev/null)
     [ -n "$store" ] && [ -n "$other" ] && [ "$store" -ef "$other" ] && [ "$top" -ef "$into" ] || die "$3 is not the top folder of a Git worktree of this project, so nothing was applied."

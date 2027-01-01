@@ -658,6 +658,29 @@ if [ "$T/wt/linked" -ef "$T/repo one/linked" ]; then
   is "both destinations" "$(cat "$T/external.txt" "$T/wt2/linked/sub/new.txt")" "$(printf 'one\ntwo')"
   t ok "undo both destinations" "taken back" bash "$DR" undo "$redir" "done"
 else echo "SKIP: cannot make a folder link in the worktree"; fi
+
+# An existing folder below a link. On Windows pwd -P misses this only when the link leads to another drive:
+# on GitHub's runners the temporary folder is on C: and RUNNER_TEMP on D:.
+away="$T/away"
+if command -v cygpath > /dev/null && [ -n "${RUNNER_TEMP:-}" ]; then
+  away="$(cygpath -u "$RUNNER_TEMP")/dr-away"; rm -rf "$away"
+  is "the link leads to another drive" "$([ "$(cygpath -m "$away" | cut -c1)" != "$(cygpath -m "$T" | cut -c1)" ] && echo yes)" yes
+fi
+mkdir -p "$away/sub"
+link() { # link <new link> <folder>
+  if command -v cygpath > /dev/null; then "$(cygpath -u "$SYSTEMROOT")/System32/cmd.exe" //c mklink //J "$(cygpath -aw "$1")" "$(cygpath -aw "$2")" > /dev/null 2>&1
+  else ln -s "$2" "$1"; fi
+}
+link "$T/wt/far" "$away"; link "$T/home-link" "$H"
+if [ "$T/wt/far" -ef "$away" ] && [ "$T/home-link" -ef "$H" ]; then
+  bash "$DR" propose rule "Far" far/sub/new.txt > /dev/null
+  far=$(ls "$L/pending" | tail -1); c="$L/pending/$far"; echo Because > "$c/change.md"; echo one > "$c/new/1"
+  t no "an existing folder below a link out of the worktree" "outside" bash "$DR" approve "$far" --in "$T/wt"
+  is "nothing was written there" "$(ls "$away/sub")" ""
+  t no "daily-review's own folder by another name" "own folder" bash "$DR" propose rule "Own" "$T/home-link/lists/lessons.md"
+else echo "SKIP: cannot make a folder link"; fi
+rm -f "$T/wt/far" "$T/home-link"
+[ "$away" = "$T/away" ] || rm -rf "$away"
 unset DAILY_REVIEW_PROJECT DAILY_REVIEW_MORE
 
 DAILY_REVIEW_MORE=1 bash "$DR" propose rule "A rule for a branch" RULES.md > /dev/null; idw=$(ls "$R/pending"); Cw="$R/pending/$idw"

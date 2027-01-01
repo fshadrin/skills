@@ -2,6 +2,11 @@
 
 What changed in each version of daily-review, newest first. Dates are the day the version reached `main` (UTC).
 
+## 0.3.7 (2027-01-01)
+
+- **`approve --in` can no longer write outside the folder you name** through a link to another drive. On Windows it did so when a folder below that link already existed. Such a change is now refused, as it already was for other links.
+- **A proposal for daily-review's own folder is refused** also when the path reaches that folder through a link.
+
 ## 0.3.6 (2026-12-31)
 
 Only the guides change; the script stays the same.
