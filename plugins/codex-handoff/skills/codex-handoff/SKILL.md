@@ -120,6 +120,7 @@ bash "${CLAUDE_SKILL_DIR}/cx.sh" check
 
 - **A Big decision or a risky change:** read `references/big-decisions.md` ("Decide together") before any plan is written. Both models think separately, the assumption most likely to sink the choice is tested, and both sign the plan with `VERDICT: GO`. Two GOs are never the user's approval.
 - **Creative work, images and video:** read `references/creative.md` ("Options first") before anyone makes anything. Where the work sets or changes a direction: at least three directions, some from each model, judged blind; the user's taste decides anything that sets a brand, a look or a public voice.
+- **Several clear jobs at once, or Codex should work while no Claude is running:** read `references/job-list.md`. Off until the user turns it on for a project.
 - In any mode read `references/pairing-plays.md` on request or trigger:
   1. Claude fails twice at same problem: read-only Codex second opinion.
   2. New logic at Standard level and up: independent test cases from someone who didn't build it.

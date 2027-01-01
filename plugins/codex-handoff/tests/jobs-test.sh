@@ -735,6 +735,8 @@ group "clean keeps files, moved branches, missing and unreviewed worktrees"
 for n in 1 2 4 5; do j looked x "$n" partly; done
 echo edit >> "$h/worktrees/x-1/file"
 echo mine > "$h/worktrees/x-2/mine"
+# What the project ignores, such as installed packages, does not hold a worktree back.
+echo packages >> "$r/.git/info/exclude"; mkdir "$h/worktrees/x-5/packages"; echo p > "$h/worktrees/x-5/packages/p"
 # Move a clean branch at lock acquisition, after any unlocked inspection.
 sed '/^sub locked {/a\
     if ($_[0] =~ /git-worktree$/ && !-f "$ENV{STUB}/moved") {\

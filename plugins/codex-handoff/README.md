@@ -112,6 +112,18 @@ If one account hits its limit mid-task, Codex saves the work. If both accounts a
 
 Know the risk first. OpenAI's Terms of Use tell users not to "circumvent any rate limits or restrictions", and OpenAI has not said whether a second paid account of your own counts. It can suspend accounts that break its terms. The ways OpenAI itself offers are extra credits, a larger plan, or an API key. This is off unless you turn it on, and never use someone else's account.
 
+### A job list for when you're away
+
+With several clear jobs, you can write them down and let Codex work through them while no Claude is running. Say `turn on the job list for this project`. It is off until you do.
+
+For each job, Codex builds on a branch of its own, your project's own test command runs, a fresh Codex chat reviews the work, and Codex repairs it up to two times. A research job gets a second chat that tries to prove the answer wrong. Nothing is pushed or merged, and your own files aren't touched. When you're back, say `look at the job list`. Claude checks the results, and you decide what to keep.
+
+- **Limits:** a new job starts only while less than 70% of Codex's week is used. You can change that number. At Codex's limit the list stops and waits for you.
+- **By itself:** with your OK, your computer's scheduler starts the list every 15 minutes. The computer must be on. Without a schedule, the list runs when you ask.
+- **Side by side:** it starts with one job at a time. You can allow up to 12. Another one starts only while memory and processor have room.
+
+Codex reviews Codex here, so look before you merge. On the first computer that used such a list, 25 of 26 reviewed builds had a fault in the first review, and 16 still had one after one repair. Keep big decisions, risky changes and design out of it. We expect it to save Claude usage, but haven't measured that yet.
+
 ### The control panel
 
 `/codex-panel` opens a panel beside the chat in Claude Code. It shows how much of Codex's limit is used and when it resets, your modes, what Codex is working on now, the latest runs, and the last seven days. Press a button to change a mode, for this chat or for every project. If you have a second ChatGPT account, you choose there which one runs use first. If Codex is stopped, that is where you let it run again. The panel speaks English and Korean, with a button to switch.
@@ -124,7 +136,7 @@ You need Claude Code 2.1.286 or later. It draws in the terminal, in the Code tab
 
 ### Commands and the stop guard
 
-In Claude Code the plugin adds four commands: `/codex-handoff:limits` shows Codex's usage and whether it is stopped, `/codex-handoff:plans` shows or changes your saved plans, `/codex-handoff:mode` shows or switches the modes, and `/codex-handoff:restart-check` lists runs a restart could interrupt and tasks to resume afterwards. It checks handoff runs and visible `codex exec` processes. It can miss active runs, especially if it can't list processes, and it can't see Claude's own work. Even if it finds nothing, check the Codex app and other terminals for work in progress before restarting.
+In Claude Code the plugin adds five commands: `/codex-handoff:limits` shows Codex's usage and whether it is stopped, `/codex-handoff:plans` shows or changes your saved plans, `/codex-handoff:mode` shows or switches the modes, `/codex-handoff:jobs` shows the job list, and `/codex-handoff:restart-check` lists runs a restart could interrupt and tasks to resume afterwards. The restart check looks at handoff runs and visible `codex exec` processes. It can miss active runs, especially if it can't list processes, and it can't see Claude's own work. Even if it finds nothing, check the Codex app and other terminals for work in progress before restarting.
 
 While Codex is stopped at its limit, a plain `codex` command from Claude's shell is refused until you say it may run again. This is a reminder for a session that forgot, not a lock: a call by full path gets past it, and the script's own stop check still applies. When there is something to say, a session also opens with one line: that Codex is stopped, or how much of its limit was used after the last logged run. These need the plugin: a copied skill folder has neither the commands nor the reminders.
 

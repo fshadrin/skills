@@ -4,7 +4,7 @@ What changed in each version of codex-handoff, newest first. Dates are the day t
 
 ## 1.21.0 (unreleased)
 
-- **New and off by default: a job list.** You or Claude write down jobs, and Codex builds, checks, reviews and repairs them one after another while no Claude is running. Each job gets its own branch and folder. Nothing is pushed or merged, and you look at the results yourself. Nothing changes until you turn it on for a project.
+- **New and off by default: a job list.** You or Claude write down jobs, and Codex builds, checks, reviews and repairs them while no Claude is running. Each job gets its own branch and folder. Nothing is pushed or merged, and you look at the results yourself. It can run up to 12 jobs side by side while the computer has room, start by itself on a schedule after your OK, and clear away what you looked at. Nothing changes until you turn it on for a project. New command: `/codex-handoff:jobs`.
 - **A strict usage check for work that nobody watches.** `cx.sh may-start <percent>` asks Codex itself how much of the week is used, without running a model. It says yes only when the answer is clear and below your number. `CX_UNTIL=<percent>` in front of a run applies the same check. Ordinary runs work as before.
 
 ## 1.20.1 (2026-12-31)

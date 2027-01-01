@@ -90,7 +90,7 @@ jobs:
         run: |
           root=$(dirname "$(dirname "$(dirname "$(find ~/.claude/plugins/cache -name cx.sh | head -1)")")")
           for f in choosing-plans two-lanes smaller-claude lead-mode no-codex big-decisions creative pairing-plays no-git-yet failures; do ls "$root/skills/codex-handoff/references/$f.md"; done
-          ls "$root/hooks/hooks.json" "$root/hooks/codex-guard.sh" "$root/hooks/bin/codex" "$root/hooks/session-line.sh" "$root/commands/limits.md" "$root/commands/plans.md" "$root/commands/mode.md" "$root/commands/restart-check.md"
+          ls "$root/hooks/hooks.json" "$root/hooks/codex-guard.sh" "$root/hooks/bin/codex" "$root/hooks/session-line.sh" "$root/commands/limits.md" "$root/commands/plans.md" "$root/commands/mode.md" "$root/commands/restart-check.md" "$root/commands/jobs.md" "$root/skills/codex-handoff/jobs.sh"
           # restart-check with this system's real process list: nothing runs, then a process that looks like a Codex run.
           out=$(CODEX_HANDOFF_HOME="$RUNNER_TEMP/restart-home" /bin/bash "$root/skills/codex-handoff/cx.sh" restart-check); echo "$out"
           grep -q 'restart: No active Codex run found' <<< "$out"

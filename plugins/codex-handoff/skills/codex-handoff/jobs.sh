@@ -1141,9 +1141,9 @@ sub clean {
                 # The branch or files can change while another Git operation holds the lock.
                 $j->{key} eq $key && $j->{work} eq $w && $j->{branch} eq "cx/$key" &&
                     $j->{stage} eq 'finish' && matches($j,$s,1) or block('branch moved or worktree changed');
-                # Git's normal worktree remove can discard ignored files.
-                (git($w,qw(status --porcelain --untracked-files=all --ignored --ignore-submodules=none)) // 'error')
-                    eq '' or block('uncommitted, untracked or ignored files, or cannot inspect');
+                # Ignored files, such as what setup installed, go with the worktree.
+                (git($w,qw(status --porcelain --untracked-files=all --ignore-submodules=none)) // 'error')
+                    eq '' or block('uncommitted or untracked files, or cannot inspect');
                 my $size = capture('du','-sk',$w) // '';
                 $size =~ /^(\d+)\s/ or block('cannot measure disk usage');
                 $kb = $1;
