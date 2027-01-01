@@ -163,6 +163,7 @@ wthome=$(cd "$WT" && here) || die "cannot open $WT"
 homel=$(spelled "$H"); wtl=$(spelled "${CODEX_HANDOFF_WORKTREES:-$H/worktrees}")  # the same folders as spelled, links not followed
 # The server can leave helpers running even after a successful reply. Own its
 # process group so we can clean it up on normal exit as well as on timeout.
+# On Windows a server behind codex.cmd is not in that group. It ends when its input closes, which the same exit does.
 perl_limited() {
   perl -e 'my ($cleanup, $t) = splice @ARGV, 0, 2;
     my $p = fork; defined $p or die "cx: cannot fork for the time limit: $!\n";

@@ -73,8 +73,12 @@ live() { export DATA="{\"rateLimits\":$(bucket "$@")}"; }
 rec() { echo "{\"timestamp\":\"2026-12-18T${3:-10}:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":$1,\"window_minutes\":10080,\"resets_at\":$2}${4:-}}}}"; }
 set +e; n=0; fail=0
 # A stopped process counts as gone, also while the system has yet to clear its entry (Z). Windows has no ps -o.
+# Behind codex.cmd the pretend server is out of reach of a group kill, so that is not tested there. The real server
+# ends by itself when its input closes, and that happens in every case.
+kind=${1:-unix}
 alive() {
   local i
+  [ "$kind" != cmd ] || return 1
   for i in 1 2 3 4 5; do
     kill -0 "$1" 2>/dev/null || return 1
     case "$(ps -o stat= -p "$1" 2>/dev/null)" in Z*) return 1 ;; esac
