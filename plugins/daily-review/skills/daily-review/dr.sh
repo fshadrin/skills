@@ -233,8 +233,9 @@ check_list() { # Each numbered copy must have exactly one complete line, even th
     [ "$k" -ge 1 ] && [ "$k" -le "$n" ] || die "$bad"
   done
 }
-real() { # the real place of a folder. Below a Windows junction to another drive, pwd -P keeps the link's path.
-  case "$OSTYPE" in cygwin*|msys*) (cd "$1/" && realpath -- .) ;; *) (cd -P "$1/" && pwd -P) ;; esac
+real() { # the real place of a folder. Below a Windows junction to another drive, pwd -P keeps the link's path,
+  # and so does realpath when it is given "." there. It needs the path itself.
+  case "$OSTYPE" in cygwin*|msys*) realpath -e -- "$1/" ;; *) (cd -P "$1/" && pwd -P) ;; esac
 }
 add_target() { # Keep the spelling for undo, but compare the files as resolved, including new files.
   local p=$1 link dir name part j
