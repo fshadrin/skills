@@ -569,9 +569,9 @@ MOCK
       d="$cache/$v/skills/codex-handoff"; mkdir -p "$d"
       echo 'printf "%s\n" "$0" "$1" "$CODEX_HANDOFF_HOME" "$CODEX_HANDOFF_WORKTREES" "$CODEX_HOME" > "$STUB/launch"; tr : "\n" <<< "$PATH" > "$STUB/path"' > "$d/jobs.sh"
     done
-    (unset CODEX_HANDOFF_HOME CODEX_HANDOFF_WORKTREES CODEX_HOME; PATH="$PATH:$PATH:$t/only now"; bash "$sj/scheduled.sh")
+    (unset CODEX_HANDOFF_HOME CODEX_HANDOFF_WORKTREES CODEX_HOME; PATH="$PATH:$PATH:/only now"; bash "$sj/scheduled.sh")
     # A doubled PATH can pass the length that cmd.exe can search.
-    [ -z "$(sort "$t/path" | uniq -d)" ]; has "$t/path" "$t/only now"
+    [ -z "$(sort "$t/path" | uniq -d)" ]; has "$t/path" "/only now"
     printf '%s\n' "$d/jobs.sh" run "$CODEX_HANDOFF_HOME" "$CODEX_HANDOFF_WORKTREES" "$CODEX_HOME" | cmp - "$t/launch"
     schedule off
     cmp "$t/before" "$t/table"; [ ! -e "$sj/scheduled.sh" ]
