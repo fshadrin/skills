@@ -1048,13 +1048,14 @@ live_reading() {
 may_start() {
   local action=may-start source=live data
   [ "$two" = no ] || pick || :
+  # The answer is one line, so what zstd says about a damaged file is left out: such a file counts as unknown.
   # Compare like with like, including a permission denial already present before the start.
   [ "$1" != run ] || before=$(reading guarded)
-  if [ -e "$stopfile" ]; then source="session files"; data=$(reading strict)
+  if [ -e "$stopfile" ]; then source="session files"; data=$(reading strict 2>/dev/null)
   elif ! (signed_in 4) 2>/dev/null; then data=sign-in
   else
     data=; [ "$parser" = yes ] && data=$(live_reading)
-    if [ -z "$data" ]; then source="session files"; data=$(reading strict); fi
+    if [ -z "$data" ]; then source="session files"; data=$(reading strict 2>/dev/null); fi
   fi
   now=$(date +%s)
   assess "${data:-unknown}" "$threshold"

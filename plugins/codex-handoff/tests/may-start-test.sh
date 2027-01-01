@@ -72,8 +72,15 @@ bucket() { echo "{\"primary\":$1,\"secondary\":${2:-null},\"rateLimitReachedType
 live() { export DATA="{\"rateLimits\":$(bucket "$@")}"; }
 rec() { echo "{\"timestamp\":\"2026-12-18T${3:-10}:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":$1,\"window_minutes\":10080,\"resets_at\":$2}${4:-}}}}"; }
 set +e; n=0; fail=0
-# The system may take a moment to clear away a stopped process.
-alive() { local i; for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$1" 2>/dev/null || return 1; sleep 0.2; done; }
+# A stopped process counts as gone, also while the system has yet to clear its entry (Z). Windows has no ps -o.
+alive() {
+  local i
+  for i in 1 2 3 4 5; do
+    kill -0 "$1" 2>/dev/null || return 1
+    case "$(ps -o stat= -p "$1" 2>/dev/null)" in Z*) return 1 ;; esac
+    sleep 0.2
+  done
+}
 bad() { echo "FAIL: $* -> $rc $out"; fail=1; }
 is() { n=$((n+1)); local why=$1; shift; "$@" || bad "$why"; }
 run() {
@@ -209,6 +216,8 @@ is 'child started' test -s "$HOME/child"
 if alive "$(cat "$HOME/child")"; then bad 'server child survived normal exit'; fi
 
 # Capture unreadable input and a missing parser with the raw line check above.
+# What zstd says about a damaged file must not reach the answer.
+printf '#!/bin/sh\necho "zstd: unsupported format" >&2; exit 1\n' > bin/zstd; chmod +x bin/zstd
 rm "$F"; echo invalid > "$F.zst"
 FAKE=old no unknown main 'session files'
 rm "$F.zst"
