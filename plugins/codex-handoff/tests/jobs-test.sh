@@ -790,5 +790,5 @@ has "$root/far/REPORT.md" "$t/real home/worktrees/far-build"
 j looked far build kept
 j clean far > "$t/log"; has "$t/log" 'build: removed'
 # Remove the link itself, never through it.
-case "$(uname -s)" in MINGW*|MSYS*) rmdir "$t/linked" ;; *) rm "$t/linked" ;; esac
+rm "$t/linked"
 echo "All jobs tests passed in $SECONDS seconds"
