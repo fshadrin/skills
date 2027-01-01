@@ -79,7 +79,7 @@ case "$mode" in
   fix) [ "$5" = "sid-$key" ]; echo repaired >> "$work/$key.txt" ;;
 esac
 case "$name:$key" in
-  review-1:a-2|review-1:a-cutfix|review-1:a-recheck) echo 'F1: bad'; echo 'RESULT found=1' ;;
+  review-1:a-2|review-1:a-cutfix|review-1:a-late|review-1:a-recheck) echo 'F1: bad'; echo 'RESULT found=1' ;;
   review-1:a-mute) echo 'RESULT found=0'; echo 'no final verdict' ;;
   review-1*) echo '**RESULT found=0**' ;;
   review-*) echo 'RESULT open=0' ;;
@@ -93,7 +93,7 @@ if [ "$key:$mode" = a-repair:build ]; then
   : > "$CODEX_HANDOFF_HOME/codex-stopped.md"
 fi
 if [ "$key:$mode" = a-missing:build ]; then echo 'cx: answers: 1 of 2 points done. LOOK AT THESE FIRST, before any review: no answer: 2'; fi
-if [ "$key:$mode" = a-unfinished:build ]; then echo 'cx: answers: 0 of 1 points done. LOOK AT THESE FIRST, before any review: not done: 1'; fi
+case "$key:$mode" in a-unfinished:build|a-late:build) echo 'cx: answers: 0 of 1 points done. LOOK AT THESE FIRST, before any review: not done: 1' ;; esac
 CX
 cat > "$t/bin/codex" <<'SANDBOX'
 #!/usr/bin/env bash
@@ -282,6 +282,12 @@ j resume a
 add a unfinished
 j run
 result a unfinished 'build,not done'
+# The repair did what the build had left, and the second review was told to look.
+add a late
+j run
+result a late 'build,ok'
+has "$h/runs/a-late/review-2-brief.md" 'points of the brief without a yes (answers: 0 of 1 points done'
+if grep -q 'without a yes' "$h/runs/a-late/review-1-brief.md"; then exit 1; fi
 
 group "usage stops, paused projects, unknown disk and settings"
 add a hold

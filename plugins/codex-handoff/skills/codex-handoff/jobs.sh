@@ -686,7 +686,9 @@ REVIEW
     }
     my $history = plain("The brief:\n$body\nPrevious faults:\n$faults\nBuilder's claims, not proof:\n".readfile("$out/$j->{last_fix}.md"));
     $history =~ s/^RESULT /Previous RESULT /mg;
-    return $read.$diff."Inspect git show $sha. Recheck each fault. Say fixed, open or withdrawn with proof.\n".
+    my $gaps = $j->{gaps} ? plain("The first build left points of the brief without a yes ($j->{gaps}). ".
+        "Check those points yourself. One that is not met now is an open fault.\n") : '';
+    return $read.$diff."Inspect git show $sha. Recheck each fault. Say fixed, open or withdrawn with proof.\n$gaps".
         "Check for regressions introduced by the repair. Number remaining and new faults afresh from F1.\n".
         "The very last line has exactly this form: RESULT open=<still open, new ones included>\n\n$history";
 }
@@ -811,6 +813,7 @@ sub perform {
         writefile("$out/answer.md", $reply) if $step =~ /^(build|read)$/;
         $j->{missing} = 1 if $said =~ /(?:no answer:|answers? missing|missing answers?|answered without a check|answered twice)/i;
         $j->{unfinished} = 1 if $writer && $said =~ /\bnot done:\s*\S/i;
+        $j->{gaps} = $1 if $step eq 'build' && $said =~ /^(?:cx: )?(answers: .*(?:not done|no answer).*)$/m;
         if ($step eq 'read') { record($j, 'disprove'); next }
         if ($writer) {
             if ($step eq 'build') {
@@ -831,6 +834,8 @@ sub perform {
         $j->{open} = $n;
         $j->{reviewed} = $j->{commit};
         $j->{last_review} = $name;
+        # A review after a repair also checked what the builder had left open, so its word replaces the builder's.
+        delete @$j{qw(unfinished missing)} if $field eq 'open' && !$n;
         if ($step eq 'disprove') {
             return finish($j, $n ? 'wrong claims' : $j->{missing} ? 'answers missing' : 'ok');
         }
