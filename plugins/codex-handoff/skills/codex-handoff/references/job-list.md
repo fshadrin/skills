@@ -57,6 +57,7 @@ Answer each: 1-2
 
 - `bash "$J" run` works until nothing can start. Start it in the background and don't watch it.
 - `bash "$J" schedule show` prints the entry it would make. After the user's yes, `schedule on [minutes]` adds it to Windows Task Scheduler, launchd or cron, and `schedule off` removes it. On a laptop, Windows may hold a scheduled start back while it runs on battery.
+- Tried with real jobs on Windows only, also started by Task Scheduler. On a Mac or Linux, watch the first scheduled start and read `log.txt` in the `jobs` folder.
 - Before each job the script asks Codex itself how much is used. An unclear answer starts nothing. A started job may finish up to 84%.
 - **Codex's limit** pauses the list. `status` names what to resume. Only the user decides that, as in step 5. Never resume by yourself and never assume a reset.
 - Two jobs in a row that could not be done or judged pause that project. Find the cause before `resume <project>`.
