@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# One unattended worker. Like cx.sh, needs only Git, Bash and the system Perl.
+# One unattended runner. Like cx.sh, needs only Git, Bash and the system Perl.
 # A scheduler starts this with a short PATH: look for Codex where cx.sh looks.
 PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/AppData/Local/Programs/OpenAI/Codex/bin:$HOME/AppData/Roaming/npm"
 export PATH
-# Keep the queue, process supervision and rename operations in one process.
 exec perl - "$0" "$@" <<'JOBS'
 use strict;
 use warnings;
@@ -14,8 +13,11 @@ use File::Temp qw(tempfile tempdir);
 use Fcntl qw(:flock);
 use POSIX qw(strftime WNOHANG);
 use JSON::PP qw(encode_json decode_json);
+use Time::HiRes ();
 
-my $cx = dirname(abs_path(shift))."/cx.sh";
+my $os = $^O =~ /^(cygwin|msys)$/ ? 'windows' : $^O;
+my $script = abs_path(shift);
+my $cx = dirname($script)."/cx.sh";
 my ($cmd, $project, $arg, @rest) = @ARGV;
 $cmd ||= '';
 my $home = $ENV{CODEX_HANDOFF_HOME} || "$ENV{HOME}/codex-handoff";
@@ -78,7 +80,7 @@ sub absolute { $_[0] =~ m{^(?:/|[A-Za-z]:[/\\])} && $_[0] !~ /[\r\n]/ }
 sub real { native(abs_path($_[0]) // die "cannot resolve $_[0]: $!\n") }
 
 # Only expected configuration and preflight failures skip a project. A failed
-# write or an unexpected exception must unwind the whole runner.
+# write or an unexpected exception must unwind the current worker.
 sub block { die \("$_[0]\n") }
 sub attempt {
     my ($code) = @_;
@@ -92,22 +94,35 @@ sub attempt {
 sub locked {
     my ($path, $wait, $code) = @_;
     open my $f, '+>>', $path or die "not done: cannot open $path: $!\n";
-    flock($f, LOCK_EX | ($wait ? 0 : LOCK_NB)) or die "not done: busy $path\n";
+    if ($wait) { flock($f, LOCK_EX) or die "not done: busy $path\n" }
+    else {
+        my $end = Time::HiRes::time() + 4;
+        until (flock($f, LOCK_EX | LOCK_NB)) {
+            die "not done: busy $path\n" if Time::HiRes::time() >= $end;
+            Time::HiRes::sleep(0.04);
+        }
+    }
     truncate($f, 0) and print $f "$owner\n" or die "cannot write $path: $!\n";
     $f->flush or die "cannot flush $path: $!\n";
     $code->();
     close $f or die "cannot release $path: $!\n";
 }
 sub publish { locked("$root/.writer", 0, $_[0]) }
+# Is a recorded process still working? One that ended but was not cleared away yet (a container without init) is not.
+sub living {
+    my ($pid) = @_;
+    return kill(0,$pid) && (eval { readfile("/proc/$pid/stat") } // '') !~ /\) Z /;
+}
 sub guard { locked("$root/.guard", 1, $_[0]) }
-sub owned { -f $runner && readfile($runner) eq "$owner\n" }
+sub owned { ($$ == $mine || (getppid() == $mine && kill(0,$mine))) && -f $runner && readfile($runner) eq "$owner\n" }
 sub ensure_owner { owned() or die "runner lock lost, stopping\n" }
+my $stale_after = 600;
 sub acquire {
     my ($old, $stamp);
     guard(sub {
         if (-e $runner) {
             $stamp = (stat $runner)[9] // die "cannot stat $runner\n";
-            return if time - $stamp < 600;
+            return if time - $stamp < $stale_after;
             $old = readfile($runner);
         } else {
             writefile($runner, "$owner\n");
@@ -211,7 +226,7 @@ my %defaults = (repo=>'', on=>'yes', setup=>'', check=>'', until=>70, repairs=>2
 sub settings {
     my ($dir) = @_;
     my $global = $dir eq $root;
-    my %s = $global ? (mindisk=>10) : %defaults;
+    my %s = $global ? (mindisk=>10, workers=>1, memory=>8, hold=>'') : %defaults;
     my %seen;
     for (split /\r?\n/, readfile("$dir/settings")) {
         next if /^\s*$/;
@@ -223,7 +238,9 @@ sub settings {
                  : $key eq 'repairs' ? $v =~ /^[012]$/
                  : $key eq 'until' ? $v =~ /^\d{1,2}$/ && $v <= 84
                  : $key eq 'minutes' ? $v =~ /^[1-9]\d*$/ && $v < 35791395
-                 : $key eq 'mindisk' ? $v =~ /^\d+$/
+                 : $key eq 'workers' ? $v =~ /^(?:[1-9]|1[012])$/
+                 : $key eq 'hold' ? $v eq '' || absolute($v)
+                 : $key =~ /^(mindisk|memory)$/ ? $v =~ /^\d+$/
                  : $v !~ /[\0\r]/;
         $good or block("bad setting: $key");
         $s{$key} = $v;
@@ -289,13 +306,15 @@ sub brief {
     defined $body && $body =~ /\S/ or block("missing --- or empty brief");
     my %b;
     for (split /\n/, $lines) {
-        /^(Kind|Why|After|Effort):[ \t]*(\S.*?)[ \t]*$/ or block("bad job line: $_");
+        /^(Kind|Why|After|Effort|Heavy):[ \t]*(\S.*?)[ \t]*$/ or block("bad job line: $_");
         !exists $b{$1} or block("duplicate $1");
         $b{$1} = $2;
     }
     ($b{Kind}//'') =~ /^(build|read)$/ or block("missing or bad Kind");
     defined $b{Why} or block("missing Why");
     !exists $b{After} || valid($b{After}) or block("bad After");
+    $b{Heavy} //= $b{Kind} eq 'build' ? 'yes' : 'no';
+    $b{Heavy} =~ /^(yes|no)$/ or block("bad Heavy");
     $b{Effort} //= 'high';
     $b{Effort} =~ /^(medium|high|xhigh|max)$/ or block("bad Effort");
     my @points = grep { /$each/ } split /\n/, $body;
@@ -448,20 +467,20 @@ sub finish {
             "Reviewed: $j->{reviewed}\nFiles: out/$n/\n\n";
         writefile("$out/report.md", $report);
         # A crash after publishing the row but before moving the brief is replayable.
-        if (@rows && $rows[-1][1] eq $n) {
-            $rows[-1][3] = $line;
-            save_rows($dir, @rows);
-        } elsif (!grep { $_->[1] eq $n } @rows) {
+        my ($existing) = grep { $_->[1] eq $n } @rows;
+        if ($existing) { $existing->[3] = $line }
+        else {
             push @rows, [$j->{time}, $n, $j->{kind}, $line, @$j{qw(found open repairs check minutes runs tokens)}, 'open', ''];
-            save_rows($dir, @rows);
         }
+        save_rows($dir, @rows);
         writefile("$dir/REPORT.md", join('', map { readfile("$dir/out/$_->[1]/report.md") } @rows));
-        if (broken($result) && @rows >= 2 && broken($rows[-2][3]) &&
+        if ($rows[-1][1] eq $n && broken($result) && @rows >= 2 && broken($rows[-2][3]) &&
             (!-e "$dir/.resumed" || readfile("$dir/.resumed") ne $rows[-2][1])) {
             writefile("$dir/STOP", "two jobs in a row failed, last: $n ($result)\n");
         }
         move("$dir/doing/$n.md", "$dir/$to/$n.md");
     });
+    note("$j->{key}: $result");
     print "$j->{key}: $result\n";
 }
 
@@ -481,12 +500,17 @@ sub room {
 # Run in a separate process group. Setup is trusted. Only the sandbox can
 # launch a check. Its start marker distinguishes launch errors from faults.
 sub execute {
-    my ($dir, $log, $seconds, @args) = @_;
+    my ($j, $log, $seconds, @args) = @_;
+    my $dir = $j->{work};
+    my $marker = "$j->{out}/.process";
+    ensure_owner();
     open my $f, '>', $log or die "cannot write $log: $!\n";
     my $pid = fork // die "cannot fork: $!\n";
     if (!$pid) {
         setpgrp(0,0) && chdir($dir) && open(STDOUT, '>&', $f) &&
             open(STDERR, '>&', $f) or POSIX::_exit(127);
+        # If a worker is killed, its external command may still own the tree.
+        eval { writefile($marker,"$$\n"); 1 } or POSIX::_exit(127);
         exec @args or POSIX::_exit(127);
     }
     close $f or die "cannot close $log: $!\n";
@@ -500,11 +524,14 @@ sub execute {
             select undef, undef, undef, 0.3;
             kill 'KILL', -$pid;
             waitpid $pid, 0;
+            removefile($marker);
             return -1; # outside the range of a child's own exit status
         }
         select undef, undef, undef, 0.05;
     }
-    return $? & 127 ? 128 + ($? & 127) : $? >> 8;
+    my $rc = $? & 127 ? 128 + ($? & 127) : $? >> 8;
+    removefile($marker);
+    return $rc;
 }
 sub check {
     my ($j, $s, $name) = @_;
@@ -512,7 +539,7 @@ sub check {
     local @ENV{qw(TMPDIR TEMP TMP)} = ($tmp) x 3;
     my $file = "$j->{out}/$name.txt";
     my $marker = "check-start-$owner";
-    my $rc = execute($j->{work}, $file, $s->{minutes}*60, 'codex', 'sandbox', '-P', ':workspace',
+    my $rc = execute($j, $file, $s->{minutes}*60, 'codex', 'sandbox', '-P', ':workspace',
                      '-C', $j->{work}, '--', 'bash', '-c', "echo $marker\n$s->{check}");
     my $log = readfile($file);
     my $started = $log =~ s/^\Q$marker\E\r?\n//m;
@@ -659,6 +686,9 @@ REVIEW
 
 # A pending stage can start. An active one may have run even if no answer
 # reached disk. Never retry an interrupted writer on the same branch.
+# cx.sh can finish a call successfully and still stop the whole account.
+# Record that answer normally, then leave its next stage pending.
+sub stopped { -e "$root/STOP" || -e "$home/codex-stopped.md" }
 sub perform {
     my ($j, $s, $body) = @_;
     my ($w, $run, $out) = @$j{qw(work run out)};
@@ -667,6 +697,7 @@ sub perform {
     while (1) {
         ensure_owner();
         my $step = $j->{stage};
+        return 'wait' if stopped() && $step ne 'finish';
         if ($step eq 'finish') {
             return finish($j, 'work folder changed') if $j->{result} =~ /^ok/ && !matches($j,$s,0);
             return finish($j, $j->{result});
@@ -675,8 +706,12 @@ sub perform {
             return finish($j, 'work folder changed') if $s->{repo} ne $j->{repo};
             outside_repo($j->{repo});
             if (!-e $w && !-l $w) {
-                git($j->{repo}, qw(worktree add -q -b), $j->{branch}, $w, $j->{base})
-                    // return finish($j, 'cannot create worktree');
+                my $ok;
+                locked("$root/.git-worktree", 1, sub {
+                    ensure_owner();
+                    $ok = git($j->{repo}, qw(worktree add -q -b), $j->{branch}, $w, $j->{base});
+                });
+                return finish($j, 'cannot create worktree') unless defined $ok;
             }
             return finish($j, 'work folder changed') unless matches($j, $s, 0);
             record($j, length $s->{setup} ? 'setup' : $j->{check} eq 'pending' ? 'baseline' : $j->{kind});
@@ -688,6 +723,8 @@ sub perform {
         return finish($j, 'cut off') if $j->{active} && $writer;
         my $round = 1 + $j->{repairs};
         if ($saving) {
+            ensure_owner();
+            return 'wait' if stopped();
             my $changed;
             my $error = attempt(sub { $changed = save($j, substr($step,5)) });
             if ($error) { warn $error; writefile("$out/save-error.txt",$error); return finish($j, 'not saved') }
@@ -697,13 +734,15 @@ sub perform {
         }
         my $name = $step eq 'review' ? "review-$round" : $step eq 'fix' ? "fix-$round"
                  : $step eq 'check' ? "check-$round" : $step =~ /^(build|read)$/ ? 'make' : $step;
+        ensure_owner();
+        return 'wait' if stopped();
         my $attempt = ++$j->{tries}{$name};
         $name .= "-try-$attempt" if $attempt > 1;
         $j->{active} = $name;
         delete $j->{wait};
         record($j, $step);
         if ($step eq 'setup') {
-            my $rc = execute($w, "$out/setup.txt", $s->{minutes}*60, 'bash', '-c', $s->{setup});
+            my $rc = execute($j, "$out/setup.txt", $s->{minutes}*60, 'bash', '-c', $s->{setup});
             return finish($j, 'setup failed') if $rc;
             delete $j->{active};
             record($j, $j->{check} eq 'none' ? $j->{kind} : 'baseline');
@@ -732,13 +771,19 @@ sub perform {
         local $ENV{CX_UNTIL} = $j->{runs} ? 84 : $s->{until};
         local $ENV{CX_EFFORT} = $j->{effort};
         ensure_owner();
-        my $rc = execute($w, $log, 0, 'bash', $cx, $mode, $run, $name, $w,
+        if (stopped()) {
+            delete $j->{active};
+            record($j,$step);
+            return 'wait';
+        }
+        my $rc = execute($j, $log, 0, 'bash', $cx, $mode, $run, $name, $w,
                          $mode eq 'fix' ? ($j->{session}) : ());
         ensure_owner();
         delete $j->{active};
         if ($rc == 3 || $rc == 5) {
             $j->{wait} = $rc == 3 ? 'Codex limit; resume when ready' : "usage gate at $ENV{CX_UNTIL}%; retry run";
             writefile("$root/STOP", "$j->{wait}\n") if $rc == 3;
+            note("$j->{key}: $j->{wait}");
             if ($rc == 3 && $writer) {
                 return finish($j, 'work folder changed') unless matches($j, $s, 1);
                 $j->{partial} = partial_work($w);
@@ -794,18 +839,20 @@ sub perform {
 }
 
 sub prepare {
-    my ($dir, $n, $s, $b, $base) = @_;
+    my ($dir, $n, $s, $b, $base, $g) = @_;
     my $repo = $s->{repo};
     my $why = capture('bash', $cx, 'may-start', $s->{until});
     $why =~ /\A[^\n]+\z/ or block("invalid may-start response");
     my ($common, $head) = repository($repo);
     $base //= start($repo, $head);
     tree_safe($repo, $base);
+    # Usage and fetch can take minutes. Do not reserve a tree on stale readings.
+    return unless available($g);
     my $key = basename($dir)."-$n";
     my ($run, $w, $out) = ("$home/runs/$key", "$trees/$key", "$dir/out/$n");
     my $branch = "cx/$key";
     !-e $run && !-l $run && !-e $w && !-l $w && !-e $out && !-l $out or block("name used before: $key");
-    return if -e "$root/STOP" || -e "$dir/STOP" || settings($dir)->{on} eq 'no';
+    return if stopped() || -e "$dir/STOP" || settings($dir)->{on} eq 'no';
     ensure_owner();
     my $check = length $s->{check} && $b->{Kind} eq 'build' ? 'pending' : 'none';
     my $j = {check_command=>$s->{check}, setup_command=>$s->{setup}, dir=>$dir, name=>$n, key=>$key, kind=>$b->{Kind}, why=>$b->{Why}, effort=>$b->{Effort},
@@ -837,23 +884,140 @@ sub names {
     return sort { number($a) <=> number($b) || $a cmp $b }
            map { s/\.md\z//; $_ } grep { /^[a-z0-9][a-z0-9-]*\.md\z/ } entries($_[0]);
 }
+sub note {
+    my $text = shift;
+    $text =~ s/\s+\z//;
+    my $file = "$root/log.txt";
+    locked("$root/.log-lock", 1, sub {
+        my $line = now().' '.substr($text,0,4096)."\n";
+        if ((-s $file || 0) + length($line) >= 1_000_000) {
+            my $tail = substr(readfile($file), -750000);
+            $tail =~ s/^[^\n]*\n//;
+            writefile($file, $tail.$line);
+        } else {
+            open my $f, '>>', $file or die "cannot open $file: $!\n";
+            print $f $line and close $f or die "cannot write $file: $!\n";
+        }
+    });
+}
+
+# Git Bash supplies the same two /proc files as Linux, but only MemFree
+# and four CPU counters. On Darwin ignore top's first (since boot) sample.
+sub spare {
+    local $ENV{LC_ALL} = 'C';
+    my ($gb,$load);
+    if ($os eq 'darwin') {
+        my $vm = capture('vm_stat') // '';
+        my ($size) = $vm =~ /page size of (\d+) bytes/;
+        my ($free) = $vm =~ /^Pages free:\s+(\d+)/m;
+        my ($inactive) = $vm =~ /^Pages inactive:\s+(\d+)/m;
+        $gb = int(($free+$inactive)*$size/1073741824) if $size && defined $free && defined $inactive;
+        my @idle = (capture(qw(top -l 2 -s 1 -n 0)) // '') =~ /CPU usage:.*?([\d.]+)% idle/g;
+        $load = 100-$idle[-1] if @idle >= 2 && $idle[-1] =~ /^\d+(?:\.\d+)?$/;
+    } elsif (-r '/proc/meminfo' && -r '/proc/stat') {
+        my $mem = eval { readfile('/proc/meminfo') } // '';
+        $gb = int($1/1048576) if $mem =~ /^MemAvailable:\s+(\d+)/m || $mem =~ /^MemFree:\s+(\d+)/m;
+        my ($total,$idle);
+        for (1..2) {
+            open my $f, '<', '/proc/stat' or last;
+            my @v = split ' ', scalar(<$f>) // '';
+            shift(@v) eq 'cpu' && @v >= 4 && !grep { /\D/ } @v or last;
+            splice @v, 8 if @v > 8; # guest time already counted
+            my $sum = 0;
+            $sum += $_ for @v;
+            if (defined $total && $sum > $total) { $load = 100*(1-($v[3]-$idle)/($sum-$total)) }
+            ($total,$idle) = ($sum,$v[3]);
+            sleep 1 if $_ == 1;
+        }
+    }
+    return ($gb,$load);
+}
+sub held { length($_[0]->{hold}) && -e $_[0]->{hold} }
+my (%children, %busy, %waiting, %orphans);
+my $reason = "$root/.room";
+sub available {
+    my ($g) = @_;
+    return 1 unless %children || %orphans;
+    my ($gb,$load) = spare();
+    if (!defined $gb || $gb < $g->{memory} || !defined $load || $load < 0 || $load > 75) {
+        my $why = ($gb//'unknown')." GB free (need $g->{memory}), CPU ".
+                  (defined $load ? sprintf('%.1f',$load) : 'unknown')."% (max 75%)";
+        note("waiting: $why") unless -e $reason;
+        writefile($reason,$why);
+        return 0;
+    }
+    return 1;
+}
+sub work {
+    my ($j,$s,$b,$global) = @_;
+    my $key = $j->{key};
+    return if stopped() || ($b->{Heavy} eq 'yes' && held($global));
+    note("$key: starting $j->{stage}");
+    if ($global->{workers} == 1) {
+        my $result = perform($j,$s,$b->{body});
+        return ($result//'') eq 'wait' ? 'wait' : 'progress';
+    }
+    my $pid = fork // die "cannot start $key: $!\n";
+    if (!$pid) {
+        my $result = eval { perform($j,$s,$b->{body}) };
+        if ($@) { warn $@; POSIX::_exit(1) }
+        POSIX::_exit(($result//'') eq 'wait' ? 5 : 0);
+    }
+    $children{$pid} = [$key,$j->{dir},$b->{Heavy}];
+    $busy{$key} = 1;
+    return 'progress';
+}
+sub orphan {
+    my ($dir,$n) = @_;
+    my $file = "$dir/out/$n/.process";
+    # After a restart of the computer the number can belong to another program, so an old note no longer counts.
+    return -f $file && -M $file < 0.5 && (eval { readfile($file) } // '') =~ /^(\d+)$/ && living($1);
+}
+sub reap {
+    for my $pid (keys %children) {
+        next unless waitpid($pid,WNOHANG) == $pid;
+        my $rc = $?;
+        my ($key,$dir,$heavy) = @{delete $children{$pid}};
+        if ($rc == (5 << 8)) { $waiting{$dir} = 1 }
+        elsif ($rc) {
+            # Keep this key out of this pass. Its journal decides the next run.
+            note("$key: worker interrupted ($rc), retry run");
+            warn "$key: worker interrupted, retry run\n";
+            my $n = substr($key,length(basename($dir))+1);
+            $orphans{$key} = [$dir,$n,$heavy] if orphan($dir,$n);
+            next;
+        }
+        delete $busy{$key};
+    }
+}
 sub turn {
-    my ($dir, $minimum) = @_;
+    my ($dir, $g, $settle) = @_;
     my $s = settings($dir);
     return if $s->{on} eq 'no' || -e "$dir/STOP";
     my @doing = names("$dir/doing");
     my @todo = names("$dir/todo");
     return unless @doing || @todo;
     outside_repo($s->{repo});
-    room($s->{repo}, $minimum);
+    room($s->{repo}, $g->{mindisk});
     for my $n (@doing, @todo) {
-        my ($j, $b, $base);
+        my $key = basename($dir)."-$n";
+        next if $busy{$key} || $orphans{$key};
+        my ($j, $b, $base, $skip);
         my $doing = -f "$dir/doing/$n.md";
-        my $error = attempt(sub {
+        my $error = eval { attempt(sub {
             $b = brief(readfile(locate($dir,$n)));
+            if ($b->{Heavy} eq 'yes' && (held($g) || grep { $_->[2] eq 'yes' } (values %children, values %orphans))) {
+                $skip = 1;
+                return;
+            }
+            $base = dependency($dir,$b->{After}) unless $doing || -f "$dir/out/$n/state";
+            # A very short job can finish before its settling interval.
+            while (Time::HiRes::time() < $settle) {
+                return if stopped();
+                Time::HiRes::sleep(0.2);
+            }
             if ($doing || -f "$dir/out/$n/state") {
                 $j = decode_json(readfile("$dir/out/$n/state"));
-                my $key = basename($dir)."-$n";
                 $j->{dir} eq $dir && $j->{name} eq $n && $j->{key} eq $key &&
                     $j->{out} eq "$dir/out/$n" && $j->{run} eq "$home/runs/$key"
                     or die "inconsistent state for $key\n";
@@ -867,85 +1031,356 @@ sub turn {
                     undef $j;
                 }
             } else {
-                $base = dependency($dir, $b->{After});
-                $j = prepare($dir,$n,$s,$b,$base);
+                $j = prepare($dir,$n,$s,$b,$base,$g);
             }
-        });
+        }) };
+        if ($@) {
+            my $failure = $@;
+            die $failure if $g->{workers} == 1 || !owned();
+            $busy{$key} = 1;
+            note("$key: $failure");
+            warn "$key: $failure";
+            next;
+        }
         if ($error) {
-            warn "$n: $error";
+            note("$n: $error");
             writefile("$dir/todo/.$n.wait", $error) unless $doing;
             return 'wait' if $error =~ /^may-start /;
             next;
         }
+        next if $skip;
         removefile("$dir/todo/.$n.wait");
+        return 'defer' if !$j && -e $reason;
         return 'progress' unless $j;
-        my $result = perform($j, $s, $b->{body});
-        return ($result//'') eq 'wait' ? 'wait' : 'progress';
+        return work($j,$s,$b,$g);
     }
     return;
 }
 sub run {
+    # Scheduling can create jobs/ before the first project is registered.
+    return unless -e "$root/settings" || projects();
     $beat = acquire() or return;
-    my $minimum = settings($root)->{mindisk};
-    my %waiting;
-    while (!-e "$root/STOP") {
+    my $g = settings($root);
+    for my $p (projects()) {
+        for my $n (names("$root/$p/doing")) {
+            next unless orphan("$root/$p",$n);
+            my $heavy = eval { brief(readfile("$root/$p/doing/$n.md"))->{Heavy} } // 'yes';
+            $orphans{"$p-$n"} = ["$root/$p",$n,$heavy];
+        }
+    }
+    my ($last,$next,$settle) = ('',0,0);
+    my $delay = 20;
+    removefile($reason);
+    while (1) {
+        reap();
+        for (keys %orphans) { delete $orphans{$_} unless orphan(@{$orphans{$_}}) }
+        if (stopped()) {
+            last unless %children;
+            Time::HiRes::sleep(0.2);
+            next;
+        }
+        # Orphans retain their trees and heavy slots. Always leave one worker
+        # for independent jobs if the live resource readings allow it.
+        if (%children && (keys(%children) + keys(%orphans) >= $g->{workers} || Time::HiRes::time() < $next)) {
+            Time::HiRes::sleep(0.2);
+            next;
+        }
+        if (!available($g)) {
+            last unless %children;
+            $next = Time::HiRes::time()+5;
+            next;
+        }
+        removefile($reason);
         my $progress;
-        for my $p (projects()) {
-            last if -e "$root/STOP";
-            next if $waiting{$p};
+        my @projects = projects();
+        # Continue after the last project that got a turn.
+        for (grep({ $_ gt $last } @projects), grep({ $_ le $last } @projects)) {
+            last if stopped();
+            my $dir = "$root/$_";
+            next if $waiting{$dir};
             my $result;
-            my $error = attempt(sub { $result = turn("$root/$p", $minimum) });
+            my $error = attempt(sub { $result = turn($dir, $g, $settle) });
             if ($error) {
-                warn "$p: $error";
-                writefile("$root/$p/.wait", $error);
-                $waiting{$p} = 1;
+                note("$_: $error");
+                writefile("$dir/.wait", $error);
+                $waiting{$dir} = 1;
             } else {
-                removefile("$root/$p/.wait");
-                $waiting{$p} = 1 if ($result//'') eq 'wait';
-                $progress = 1 if ($result//'') eq 'progress';
+                removefile("$dir/.wait");
+                $waiting{$dir} = 1 if ($result//'') eq 'wait';
+                last if ($result//'') eq 'defer';
+                if (($result//'') eq 'progress') {
+                    $last = $_;
+                    $next = $settle = Time::HiRes::time()+$delay if $g->{workers} > 1;
+                    $progress = 1;
+                    last;
+                }
             }
         }
-        last unless $progress;
+        next if $progress;
+        last unless %children;
+        $next = Time::HiRes::time()+1;
     }
+    removefile($reason);
+}
+sub clean {
+    my ($dir) = @_;
+    my $s = settings($dir);
+    my %marks = map { $_->[1]=>$_->[11] } rows($dir);
+    my @jobs = defined $arg ? (name($arg)) : map { names("$dir/$_") } @bins;
+    my $freed = 0;
+    for my $n (@jobs) {
+        my $key = basename($dir)."-$n";
+        my $w = "$trees/$key";
+        my $why = attempt(sub {
+            ($marks{$n}//'') =~ /^(kept|partly|dropped)$/ or block('not looked at');
+            (-f "$dir/done/$n.md" || -f "$dir/failed/$n.md") or block('not finished');
+            -d $w or block('worktree missing');
+            my $j = decode_json(readfile("$dir/out/$n/state"));
+            my $kb;
+            locked("$root/.git-worktree", 1, sub {
+                # The branch or files can change while another Git operation holds the lock.
+                $j->{key} eq $key && $j->{work} eq $w && $j->{branch} eq "cx/$key" &&
+                    $j->{stage} eq 'finish' && matches($j,$s,1) or block('branch moved or worktree changed');
+                # Git's normal worktree remove can discard ignored files.
+                (git($w,qw(status --porcelain --untracked-files=all --ignored --ignore-submodules=none)) // 'error')
+                    eq '' or block('uncommitted, untracked or ignored files, or cannot inspect');
+                my $size = capture('du','-sk',$w) // '';
+                $size =~ /^(\d+)\s/ or block('cannot measure disk usage');
+                $kb = $1;
+                git($s->{repo},'worktree','remove',$w) // block('git refused removal');
+            });
+            $freed += $kb;
+            print "$n: removed ($kb KiB)\n";
+        });
+        print "$n: left, $why" if $why;
+    }
+    print "Freed $freed KiB of worktrees\n";
+}
+sub quote_arg { my $v = shift; $v =~ s/'/'"'"'/g; return "'$v'" }
+sub launcher {
+    my $config = $ENV{CLAUDE_CONFIG_DIR} || "$ENV{HOME}/.claude";
+    my %env = (HOME=>$ENV{HOME}, CODEX_HOME=>($ENV{CODEX_HOME} || "$ENV{HOME}/.codex"),
+               CODEX_HANDOFF_HOME=>$home, CODEX_HANDOFF_WORKTREES=>$trees);
+    return "#!/usr/bin/env bash\nPATH=/usr/bin:/bin:/mingw64/bin:\$PATH:".quote_arg($ENV{PATH})."\n".
+        join('',map { "export $_=".quote_arg($env{$_})."\n" } sort keys %env).
+        "cache=".quote_arg("$config/plugins/cache/fshadrin-skills/codex-handoff")."\n".
+        "fallback=".quote_arg($script)."\n".<<'LAUNCH';
+# Bash 3.2 and BSD sort have no portable version sort.
+latest=$(perl -e '
+    my ($best,$path);
+    for (@ARGV) {
+        next unless -f && m{/(\d+(?:\.\d+)*)/skills/codex-handoff/jobs\.sh$};
+        my $v = join "", map { sprintf "%012d", $_ } split /\./, $1;
+        ($best,$path) = ($v,$_) if !defined $best || $v gt $best;
+    }
+    print $path if defined $path;
+' "$cache"/*/skills/codex-handoff/jobs.sh) || exit 1
+exec bash "${latest:-$fallback}" run
+LAUNCH
+}
+
+# Read the user's actual table. Keep diagnostics from refusals, including
+# stderr, out of the table we pass back to crontab.
+sub table {
+    my ($f,$path) = tempfile(TMPDIR=>1,UNLINK=>1);
+    my $pid = open my $r, '-|';
+    defined $pid or die "cannot query $_[0]: $!\n";
+    if (!$pid) {
+        open STDERR, '>&', $f or POSIX::_exit(1);
+        exec @_ or POSIX::_exit(127);
+    }
+    local $/;
+    my $out = <$r> // '';
+    my $ok = close $r;
+    my $rc = $? >> 8;
+    my $why = readfile($path);
+    return '' if $_[0] eq 'crontab' && $rc == 1 && $why =~ /^(?:crontab: )?no crontab for [^\n]+\n?\z/i;
+    die "$_[0]: ".($why || $out || "query failed ($rc)\n") unless $ok;
+    return $out;
+}
+sub install_entry { system(@_) == 0 or die "$_[0] refused the schedule ($?)\n" }
+sub schedule {
+    my $action = $project // '';
+    my $min = $arg // 15;
+    $action =~ /^(show|on|off)$/ && !@rest && (!defined $arg || $action ne 'off') &&
+        $min =~ /^[1-9]\d*$/ && $min >= 5 && $min <= 1440 or die "schedule show | on [5-1440 minutes] | off\n";
+    require Digest::SHA;
+    my $id = 'codex-handoff-'.substr(Digest::SHA::sha256_hex($root),0,16);
+    my $sh = "$root/scheduled.sh";
+    my ($exists,$entry,@on,@off,$plist,$previous_plist,$cron,@active);
+    my %files = ($sh=>launcher());
+    local $ENV{LC_ALL} = 'C';
+    local $ENV{MSYS2_ARG_CONV_EXCL} = '*';
+    if ($os eq 'windows') {
+        my $vbs = "$root/scheduled.vbs";
+        my $bash = native('/usr/bin/bash.exe');
+        $files{$vbs} = qq{CreateObject("WScript.Shell").Run """$bash"" ""$sh""", 0, True\r\n};
+        $exists = table(qw(schtasks /Query /FO CSV /NH)) =~ /^"\\?\Q$id\E",/mi;
+        my @interval = $min == 1440 ? qw(/SC DAILY) : (qw(/SC MINUTE /MO),$min);
+        @on = (qw(schtasks /Create /TN),$id,@interval,'/TR',
+               qq{wscript.exe //B //Nologo "$vbs"},qw(/IT /RL LIMITED /F));
+        @off = (qw(schtasks /Delete /TN),$id,'/F');
+        $entry = 'MSYS2_ARG_CONV_EXCL=* '.join(' ', map { quote_arg($_) } @on)."\n";
+    } elsif ($os eq 'darwin') {
+        # Load the replacement before retiring the live label. A refused
+        # bootstrap must never require another bootstrap to recover.
+        my $agents = "$ENV{HOME}/Library/LaunchAgents";
+        my $list = table(qw(launchctl list));
+        @active = $list =~ /(?:^|\s)(\Q$id\E(?:-alternate)?)[ \t\r]*$/mg;
+        my $active = $active[0];
+        $exists = @active;
+        if ($exists) {
+            $previous_plist = "$agents/$active.plist";
+            $id = $action eq 'off' ? $active : $active eq $id ? "$id-alternate" : $id;
+        } elsif (-f "$agents/$id-alternate.plist") {
+            $id .= '-alternate';
+        }
+        $plist = "$agents/$id.plist";
+        my $xml = $sh;
+        $xml =~ s/&/&amp;/g; $xml =~ s/</&lt;/g; $xml =~ s/>/&gt;/g;
+        $entry = qq{<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n}.
+            "<key>Label</key><string>$id</string>\n<key>ProgramArguments</key><array>".
+            "<string>/bin/bash</string><string>$xml</string></array>\n".
+            "<key>StartInterval</key><integer>".($min*60)."</integer>\n</dict></plist>\n";
+        $files{$plist} = $entry;
+        @on = ('launchctl','bootstrap',"gui/$<",$plist);
+        @off = ('launchctl','bootout',"gui/$</$id");
+    } else {
+        $cron = table('crontab','-l');
+        my $tag = "# $id";
+        my $path = quote_arg($sh);
+        $path =~ s/%/\\%/g;
+        my $prefix = '* * * * * [ $(( $(date +\%s) / 60 \% ';
+        my $suffix = ' )) -eq 0 ] &&';
+        my $when = 60 % $min == 0 ? "*/$min * * * *" : "$prefix$min$suffix";
+        $exists = $cron =~ s{^(?:\*/\d+ \* \* \* \*|\Q$prefix\E\d+\Q$suffix\E) /bin/bash \Q$path $tag\E\r?(?:\n|\z)}{}mg;
+        $entry = "$when /bin/bash $path $tag\n";
+    }
+    if ($action eq 'show') {
+        print $exists ? "Schedule exists\n" : "No schedule\n", $entry;
+        return;
+    }
+    if ($action eq 'off') {
+        return unless $exists || ($plist && -e $plist);
+        # A refused change can leave both labels loaded.
+        if (@active) {
+            for (@active) { install_entry('launchctl','bootout',"gui/$</$_"); removefile("$ENV{HOME}/Library/LaunchAgents/$_.plist") }
+        } elsif ($exists && @off) { install_entry(@off) }
+    }
+    if (defined $cron) {
+        my ($f,$tmp) = tempfile(TMPDIR=>1,UNLINK=>1);
+        $cron .= "\n" if length($cron) && $cron !~ /\n\z/;
+        print $f $cron, ($action eq 'on' ? $entry : '') and close $f or die "cannot stage crontab: $!\n";
+        @on = ('crontab',$tmp);
+        install_entry(@on) if $action eq 'off';
+    }
+    if ($action eq 'off') { removefile($_) for keys %files; return }
+    my %previous;
+    for (keys %files) { $previous{$_} = readfile($_) if -e $_ }
+    my $loaded;
+    eval {
+        for (keys %files) { make_path(dirname($_)); writefile($_,$files{$_}) }
+        install_entry(@on);
+        if ($previous_plist) {
+            $loaded = 1;
+            install_entry('launchctl','bootout',"gui/$</$active[0]");
+        }
+        1;
+    } or do {
+        my $error = $@;
+        eval { install_entry(@off) } if $loaded;
+        $error .= $@ if $loaded && $@;
+        for (keys %files) { exists $previous{$_} ? writefile($_,$previous{$_}) : removefile($_) }
+        die $error;
+    };
+    removefile($previous_plist) if $previous_plist;
 }
 sub status {
-    print "Paused globally; resume: ", readfile("$root/STOP") if -e "$root/STOP";
-    for my $p (projects()) {
+    my ($g,$open,$pending,@why,@off,@lines);
+    $open = $pending = 0;
+    my $lock_time = (stat $runner)[9];
+    my $running = defined $lock_time && (eval { readfile($runner) } // '') =~ /^(\d+)-/ && living($1);
+    if (defined $lock_time && !$running && time - $lock_time < $stale_after) {
+        my $retry = strftime('%Y-%m-%dT%H:%M:%SZ', gmtime($lock_time + $stale_after));
+        push @why, "waiting for abandoned runner lock, retry run after $retry";
+    }
+    my $error = -f "$root/settings" && attempt(sub { $g = settings($root) });
+    push @why, "fix settings: $error" if $error;
+    push @why, "Codex stopped, use cx.sh resume when ready" if -e "$home/codex-stopped.md";
+    if (-e "$root/STOP") {
+        my $stop = readfile("$root/STOP");
+        push @why, "resume: $stop";
+        push @lines, "Paused globally; resume: ", $stop;
+    }
+    push @why, readfile("$root/.room") if $running && -f "$root/.room";
+    for my $p (-d $root ? projects() : ()) {
         my $dir = "$root/$p";
         my $s;
-        my $error = attempt(sub { $s = settings($dir) });
-        print "$p ", $error ? "fix settings: $error" : $s->{on} eq 'yes' ? "on\n" : "off; use on\n";
-        print "paused; resume $p: ", readfile("$dir/STOP") if -e "$dir/STOP";
-        print readfile("$dir/.wait") if -f "$dir/.wait";
+        my $bad = attempt(sub { $s = settings($dir) });
+        push @lines, "$p ", $bad ? "fix settings: $bad" : $s->{on} eq 'yes' ? "on\n" : "off; use on\n";
+        push @why, "$p settings: $bad" if $bad;
+        my $enabled = $s && $s->{on} eq 'yes';
+        if (-e "$dir/STOP") {
+            my $stop = readfile("$dir/STOP");
+            push @why, "resume $p: $stop" if $enabled;
+            push @lines, "paused; resume $p: ", $stop;
+        }
+        if (-f "$dir/.wait") { push @lines, readfile("$dir/.wait"); push @why, $lines[-1] if $enabled }
         for my $n (names("$dir/todo")) {
-            my $why = attempt(sub { dependency($dir,brief(readfile("$dir/todo/$n.md"))->{After}) });
+            my $b;
+            my $why = attempt(sub {
+                $b = brief(readfile("$dir/todo/$n.md"));
+                dependency($dir,$b->{After});
+                block("heavy jobs held by $g->{hold}") if $g && held($g) && $b->{Heavy} eq 'yes';
+            });
             if (!$why && -e "$dir/todo/.$n.wait") {
                 my $last = readfile("$dir/todo/.$n.wait");
                 $why = $last unless $last =~ /^waiting for /;
             }
-            print "todo $n: ", $why || "ready for run\n";
+            push @why, $why if $enabled && $why;
+            if ($enabled) { ++$pending } else { push @off, "$p off; use on" }
+            push @lines, "todo $n: ", $why || "ready for run\n";
         }
         for my $n (names("$dir/doing")) {
             my $j = decode_json(readfile("$dir/out/$n/state"));
-            print "doing $n: $j->{stage} ", $j->{wait} || $j->{active} || 'continue with run', "\n";
+            push @why, "heavy jobs held by $g->{hold}" if $enabled && !$running && $g && held($g) &&
+                brief(readfile("$dir/doing/$n.md"))->{Heavy} eq 'yes';
+            push @why, $j->{wait} if $enabled && $j->{wait};
+            if ($enabled) { ++$pending } else { push @off, "$p off; use on" }
+            push @lines, "doing $n: $j->{stage} ", $j->{wait} || $j->{active} || 'continue with run', "\n";
         }
-        for (rows($dir)) { print "ended $_->[1]: $_->[3] ($_->[11])\n" }
+        for (rows($dir)) {
+            ++$open if $_->[11] eq 'open';
+            push @lines, "ended $_->[1]: $_->[3] ($_->[11])\n";
+        }
     }
+    my %seen;
+    push @why, $off[0] if !$pending && @off;
+    @why = grep { !$seen{$_}++ } @why;
+    splice @why, 3 if @why > 3;
+    my $reason = join(', ',@why) || ($running ? 'jobs in progress' : $pending ? 'use run' : 'queue empty');
+    $reason =~ s/\s+,/,/g;
+    $reason =~ s/\s+/ /g;
+    $reason =~ s/ $//;
+    print ($running ? 'Working' : 'Idle');
+    print " - $reason - $open results to look at", ($open ? ' (use report)' : ''), "\n", @lines;
 }
 sub main {
     absolute($home) && absolute($trees) or die "handoff paths must be absolute\n";
     if ($cmd eq 'on' && defined $project) { return register() }
+    return schedule() if $cmd eq 'schedule';
+    return status() if $cmd eq 'status';
     if (!-d $root) {
-        return if $cmd eq 'status' || $cmd eq 'run';
+        return if $cmd eq 'run';
         die "use on <repo-folder> [name] first\n";
     }
     return run() if $cmd eq 'run';
-    return status() if $cmd eq 'status';
     my $dir = $root;
     if (defined $project) {
         $dir .= '/'.name($project);
         -f "$dir/settings" or die "unknown project $project\n";
     } elsif ($cmd !~ /^(pause|resume)$/) { die "project required\n" }
+    return clean($dir) if $cmd eq 'clean';
     publish(sub {
         if ($cmd eq 'off') { enable($dir,'no') }
         elsif ($cmd eq 'pause') { writefile("$dir/STOP", "paused by user\n") }
@@ -960,7 +1395,7 @@ sub main {
         elsif ($cmd eq 'looked') { looked($dir, name($arg), @rest) }
         elsif ($cmd eq 'report') {
             for (rows($dir)) { print readfile("$dir/out/$_->[1]/report.md") if $_->[11] eq 'open' }
-        } else { die "use on, off, add, run, again, pause, resume, status, report or looked\n" }
+        } else { die "use on, off, add, run, again, pause, resume, status, schedule, clean, report or looked\n" }
     });
 }
 my $error = attempt(\&main);
