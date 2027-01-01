@@ -4,6 +4,8 @@
 # Usage: cx.sh check
 #        cx.sh plans    (the subscriptions and modes the user saved in plans.md; needs neither Git nor Codex)
 #        cx.sh limits   (how much of the ChatGPT plan Codex has used, and how careful to be with it)
+#        cx.sh may-start <percent>   (0 yes, 1 no, 2 bad call or missing Codex)
+# CX_UNTIL=1..85 checks the same threshold before read, build or fix. Exit 5 refuses the start without using the name.
 #        cx.sh announced ["YYYY-MM-DD HH:MM" <https link>|none]   (latest promised reset, UTC; no arguments shows it)
 #        cx.sh claude-week [<percent used> "YYYY-MM-DD HH:MM"|none]   (Claude's week and reset, UTC; no arguments shows it)
 #        cx.sh resume   (lets Codex run again after a reached limit; only after the user's OK)
@@ -34,6 +36,18 @@
 # CX_PIN=1 hides the newer plugin notice for read, build, fix and limits. The current call always uses this script.
 set -u
 die() { echo "cx: $*" >&2; exit 2; }
+threshold=
+set_threshold() {
+  case "$1" in [1-9]|[1-7][0-9]|8[0-5]) threshold=$1 ;; *) die "expected a whole percent from 1 to 85" ;; esac
+}
+case "${1:-}" in
+  may-start) [ "$#" = 2 ] || die "usage: cx.sh may-start <percent>"; set_threshold "$2" ;;
+  read|build|fix)
+    if [ "${CX_UNTIL+set}" ]; then
+      [ -z "${CX_LOW_OK+set}" ] || die "CX_LOW_OK and CX_UNTIL cannot be used together"
+      set_threshold "$CX_UNTIL"
+    fi ;;
+esac
 # Only a fix takes a session. Reject stray arguments before any setup or sign-in.
 case "${1:-}" in
   build|read) [ "$#" -eq 4 ] || die "usage: cx.sh $1 <run-folder> <name> <work-folder>" ;;
@@ -107,7 +121,7 @@ under() { case "$(norm <<< "$1")" in "$(norm <<< "$2")"/*) return 0 ;; esac; ret
 PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/AppData/Local/Programs/OpenAI/Codex/bin:$HOME/AppData/Roaming/npm"
 # A new Mac has a git command that only offers to install the real one, so run it.
 case "${1:-}" in plans|limits|announced|claude-week|resume|restart-check|findings|piece|account|panel|set) ;; *)
-  git --version >/dev/null 2>&1 || die "Git is not installed, or its installation is not finished"
+  [ "${1:-}" = may-start ] || git --version >/dev/null 2>&1 || die "Git is not installed, or its installation is not finished"
   codex=$(command -v codex.exe || command -v codex.cmd || command -v codex) || die "Codex is not installed" ;;
 esac
 H=${CODEX_HANDOFF_HOME:-$HOME/codex-handoff}; WT=${CODEX_HANDOFF_WORKTREES:-}
@@ -147,22 +161,40 @@ home=$(cd "$H" && here) || die "cannot open $H"
 WT=${WT:-$home/worktrees}; mkdir -p "$WT" || die "cannot create $WT"
 wthome=$(cd "$WT" && here) || die "cannot open $WT"
 homel=$(spelled "$H"); wtl=$(spelled "${CODEX_HANDOFF_WORKTREES:-$H/worktrees}")  # the same folders as spelled, links not followed
-if timeout --version 2>/dev/null | grep -q GNU; then limited() { timeout --kill-after=5 "$@"; }
-elif command -v perl >/dev/null; then  # macOS has no timeout command
-  limited() { perl -e 'my $t = shift; my $p = fork; defined $p or die "cx: cannot fork for the time limit: $!\n"; if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 }
+# The server can leave helpers running even after a successful reply. Own its
+# process group so we can clean it up on normal exit as well as on timeout.
+# On Windows a server behind codex.cmd is not in that group. It ends when its input closes, which the same exit does.
+perl_limited() {
+  perl -e 'my ($cleanup, $t) = splice @ARGV, 0, 2;
+    my $p = fork; defined $p or die "cx: cannot fork for the time limit: $!\n";
+    if (!$p) { setpgrp(0, 0) or exit 127; exec @ARGV or exit 127 }
     $SIG{ALRM} = sub { kill "TERM", -$p; sleep 5; kill "KILL", -$p; exit 124 };
-    alarm $t; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"; }
+    alarm $t; waitpid $p, 0; my $rc = $?; alarm 0;
+    kill "KILL", -$p if $cleanup;
+    exit($rc & 127 ? 128 + ($rc & 127) : $rc >> 8)' "$@"
+}
+if timeout --version 2>/dev/null | grep -q GNU; then limited() { timeout --kill-after=5 "$@"; }
+elif command -v perl >/dev/null; then limited() { perl_limited 0 "$@"; }
 else die "no way to set a time limit: install GNU timeout or perl"; fi
 # Runs must use the ChatGPT plan. An API key is billed per use, and these variables would override the sign-in or the address.
 unset CODEX_API_KEY OPENAI_API_KEY OPENAI_BASE_URL
-signed_in() {
+check_address() {
   for config in "${CODEX_HOME:-$HOME/.codex}/config.toml" /etc/codex/config.toml "${PROGRAMDATA:-/none}/OpenAI/Codex/config.toml"; do
     if [ -f "$config" ] && grep -qE '^[^#]*(openai|chatgpt)_base_url' "$config"; then
       die "settings problem: $config sends Codex to another address (a base_url line), so runs may not use the ChatGPT plan"
     fi
   done
+}
+signed_in() {
+  check_address
   # Never print the status itself: it can show part of a key.
-  status=$(limited 60 "$codex" login status 2>&1 </dev/null); rc=$?
+  if [ "$#" = 0 ]; then
+    status=$(limited 60 "$codex" login status 2>&1 </dev/null); rc=$?
+  else
+    # The reader belongs to the timed group. A Windows wrapper can otherwise
+    # keep the command substitution open through an inherited output handle.
+    status=$(limited "$1" bash -c '"$1" login status 2>&1 | cat; exit "${PIPESTATUS[0]}"' _ "$codex" </dev/null); rc=$?
+  fi
   case "$status" in
     *[Nn]"ot logged in"*) die "sign-in problem: Codex is not signed in ($codex)" ;;
     *"using ChatGPT"*) [ "$rc" -eq 0 ] && return ;;
@@ -348,7 +380,60 @@ js() { perl -MJSON::PP -e "$time_key"'
   sub bool { my $v = shift; return "null" unless defined $v; return $v ? "true" : "false"; }
   sub win { my $w = shift; return "null" unless ref $w eq "HASH";
     return sprintf(q({"used_percent":%s,"window_minutes":%s,"resets_at":%s}), num($w->{used_percent}), num($w->{window_minutes}), num($w->{resets_at})); }
-  if ($cmd eq "reading") {
+  # Keep the same small window format for both sources. A null window is absent,
+  # but a reported window with a missing field must never disappear from the check.
+  sub checked {
+    my ($r, $own, $live) = @_;
+    my ($hit, $spent, $ok) = $live ? @$r{qw(rateLimitReachedType spendControlReached ordinaryUsageAllowed)}
+                                  : @$r{qw(rate_limit_reached_type spend_control_reached ordinary_usage_allowed)};
+    my $stop = defined $hit || $spent || (defined $ok && !$ok);
+    # Codex writes null for a stop that its server did not report. That is no stop, and the percentages still count.
+    my $bad = grep { defined $_ && !JSON::PP::is_bool($_) } $spent, $ok;
+    my @windows;
+    if ($own) {
+      for my $key (qw(primary secondary)) {
+        my $w = $r->{$key}; next unless defined $w;
+        if (ref $w ne "HASH") { $bad = 1; next; }
+        my ($u, $m, $t) = $live ? @$w{qw(usedPercent windowDurationMins resetsAt)} : @$w{qw(used_percent window_minutes resets_at)};
+        # Check JSON types before coercing to numbers. Only percentages can be fractional.
+        my $values = $js->encode([$u,$m,$t]);
+        $bad = 1 unless $values =~ /^\[\d+(?:\.\d+)?,[1-9]\d{0,8},[1-9]\d{0,11}\]$/ && $u <= 100;
+        push @windows, qq("$key":) . win({used_percent=>$u,window_minutes=>$m,resets_at=>$t});
+      }
+    }
+    return ($bad ? "unknown" : $stop ? "limit" : "ok", join(",", @windows));
+  }
+  if ($cmd eq "live") {
+    my $d = eval { $js->decode(scalar <STDIN>) }; exit unless ref $d eq "HASH";
+    if (ref $d->{error} eq "HASH" && $d->{error}{code} eq "-32600") { print "sign-in\n"; exit; }
+    my $r = $d->{result}; exit unless ref $r eq "HASH" && !exists $d->{error};
+    my $map = $r->{rateLimitsByLimitId} // {};
+    my ($status) = checked($r, 0, 1);
+    if (ref $map ne "HASH") { $status = "unknown"; $map = {}; }
+    my @views;
+    my $account = $r->{accountId};
+    # As in reading, only codex (or the unnamed legacy view) supplies usage.
+    # A workspace stop still counts wherever it is reported.
+    for my $key (undef, keys %$map) {
+      my $b = defined $key ? $map->{$key} : $r->{rateLimits};
+      next if !defined $key && !defined $b;
+      if (ref $b ne "HASH") { $status = "unknown"; next; }
+      my $id = $b->{limitId} // $key // "codex";
+      $status = "unknown" if defined $key && $key ne $id && ($key eq "codex" || $id eq "codex");
+      my ($state, $view) = checked($b, $id eq "codex", 1);
+      $status = $state if $state ne "ok" && $status eq "ok";
+      next unless $id eq "codex";
+      if (defined $b->{accountId}) {
+        $account //= $b->{accountId};
+        $status = "unknown" if ref $account || $account ne $b->{accountId};
+      }
+      push @views, $view;
+    }
+    if (@views > 1 && $views[0] ne $views[1]) { $status = "unknown"; }
+    elsif (@views > 1) { pop @views; }
+    print "$status @views\n";
+  } elsif ($cmd eq "reading") {
+    my $mode = shift // "";
     my ($bt, $best, $shown, $worst, @unread) = ("", "", "", -1);
     # One line of a session file: if it is a usage record at least as new as the best so far, it becomes the best.
     my $take = sub {
@@ -358,18 +443,28 @@ js() { perl -MJSON::PP -e "$time_key"'
       # The bucket of Codex itself is named codex or has no name. Another bucket counts only for what it says about
       # the whole workspace: a reached limit or spend cap. Its own percentages are not those of Codex.
       my $own = !defined $r->{limit_id} || $r->{limit_id} eq "codex";
-      return unless $own || defined $r->{rate_limit_reached_type} || $r->{spend_control_reached};
+      my $denied = $mode && JSON::PP::is_bool($r->{ordinary_usage_allowed}) && !$r->{ordinary_usage_allowed};
+      my $stop = defined $r->{rate_limit_reached_type} || $r->{spend_control_reached} || $denied;
+      # A strict answer also needs every other bucket to be readable: a stop may hide in a malformed field.
+      return unless $own || $stop || ($mode eq "strict" && (checked($r, 0, 0))[0] ne "ok");
       my $t = $d->{timestamp}; return unless defined $t && !ref $t && $t =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z?$/;
       my $k = time_key($t);
       return if $k lt $bt;
+      if ($mode eq "strict") {
+        my ($state, $view) = checked($r, $own, 0);
+        # At a tie the highest short percentage can hide a different weekly reading.
+        if ($k eq $bt && ($shown ne $state || $best ne "[$view]")) { $shown = "unknown"; return; }
+        $bt = $k; $shown = $state; $best = "[$view]"; return;
+      }
       # Two records with the same time: the one that says more is used wins, and a reached limit or spend cap above
       # all, so the answer does not depend on the order of files and lines.
-      my $bad = (defined $r->{rate_limit_reached_type} || $r->{spend_control_reached}) ? 1000 : -1;
+      my $bad = $stop ? 1000 : -1;
       if ($own) { for my $w ($r->{primary}, $r->{secondary}) { my $u = ref $w eq "HASH" ? num($w->{used_percent}) : "null"; $bad = $u if $u ne "null" && $u > $bad; } }
       return if $k eq $bt && $bad <= $worst;
       my $c = ref $r->{credits} eq "HASH" ? $r->{credits} : {};
       $bt = $k; $shown = $t; $worst = $bad; $best = sprintf(q("rate_limits":{"primary":%s,"secondary":%s,"credits":{"has_credits":%s,"unlimited":%s},"plan_type":%s,"rate_limit_reached_type":%s,"spend_control_reached":%s}),
         $own ? win($r->{primary}) : "null", $own ? win($r->{secondary}) : "null", bool($c->{has_credits}), bool($c->{unlimited}), str($r->{plan_type}), str($r->{rate_limit_reached_type}), bool($r->{spend_control_reached}));
+      $best .= q(,"ordinary_usage_allowed":false) if $denied;
     };
     # Reads lines from here to the end of the file and hands over the usage records. Returns the latest time written in
     # any of those lines, or nothing when there is none. Decoding every record took many seconds with hundreds of long
@@ -502,7 +597,7 @@ reading() {
   # The trailing slash makes find follow a sessions folder that is itself a link. Archived sessions count too.
   for d in "$sessions" "${sessions%/sessions}/archived_sessions"; do
     [ ! -d "$d" ] || find "$d/" \( -name 'rollout-*.jsonl' -o -name 'rollout-*.jsonl.zst' \) -mtime -8 2>/dev/null
-  done | js reading
+  done | js reading "$@"
 }
 windows() { grep -oE '"(primary|secondary)":\{[^}]*\}' <<< "$1"; }
 field() { sed -n "s/.*\"$1\":\([0-9][0-9.]*\).*/\1/p" <<< "$2"; }
@@ -678,6 +773,7 @@ estimate() { perl -MTime::Local -e '
 ' "$home/runs-log.csv" "$acct" "$now" "$@" 2>/dev/null; }
 # assess <reading>: sets step (0 to 4, or unknown) and report (the lines to show). Each window is judged on its own.
 assess() {
+  local week= high= reset
   step=0; report=; live=0; stale=0; lifted=; upto=$(run_to); tighter=$(plan tighter | tr 'A-Z' 'a-z')
   if [ "$notes_at" != "$now" ]; then week_notes; notes_at=$now; fi
   week_due=; week_used=; promise_status=
@@ -686,6 +782,16 @@ assess() {
   case "$1" in unread*) step=unknown; report="  Codex's session files could not all be read (a compressed file needs the zstd program), and no usage record was found in the rest$nl"; return 0 ;; esac
   while IFS= read -r w; do
     u=$(field used_percent "$w"); m=$(field window_minutes "$w"); r=$(field resets_at "$w")
+    if [ "$#" = 2 ]; then
+      case "$m" in 300) label="5 hours" ;; 10080) label=week ;; '') label=window ;; *) label="$m minutes" ;; esac
+      reset=unknown; [ -z "$r" ] || reset=$(when "$r" 2>/dev/null) || reset=unknown
+      [ -z "$u" ] || u=$(ceil "$u")
+      report="$report${report:+, }$label ${u:-unknown}${u:+%} resets $reset"
+      if [ -z "$u" ] || [ -z "$m" ] || [ "$reset" = unknown ] || [ "$r" -le "$now" ]; then step=unknown
+      elif [ "$m" -ge 8640 ]; then week=yes; [ "$u" -lt "$2" ] || high=yes
+      elif [ "$u" -ge 85 ]; then high=yes; fi
+      continue
+    fi
     [ -n "$u" ] || continue
     raw_used=$u; full=${u%%.*}; u=$(ceil "$u"); m=${m%%.*}; m=${m:-0}; r=${r%%.*}
     case "$m" in 300) label="5 hours" ;; 10080) label=week ;; 0) label="a window of unknown length" ;; *) label="$m minutes" ;; esac
@@ -718,8 +824,15 @@ assess() {
     [ "$u" -lt 85 ] || s=3; [ "$full" -lt 100 ] || s=4  # only a full 100 is the limit, and only that is shown as 100
     [ "$s" -le "$step" ] || step=$s
   done < <(windows "$1")
+  if [ "$#" = 2 ]; then
+    [ -n "$week" ] || step=unknown
+    case "$1" in sign-in*|limit*) step=${1%% *} ;; ok*) ;; *) step=unknown ;; esac
+    case "$1" in *'"unread":'*) step=unknown ;; esac
+    if [ "$step" = 0 ] && [ -n "$high" ]; then step=used; fi
+    return 0
+  fi
   # Codex can say outright that a limit or a spend cap is reached, with or without a live window. That always stops.
-  if grep -qE '"rate_limit_reached_type":"|"spend_control_reached":true' <<< "$1"; then
+  if grep -qE '"rate_limit_reached_type":"|"spend_control_reached":true|"ordinary_usage_allowed":false' <<< "$1"; then
     step=4; report="$report  The record says a limit or spend cap is reached$nl"
   elif [ "$live" -eq 0 ]; then step=unknown; [ "$stale" -gt 0 ] || report="  The last record names no usage window$nl"
   elif [ "$step" = 0 ] && [ "$stale" -gt 0 ]; then step=unknown; fi
@@ -848,8 +961,10 @@ out_of() {
     printf 'Out since %s: %s\ntried: %s\nrecord: %s\n' "$since" "$1" "${past:-0}" "${2:-none}" |
       account_mark save "$acct" || echo "cx: could not save $home/codex-out-$acct.txt. The next run may try the $acct account again. Tell the user" >&2
     [ "$2" != "$(cat "$home/codex-resumed.txt" 2>/dev/null)" ] || rm -f "$home/codex-resumed.txt" 2>/dev/null
-    if room "$(other "$acct")"; then switched=yes; return 0; fi
-    why="$1, and the $(other "$acct") account has no room either"
+    if [ -z "$threshold" ]; then
+      if room "$(other "$acct")"; then switched=yes; return 0; fi
+      why="$1, and the $(other "$acct") account has no room either"
+    fi
   elif [ -n "$backup" ]; then why="$1. The second account was not used: $(backup_why)"; fi
   stop_codex "$why" "$2"
 }
@@ -904,6 +1019,57 @@ plans() {
   echo "cx: saved in $home/plans.md:"; cat "$home/plans.md"
 }
 if [ "${1:-}" = plans ]; then plans; exit 0; fi
+# Sign-in gets 15 seconds and the server 20: on a Windows PC they took about 3 and 2, and a busy one is slower. A
+# timeout can add five seconds for shutdown. A sign-in timeout ends the check before the server.
+live_reading() {
+  CODEX_HOME="${CODEX_HOME:-$main_home}" perl_limited 1 20 perl -MIPC::Open2 -MJSON::PP -e '
+    my $pid = open2(my $from, my $to, @ARGV);
+    $SIG{TERM} = "IGNORE";  # keep the group supervised through the grace period
+    $SIG{PIPE} = "IGNORE";
+    my $reply = sub {
+      my $id = shift;
+      while (my $line = <$from>) {
+        my $d = eval { decode_json($line) };
+        next unless ref $d eq "HASH" && ($d->{id} // "") eq $id && !exists $d->{method};
+        return $line if $id == 2;
+        return exists $d->{result} && !exists $d->{error};
+      }
+      return;
+    };
+    print $to qq({"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-handoff","title":"codex-handoff","version":"cx"}}}\n);
+    if ($reply->(1)) {
+      print $to qq({"method":"initialized"}\n{"id":2,"method":"account/rateLimits/read"}\n);
+      $| = 1; print scalar $reply->(2);
+    }
+    close $to; close $from; waitpid $pid, 0;
+  ' "$codex" app-server 2>/dev/null | js live
+}
+# Use the normal choice, even when a spare account would waive the ordinary
+# 85% check. Keep the session baseline for the run log and post-run comparison.
+may_start() {
+  local action=may-start source=live data problem=
+  [ "$two" = no ] || pick || :
+  # The answer is one line, so what zstd says about a damaged file is left out: such a file counts as unknown.
+  # Compare like with like, including a permission denial already present before the start.
+  [ "$1" != run ] || before=$(reading guarded)
+  if [ -e "$stopfile" ]; then source="session files"; data=$(reading strict 2>/dev/null)
+  elif ! problem=$( (signed_in 15) 2>&1 ); then data=sign-in
+  else
+    data=; [ "$parser" = yes ] && data=$(live_reading)
+    if [ -z "$data" ]; then source="session files"; data=$(reading strict 2>/dev/null); fi
+  fi
+  now=$(date +%s)
+  assess "${data:-unknown}" "$threshold"
+  report=${report%$'\n'}  # ordinary assess diagnostics include their own newline
+  [ ! -e "$stopfile" ] || step=stopped
+  if [ "$step" != 0 ]; then
+    [ "$step" != sign-in ] || [ -z "$problem" ] || report=$(tr '\r\n' '  ' <<< "${problem##*problem: }")
+    printf 'no: %s: %s (%s) %s\n' "$step" "$acct" "$source" "${report:-no usable windows}"
+    return 1
+  fi
+  [ "$1" = run ] || printf 'yes: %s (%s) %s\n' "$acct" "$source" "$report"
+}
+if [ "$action" = may-start ]; then may_start check; exit $?; fi
 # The plugin version this script belongs to, so that tasks built with different versions can be compared.
 version=$(sed -n 's/.*"version"[^"]*"\([^"]*\)".*/\1/p' "$skill_dir/../../.claude-plugin/plugin.json" 2>/dev/null | head -n 1); version=${version:-n/a}
 flat() { tr ',\r\n' '   ' <<< "$1" | sed 's/ *$//'; }
@@ -1428,7 +1594,7 @@ launch() {
   done=no; grep -qx 'turn completed' <<< "$ev" && done=yes
   [ -s "$run/$name.md" ] || done=no  # no answer, nothing to show
   sid=$(sed -n 's/^thread //p' <<< "$ev" | head -n 1)
-  now=$(date +%s); after=$(reading); assess "$after"; switched=
+  now=$(date +%s); after=$(reading ${threshold:+guarded}); assess "$after"; switched=
   result=failed; [ "$rc" -eq 0 ] && [ "$done" = yes ] && result=ok
   # Only this run's own error events count, and only Codex's real limit messages: its answer may talk about limits too.
   # A reached limit is known in two ways. First, how Codex itself classed the failed turn in this session's own file,
@@ -1448,7 +1614,9 @@ launch() {
 }
 if [ -e "$stopfile" ]; then stopped >&2; exit 3; fi
 probe=$(mktemp "$home/.cx-write.XXXXXX" 2>/dev/null) && rm -f "$probe" || die "cannot write in $home, so a reached limit could not be saved: fix that before any Codex run"
-if [ "$two" = yes ]; then
+if [ -n "$threshold" ]; then
+  may_start run || { [ "$step" != stopped ] || exit 3; exit 5; }
+elif [ "$two" = yes ]; then
   if ! pick; then stop_codex "neither account had room before the run '$name'" "$rec" && stopped >&2 || echo "$unsaved" >&2; exit 3; fi
   before=$rec
   if [ "$acct" = "$pref" ]; then echo "cx: this run uses the $acct account" >&2; else echo "cx: this run uses the $acct account, because the $pref account is out. Tell the user in the next report" >&2; fi
@@ -1459,11 +1627,11 @@ else
   fi
 fi
 low_ok() { [ "${CX_LOW_OK:-}" = "$(basename "$run")" ]; }
-if [ "$step" = 3 ] && ! low_ok && ! spare; then
+if [ -z "$threshold" ] && [ "$step" = 3 ] && ! low_ok && ! spare; then
   printf '%s' "$report" >&2
   die "85% or more of Codex's allowance is used: tell the user the number and the reset time, and wait for their answer. With their OK for this task, put CX_LOW_OK=$(basename "$run") in front"
 fi
-signed_in
+[ -n "$threshold" ] || signed_in
 [ "$two" = no ] || [ "$mode" != fix ] || bring "$session" || die "session $session was run on the $(other "$acct") account and its file can't be read, so it can't go on here. Give the fix as a build run with a brief that names the review's findings, and count it as a fix round"
 # Another copy can have passed the earlier file checks too. Only the creator of the marker may proceed.
 if ! (set -C; echo "$mode $work" > "$run/$name-run.txt") 2>/dev/null; then
@@ -1552,8 +1720,8 @@ echo "exit=$rc finished=$done effort=$effort session=$sid week=$week_before->$(u
 printf '%s' "$checked"
 # Once Codex is stopped, only the stop is said: the usage step's advice would contradict it.
 [ -n "$unsaved" ] || [ -e "$stopfile" ] || [ -n "$switched" ] || echo "cx: $(advice "$step" "$after")"
-# A run that finished its work keeps its good result, also when Codex is stopped or the stop could not be saved.
-if [ -n "$unsaved" ]; then echo "$unsaved" >&2; [ "$result" = ok ] || exit 3
+# An unattended run also needs to have saved the stop, even when the work was finished.
+if [ -n "$unsaved" ]; then echo "$unsaved" >&2; [ -z "$threshold" ] && [ "$result" = ok ] || exit 3
 elif [ -e "$stopfile" ]; then stopped >&2; [ "$result" = ok ] || exit 3
 elif [ -n "$cut" ]; then
   echo "cx: the $acct account's limit is reached, and the run could not go on by itself: $cut. $retry" >&2; exit 4

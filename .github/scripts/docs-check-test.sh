@@ -12,9 +12,9 @@ no() { n=$((n+1)); run "${@:3}"; { [ "$got" = 1 ] && grep -qF -- "$2" <<< "$out"
 back() { git -C "$T" reset -q --hard base; git -C "$T" clean -qfd; }
 commit() { git -C "$T" add -A; git -C "$T" -c user.name=t -c user.email=t@t commit -q -m change; }
 ok "the documents as they are"; ok "the same, compared with a base" base
-echo x > "$p/commands/extra.md"
-no "a fifth command that no document names" "does not name the command /codex-handoff:extra"
-no "and the stated number is now wrong" "SETUP.md says 'four commands', but $p/commands has 5"; back
+echo x > "$p/commands/extra.md"; many=$(ls "$p"/commands/*.md | wc -l | tr -d " ")
+no "one more command that no document names" "does not name the command /codex-handoff:extra"
+no "and the stated number is now wrong" "commands', but $p/commands has $many"; back
 sed -i.bak 's/"version": *"[^"]*"/"version": "99.0.0"/' "$p/.claude-plugin/plugin.json"; rm "$p/.claude-plugin/plugin.json.bak"
 no "a version with no change notes" "has no section '## 99.0.0'"
 printf '# Changes\n\n## 99.0.0 (today)\n\n- New.\n\n' > "$T/new"; sed 1d "$p/CHANGELOG.md" >> "$T/new"; mv "$T/new" "$p/CHANGELOG.md"
