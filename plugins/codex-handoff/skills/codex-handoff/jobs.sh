@@ -29,12 +29,12 @@ sub native {
     $p =~ tr{\\}{/};
     return $p;
 }
-# Git names a folder by its real place. Below a Windows junction, Cygwin's abs_path does not, so ask the shell there.
+# Git names a folder by its real place. Below a Windows junction neither Cygwin's abs_path nor pwd does, only realpath.
 sub real {
     my ($p) = @_;
     my $at;
     if ($^O =~ /^(cygwin|msys)$/) {
-        open my $r, '-|', 'bash', '-c', 'cd -- "$1" && pwd -W', '_', $p or die "cannot start bash: $!\n";
+        open my $r, '-|', 'bash', '-c', 'p=$(realpath -- "$1") && cygpath -m "$p"', '_', $p or die "cannot start bash: $!\n";
         $at = <$r>;
         close $r or undef $at;
         $at =~ s/[\r\n]+\z// if defined $at;
