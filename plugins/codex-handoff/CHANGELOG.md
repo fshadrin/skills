@@ -2,6 +2,11 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.21.0 (unreleased)
+
+- **New and off by default: a job list.** You or Claude write down jobs, and Codex builds, checks, reviews and repairs them one after another while no Claude is running. Each job gets its own branch and folder. Nothing is pushed or merged, and you look at the results yourself. Nothing changes until you turn it on for a project.
+- **A strict usage check for work that nobody watches.** `cx.sh may-start <percent>` asks Codex itself how much of the week is used, without running a model. It says yes only when the answer is clear and below your number. `CX_UNTIL=<percent>` in front of a run applies the same check. Ordinary runs work as before.
+
 ## 1.20.1 (2026-12-31)
 
 - **The restart check no longer says SAFE.** It says that it found no active Codex run, that this is no guarantee, and that you should look in the Codex app and other terminals before you restart. When the processes can't be listed, it calls itself a limited check. Nothing on a computer can prove that no Codex run is working: a run in the app or one started in an unusual way can be missed. `WAIT`, the lists below it and the exit codes stay the same.
