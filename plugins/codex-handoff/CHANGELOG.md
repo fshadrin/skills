@@ -5,6 +5,7 @@ What changed in each version of codex-handoff, newest first. Dates are the day t
 ## 1.21.1 (2027-01-01)
 
 - **The job list works when the codex-handoff folder is a link.** On Windows, with that folder behind a junction or link, every job ended at once with "work folder changed". No Codex run was started and nothing was lost. If you made a schedule with 1.21.0 in that setup, run `schedule off` with 1.21.0 before you update and `schedule on` after it. `clean` leaves worktrees that 1.21.0 made in that setup, so remove those with `git worktree remove`.
+- The Korean and Russian texts about the job list are clearer and closer to the English one.
 
 ## 1.21.0 (2027-01-01)
 
