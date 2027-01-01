@@ -2,6 +2,11 @@
 
 What changed in each version of codex-handoff, newest first. Dates are the day the version reached `main` (UTC).
 
+## 1.21.1 (2027-01-01)
+
+- **The job list works when the codex-handoff folder is a link.** On Windows, with that folder behind a junction or link, every job ended at once with "work folder changed". No Codex run was started and nothing was lost. If you made a schedule with 1.21.0 in that setup, run `schedule off` with 1.21.0 before you update and `schedule on` after it. `clean` leaves worktrees that 1.21.0 made in that setup, so remove those with `git worktree remove`.
+- The Korean and Russian texts about the job list are clearer and closer to the English one.
+
 ## 1.21.0 (2027-01-01)
 
 - **New and off by default: a job list.** You or Claude write down jobs, and Codex builds, checks, reviews and repairs them while no Claude is running. Each job gets its own branch and folder. Nothing is pushed or merged, and you look at the results yourself. It can run up to 12 jobs side by side while the computer has room, start by itself on a schedule after your OK, and clear away what you looked at. Nothing changes until you turn it on for a project. New command: `/codex-handoff:jobs`.

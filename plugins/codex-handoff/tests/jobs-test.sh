@@ -772,4 +772,23 @@ has "$t/log" '5: removed'; has "$t/log" '6: left, not looked'
 test -f "$h/worktrees/x-2/mine"; test -e "$h/worktrees/x-6"
 [ ! -e "$h/worktrees/x-5" ]; git -C "$r" rev-parse --verify cx/x-5
 cmp "$t/rows" "$root/x/jobs.csv"; cmp "$t/before" "$root/x/REPORT.md"
+group "a handoff home behind a link or junction"
+# Git names the worktree by its real place, so the list must do the same.
+mkdir "$t/real home"
+case "$(uname -s)" in
+  MINGW*|MSYS*) MSYS2_ARG_CONV_EXCL='*' cmd /c mklink /J "$(cygpath -w "$t/linked")" "$(cygpath -w "$t/real home")" > "$t/log" ;;
+  *) ln -s "$t/real home" "$t/linked" ;;
+esac
+export CODEX_HANDOFF_HOME="$t/linked"
+root="$t/real home/jobs"
+j on "$r" far
+settings far
+add far build
+j run
+result far build 'build,ok'
+has "$root/far/REPORT.md" "$t/real home/worktrees/far-build"
+j looked far build kept
+j clean far > "$t/log"; has "$t/log" 'build: removed'
+# Remove the link itself, never through it.
+rm "$t/linked"
 echo "All jobs tests passed in $SECONDS seconds"
